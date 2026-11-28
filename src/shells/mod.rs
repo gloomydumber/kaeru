@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 use crate::engine::note::{Note, ShellNote};
 use crate::engine::rules::SingleWindowClose;
 use crate::os;
+use crate::procs::ProcInfo;
 use crate::procs::system::SystemTable;
 use crate::store::{self, Store};
 use crate::terminals::{self, Env};
@@ -61,12 +62,13 @@ pub fn print_init(shell: Shell) -> Result<()> {
 }
 
 /// Records a shell that started in a tab, for `kaeru shell start`. It prints
-/// the path of the tab's `.cwd` file for the snippet. It never fails the
-/// shell: problems go to the log.
+/// the path of the tab's `.cwd` file for the snippet, or nothing when the
+/// shell isn't a tab. It never fails the shell: problems go to the log.
 pub fn start(pid: u32) -> ExitCode {
     if let Ok(store) = Store::open() {
         match record(&store, pid) {
-            Ok(cwd_file) => println!("{}", cwd_file.display()),
+            Ok(Some(cwd_file)) => println!("{}", cwd_file.display()),
+            Ok(None) => {}
             Err(error) => store.log(&format!("shell start: {error:#}")),
         }
     }
@@ -75,35 +77,56 @@ pub fn start(pid: u32) -> ExitCode {
 
 /// Writes the note of the shell with the id `pid`, unless it has one, and
 /// deletes the notes of closed tabs. Returns the path of the shell's `.cwd`
-/// file.
-fn record(store: &Store, pid: u32) -> Result<PathBuf> {
+/// file, or `None` when the shell isn't a tab.
+fn record(store: &Store, pid: u32) -> Result<Option<PathBuf>> {
     let mut table = SystemTable::snapshot();
     let lineage = table.lineage(pid);
+    let env: Env = std::env::vars().collect();
+    let session = os::session_id()?;
+    let cwd = std::env::current_dir()?.display().to_string();
+    let path = match shell_note(pid, &lineage, &env, &session, cwd)? {
+        // A shell that loads its profile again keeps its note, and with it
+        // what kaeru already knows about the tab.
+        Some(note) if store.path_of(&note).exists() => Some(store.path_of(&note)),
+        Some(note) => Some(store.save(&note)?),
+        None => None,
+    };
+    store::review(store, &table, &session, SingleWindowClose::default());
+    Ok(path.map(|path| store::cwd_file(&path)))
+}
+
+/// Returns the note for the shell with the id `pid`, from its lineage, or
+/// `None` when the shell isn't a tab of a known terminal. A shell inside
+/// another program in a tab, such as a nested shell, belongs to that tab,
+/// and kaeru can only reopen tabs of terminals that it has an adapter for.
+///
+/// # Errors
+///
+/// Fails when the shell's process is gone or its start time can't be read.
+fn shell_note(
+    pid: u32,
+    lineage: &[ProcInfo],
+    env: &Env,
+    session: &str,
+    cwd: String,
+) -> Result<Option<Note>> {
     let shell = lineage
         .first()
         .filter(|process| process.pid == pid)
         .context("the shell's process is gone")?;
-    let process = shell
-        .to_ref()
-        .context("the shell's start time can't be read")?;
-    let env: Env = std::env::vars().collect();
-    let session = os::session_id()?;
-    let note = Note::Shell(ShellNote {
-        process,
+    let Some((0, terminal)) = terminals::tab_of(&terminals::all(), env, lineage) else {
+        return Ok(None);
+    };
+    Ok(Some(Note::Shell(ShellNote {
+        process: shell
+            .to_ref()
+            .context("the shell's start time can't be read")?,
         shell: shell_name(&shell.name),
-        cwd: std::env::current_dir()?.display().to_string(),
-        terminal: terminals::terminal_ref(&terminals::all(), &env, &lineage),
-        session: session.clone(),
+        cwd,
+        terminal: Some(terminal),
+        session: session.into(),
         offered: false,
-    });
-    let path = store.path_of(&note);
-    // A shell that loads its profile again keeps its note, and with it what
-    // kaeru already knows about the tab.
-    if !path.exists() {
-        store.save(&note)?;
-    }
-    store::review(store, &table, &session, SingleWindowClose::default());
-    Ok(store::cwd_file(&path))
+    })))
 }
 
 /// Returns the name kaeru stores for a shell's executable: its file name,
@@ -127,6 +150,52 @@ pub fn shell_name(executable: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::procs::{fake::FakeTable, lineage};
+
+    /// A tab's shell (20) in Windows Terminal (10), with a shell inside it
+    /// (30).
+    fn tab_table() -> FakeTable {
+        FakeTable::new(&[
+            (30, Some(20), "pwsh.exe", Some(3_000)),
+            (20, Some(10), "powershell.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+        ])
+    }
+
+    fn tab_env() -> Env {
+        Env::from([("WT_SESSION".to_string(), "x".to_string())])
+    }
+
+    #[test]
+    fn the_shell_of_a_tab_gets_a_note() {
+        let table = tab_table();
+        let note = shell_note(20, &lineage(&table, 20), &tab_env(), "win-1", "C:\\".into());
+        let Some(Note::Shell(note)) = note.unwrap() else {
+            panic!("no shell note");
+        };
+        assert_eq!(note.shell, "powershell");
+        assert_eq!(note.terminal.unwrap().process.pid, 10);
+    }
+
+    #[test]
+    fn a_shell_inside_a_tab_gets_no_note() {
+        let table = tab_table();
+        let note = shell_note(30, &lineage(&table, 30), &tab_env(), "win-1", "C:\\".into());
+        assert!(note.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_shell_outside_known_terminals_gets_no_note() {
+        let table = tab_table();
+        let note = shell_note(
+            20,
+            &lineage(&table, 20),
+            &Env::new(),
+            "win-1",
+            "C:\\".into(),
+        );
+        assert!(note.unwrap().is_none());
+    }
 
     #[test]
     fn shell_names_drop_the_exe_extension() {

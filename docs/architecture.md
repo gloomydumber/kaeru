@@ -29,7 +29,7 @@ On macOS, a terminal app usually keeps running after you close its last window (
 there the whole terminal goes away only when you quit the app with Cmd+Q. On Windows, closing
 the last window, for example with Alt+F4, quits Windows Terminal.
 
-A note whose terminal kaeru doesn't know is treated like a single window. A process that exists
+A note that records no terminal is treated like a single window. A process that exists
 but can't be inspected, for example because it runs elevated, counts as running, to avoid
 offering a tab that may still be open.
 
@@ -114,6 +114,10 @@ file loads it, the same way zoxide and starship are set up. The snippet does two
 2. Whenever the folder changes, the shell writes it to the note's `.cwd` file itself, so that no
    process starts on each prompt.
 
+kaeru writes notes only for tabs of terminals that it has an adapter for, because only those can
+be reopened. A shell inside another program in a tab, such as a nested shell or an editor,
+belongs to that tab and gets no note of its own.
+
 ## Agent sessions
 
 Each agent integration tells kaeru which conversation runs in which tab, and how to resume it.
@@ -121,9 +125,15 @@ Agents that can run a command when a session starts or resumes call `kaeru hook 
 that hook, with details about the session, such as its id and folder, as JSON on standard input.
 Claude Code has such a hook (`SessionStart`), and so does Codex (verify).
 
-The hook walks up the process tree to find the agent's process, the shell it runs in and the
-terminal, and writes an agent note. Runs that aren't interactive sessions, such as `claude -p`,
-are ignored.
+The hook walks up the process tree to find the agent's process, and above it the tab: the shell
+that the terminal started, which the agent runs in, possibly through other shells. It writes an
+agent note, which replaces any earlier note of the same conversation. Runs that aren't
+interactive sessions, such as `claude -p`, are ignored, and so are sessions outside a tab of a
+known terminal.
+
+When the agent isn't in the hook's process tree, the Claude Code integration looks the session
+up in Claude Code's own list of running sessions, the `sessions` folder in its config folder.
+That list isn't a documented interface, so it is only a fallback.
 
 An agent note points to the `ProcessRef` of its shell, and that link makes an agent session and
 its tab one entry in the picker, in any terminal. When the tab comes back, its shell starts in

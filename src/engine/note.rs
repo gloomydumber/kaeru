@@ -103,9 +103,13 @@ pub struct AgentNote {
     pub conversation: String,
     /// The folder the session runs in.
     pub cwd: String,
-    /// The shell the agent runs in. It links this note to that tab's
-    /// [`ShellNote`].
+    /// The tab's shell, which the agent runs in. It links this note to that
+    /// tab's [`ShellNote`].
     pub shell: Option<ProcessRef>,
+    /// The name of that shell, such as `powershell`, so that the tab can come
+    /// back in the same shell even when the shell has no note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_name: Option<String>,
     /// The terminal the tab runs in, if kaeru knows it.
     pub terminal: Option<TerminalRef>,
     /// Where the agent keeps the conversation, if known.
@@ -162,6 +166,7 @@ mod tests {
                     pid: 2000,
                     started_ms: 1_700_000_100_000,
                 }),
+                shell_name: Some("powershell".into()),
                 terminal: Some(terminal()),
                 transcript: None,
                 session: "boot-1".into(),

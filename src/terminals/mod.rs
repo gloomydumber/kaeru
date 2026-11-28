@@ -110,6 +110,19 @@ pub fn terminal_ref(
     })
 }
 
+/// Returns where the tab is in a lineage (nearest first): the index of the
+/// first process that an adapter recognizes as a tab's shell, and the
+/// terminal. The index is 0 when the lineage starts at the tab's shell.
+/// `None` means that the processes don't run in a tab of a known terminal.
+pub fn tab_of(
+    adapters: &[Box<dyn TerminalAdapter>],
+    env: &Env,
+    lineage: &[ProcInfo],
+) -> Option<(usize, TerminalRef)> {
+    (0..lineage.len())
+        .find_map(|index| Some((index, terminal_ref(adapters, env, &lineage[index..])?)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +187,22 @@ mod tests {
             found.exe.as_deref(),
             Some(r"C:\tools\terminal\WindowsTerminal.exe")
         );
+    }
+
+    #[test]
+    fn the_tab_is_where_the_terminal_started_a_shell() {
+        let table = FakeTable::new(&[
+            (40, Some(30), "claude.exe", Some(4_000)),
+            (30, Some(20), "pwsh.exe", Some(3_000)),
+            (20, Some(10), "powershell.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+        ]);
+        let env = Env::from([("WT_SESSION".to_string(), "x".to_string())]);
+        let tab = |pid| tab_of(&all(), &env, &lineage(&table, pid)).map(|(index, _)| index);
+        assert_eq!(tab(20), Some(0), "the tab's own shell");
+        assert_eq!(tab(30), Some(1), "a shell inside the tab");
+        assert_eq!(tab(40), Some(2), "an agent inside that shell");
+        assert_eq!(tab_of(&all(), &Env::new(), &lineage(&table, 40)), None);
     }
 
     #[test]
