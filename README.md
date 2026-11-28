@@ -50,7 +50,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | Foundation: project layout, docs and CI | done |
-| M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | planned |
+| M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | in progress |
 | M2 | Git Bash (mintty) and bash | planned |
 | M3 | Warp | planned |
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | planned |
