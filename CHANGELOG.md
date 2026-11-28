@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   `kaeru list` shows the tabs.
 - Claude Code sessions are linked to their tabs, through a `SessionStart` hook in Claude Code's
   settings that runs `kaeru hook claude`.
+- Codex sessions are linked to their tabs the same way, through a `SessionStart` hook in Codex's
+  `hooks.json` that runs `kaeru hook codex`. Codex runs it once you trust it in `/hooks`.
 
 ### Changed
 

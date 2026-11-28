@@ -3,10 +3,12 @@
 //! runs from each agent's hook when a session starts.
 
 pub mod claude;
+pub mod codex;
 
 use std::io::Read;
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 
 use crate::engine::note::{AgentNote, Note};
 use crate::engine::rules::SingleWindowClose;
@@ -21,6 +23,23 @@ use crate::terminals::{self, Env};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Agent {
     Claude,
+    Codex,
+}
+
+/// The JSON that an agent's `SessionStart` hook reads on standard input.
+/// Claude Code and Codex send the same fields.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct HookInput {
+    /// The session's id, a UUID.
+    session_id: String,
+    /// The folder the session runs in.
+    cwd: String,
+    /// Where the agent keeps the conversation.
+    #[serde(default)]
+    transcript_path: Option<String>,
+    /// Why the session started, such as `startup` or `resume`.
+    #[serde(default)]
+    source: Option<String>,
 }
 
 /// What an agent's hook tells kaeru about a session that starts.
@@ -40,6 +59,7 @@ impl Agent {
     pub fn id(self) -> &'static str {
         match self {
             Agent::Claude => "claude",
+            Agent::Codex => "codex",
         }
     }
 
@@ -47,20 +67,20 @@ impl Agent {
     ///
     /// # Errors
     ///
-    /// Fails when the input isn't what the agent's hook sends.
+    /// Fails when the input isn't JSON of the hook's shape, or when its
+    /// session id isn't a UUID, which also keeps it safe to put in a command
+    /// line.
     fn parse(self, input: &str) -> Result<SessionStart> {
         // Some programs put a byte order mark before what they pipe.
-        let input = input.trim_start_matches('\u{feff}');
-        match self {
-            Agent::Claude => {
-                let input = claude::HookInput::parse(input)?;
-                Ok(SessionStart {
-                    session_id: input.session_id,
-                    cwd: input.cwd,
-                    transcript_path: input.transcript_path,
-                })
-            }
+        let input: HookInput = serde_json::from_str(input.trim_start_matches('\u{feff}'))?;
+        if !is_uuid(&input.session_id) {
+            bail!("not a {} session id: {:?}", self.id(), input.session_id);
         }
+        Ok(SessionStart {
+            session_id: input.session_id,
+            cwd: input.cwd,
+            transcript_path: input.transcript_path,
+        })
     }
 
     /// Returns whether a process is this agent's.
@@ -68,6 +88,7 @@ impl Agent {
         let command_line = process.command_line.as_deref().unwrap_or_default();
         match self {
             Agent::Claude => claude::is_claude_process(&process.name, command_line),
+            Agent::Codex => codex::is_codex_process(&process.name, command_line),
         }
     }
 
@@ -76,6 +97,7 @@ impl Agent {
     fn is_interactive(self, command_line: &str) -> bool {
         match self {
             Agent::Claude => claude::is_interactive(command_line),
+            Agent::Codex => codex::is_interactive(command_line),
         }
     }
 
@@ -84,8 +106,19 @@ impl Agent {
     fn registered_pid(self, session_id: &str) -> Option<u32> {
         match self {
             Agent::Claude => claude::registered_pid(&claude::config_dir()?, session_id),
+            Agent::Codex => None,
         }
     }
+}
+
+/// Returns whether `text` is a UUID: groups of 8, 4, 4, 4 and 12 hex digits.
+/// Agents use UUIDs as session ids.
+pub fn is_uuid(text: &str) -> bool {
+    let groups: Vec<&str> = text.split('-').collect();
+    groups.len() == 5
+        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
+            group.len() == length && group.chars().all(|c| c.is_ascii_hexdigit())
+        })
 }
 
 /// Runs an agent's hook, for `kaeru hook <agent>`. It prints nothing and
@@ -281,5 +314,63 @@ mod tests {
     fn hook_input_may_start_with_a_byte_order_mark() {
         let json = format!("\u{feff}{{\"session_id\":\"{ID}\",\"cwd\":\"C:\\\\demo\"}}");
         assert_eq!(Agent::Claude.parse(&json).unwrap().session_id, ID);
+    }
+
+    #[test]
+    fn parses_session_start_input() {
+        let json = format!(
+            r#"{{"session_id":"{ID}","transcript_path":"/home/demo/.claude/projects/x/{ID}.jsonl",
+                "cwd":"/home/demo/code/mobile-app","hook_event_name":"SessionStart","source":"startup",
+                "model":"some-model","permission_mode":"default"}}"#
+        );
+        for agent in [Agent::Claude, Agent::Codex] {
+            let start = agent.parse(&json).unwrap();
+            assert_eq!(start.session_id, ID);
+            assert_eq!(start.cwd, "/home/demo/code/mobile-app");
+            assert!(start.transcript_path.unwrap().ends_with(".jsonl"));
+        }
+    }
+
+    #[test]
+    fn rejects_bad_input() {
+        assert!(Agent::Claude.parse("not json").is_err());
+        assert!(
+            Agent::Codex
+                .parse(r#"{"session_id":"x; rm -rf /","cwd":"/"}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn session_ids_are_uuids() {
+        assert!(is_uuid(ID));
+        assert!(!is_uuid("00000000-0000-4000-8000-00000000000"));
+        assert!(!is_uuid("0000000g-0000-4000-8000-000000000001"));
+        assert!(!is_uuid(""));
+    }
+
+    #[test]
+    fn codex_on_windows_is_found_below_its_launcher() {
+        // The npm launcher runs in node and starts the native codex.exe, which
+        // runs the hook.
+        let table = FakeTable::new(&[
+            (60, Some(50), "kaeru.exe", Some(6_000)),
+            (50, Some(40), "cmd.exe", Some(5_000)),
+            (40, Some(30), "codex.exe", Some(4_000)),
+            (30, Some(20), "node.exe", Some(3_000)),
+            (20, Some(10), "pwsh.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+        ])
+        .with_command_line(30, r"node C:\npm\node_modules\@openai\codex\bin\codex.js");
+        let chain = lineage(&table, 60);
+        let index = chain
+            .iter()
+            .position(|p| Agent::Codex.is_process(p))
+            .unwrap();
+        let note = agent_note(Agent::Codex, start(), &chain[index..], &tab_env(), "win-1");
+        let note = note.unwrap().unwrap();
+        assert_eq!(note.agent, "codex");
+        assert_eq!(note.process.pid, 40);
+        assert_eq!(note.shell_name.as_deref(), Some("pwsh"));
     }
 }

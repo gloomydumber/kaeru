@@ -123,13 +123,16 @@ belongs to that tab and gets no note of its own.
 Each agent integration tells kaeru which conversation runs in which tab, and how to resume it.
 Agents that can run a command when a session starts or resumes call `kaeru hook <agent>` from
 that hook, with details about the session, such as its id and folder, as JSON on standard input.
-Claude Code has such a hook (`SessionStart`), and so does Codex (verify).
+Claude Code and Codex both have such a hook, `SessionStart`, and both send the same fields.
+Codex runs a hook only after you trust it in its `/hooks` screen. On Windows, Codex's npm launcher
+runs in Node and starts the native `codex.exe`, which runs the hook, so the hook finds
+`codex.exe` first.
 
 The hook walks up the process tree to find the agent's process, and above it the tab: the shell
 that the terminal started, which the agent runs in, possibly through other shells. It writes an
 agent note, which replaces any earlier note of the same conversation. Runs that aren't
-interactive sessions, such as `claude -p`, are ignored, and so are sessions outside a tab of a
-known terminal.
+interactive sessions, such as `claude -p` or `codex exec`, are ignored, and so are sessions
+outside a tab of a known terminal.
 
 When the agent isn't in the hook's process tree, the Claude Code integration looks the session
 up in Claude Code's own list of running sessions, the `sessions` folder in its config folder.
