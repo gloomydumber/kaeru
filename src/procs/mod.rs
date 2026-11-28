@@ -62,10 +62,10 @@ pub fn lineage(table: &dyn ProcessTable, pid: u32) -> Vec<ProcInfo> {
         }
         let Some(info) = table.get(id) else { break };
         let child_start = chain.last().and_then(|child| child.started_ms);
-        if let (Some(child), Some(parent)) = (child_start, info.started_ms) {
-            if parent > child.saturating_add(START_TOLERANCE_MS) {
-                break;
-            }
+        if let (Some(child), Some(parent)) = (child_start, info.started_ms)
+            && parent > child.saturating_add(START_TOLERANCE_MS)
+        {
+            break;
         }
         next = info.parent;
         chain.push(info);

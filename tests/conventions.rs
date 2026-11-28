@@ -384,12 +384,12 @@ fn the_changelog_matches_the_version() {
         problems.push("CHANGELOG.md doesn't start with an Unreleased section (rule 8)".to_string());
     }
     let version = env!("CARGO_PKG_VERSION");
-    if let Some(newest) = sections.get(1) {
-        if *newest != version {
-            problems.push(format!(
-                "CHANGELOG.md's newest release is {newest}, but Cargo.toml says {version} (rule 8)"
-            ));
-        }
+    if let Some(newest) = sections.get(1)
+        && *newest != version
+    {
+        problems.push(format!(
+            "CHANGELOG.md's newest release is {newest}, but Cargo.toml says {version} (rule 8)"
+        ));
     }
     report(problems);
 }

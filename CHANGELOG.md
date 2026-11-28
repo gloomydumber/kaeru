@@ -8,4 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Changed
+
+- Building kaeru needs Rust 1.89 or newer.
+
 [Unreleased]: https://github.com/gloomydumber/kaeru/commits/master
