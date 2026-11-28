@@ -29,7 +29,8 @@ When you open your terminal again, the first new tab lists the tabs that were op
 
 Press Enter, and each selected tab opens again in its folder, in the terminal it came from.
 Agent sessions are resumed with the agent's own command, such as `claude --resume <id>` or
-`codex resume <id>`.
+`codex resume <id>`. The tabs you didn't select are forgotten. Press `n` to decide later, `x` to
+forget them all, or `o` for the options. Run `kaeru` to see the list again at any time.
 
 A tab you closed yourself is not offered again. kaeru only brings back tabs that went away
 together with their whole terminal, for example when the terminal crashed or the computer

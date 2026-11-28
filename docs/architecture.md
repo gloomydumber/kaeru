@@ -46,9 +46,10 @@ The command line, built with clap. Each command calls into the modules below.
 
 ### `src/engine/`
 
-Notes (`note.rs`) and the rule (`rules.rs`). A `Note` is either a `ShellNote` or an `AgentNote`.
-This is where kaeru makes its decisions, and it never calls the OS, so that every decision can
-be tested with made-up input.
+Notes (`note.rs`), the rule (`rules.rs`), the grouping of waiting notes into tabs (`tabs.rs`)
+and the user's options (`config.rs`). A `Note` is either a `ShellNote` or an `AgentNote`. This
+is where kaeru makes its decisions, and it never calls the OS, so that every decision can be
+tested with made-up input.
 
 ### `src/procs/`
 
@@ -87,7 +88,8 @@ its process, and how to resume a conversation.
 
 ### `src/tui/`
 
-The picker and its options screen, and what `kaeru list` prints.
+The picker and its options screen (`picker.rs`), reopening the tabs that the user picks, and
+what `kaeru list` prints.
 
 ### `src/install/`
 
@@ -157,6 +159,14 @@ Windows Terminal starts each tab's shell as a direct child of `WindowsTerminal.e
 hold, so that a shell inside another program in the tab, such as a nested shell or an editor,
 isn't a tab of its own. A tab reopens with the profile in `WT_PROFILE_ID`.
 
+Windows Terminal reopens tabs with one command, `wt.exe -w 0 new-tab ... ; new-tab ...`, in the
+window used last. A plain tab opens with its profile and folder, so that its profile starts its
+shell. A tab that ran an agent starts PowerShell with `-EncodedCommand`, which goes to the
+folder and runs the agent's resume command, so that no path needs quoting twice. kaeru runs the
+`wt.exe` next to the note's `WindowsTerminal.exe`, so that tabs come back in the same copy of
+the terminal, such as a portable one. The Microsoft Store copy is in a folder that can't be run
+from, so for it kaeru runs the `wt.exe` command that Windows provides.
+
 Some terminals reopen their own tabs after a restart: macOS Terminal and iTerm2, and Windows
 Terminal when "Open windows from a previous session" is on. A restored tab can keep an id that
 the adapter reports, such as `TERM_SESSION_ID` in macOS Terminal (verify). When a new shell
@@ -194,9 +204,22 @@ note was written. For that, each note stores a session id:
 
 ## Asking once
 
-When tabs are waiting, the first new tab shows the picker. kaeru takes a named lock and marks the
-notes as offered as soon as the picker shows them, to avoid two tabs that open at the same
-moment both asking. Running `kaeru` shows the picker at any time.
+When tabs are waiting, the first new tab shows the picker. `kaeru shell start` takes the lock in
+the state folder and marks the waiting notes as offered, to avoid two tabs that open at the same
+moment both asking. It then exits with code 3, which makes the snippet run `kaeru`, the picker.
+A shell that was started to run a command, as a reopened agent tab is, never asks, and other new
+tabs print a one-line reminder instead. Running `kaeru` shows the picker at any time.
+
+In the picker, Enter reopens the selected tabs and forgets the others. Before the tabs start,
+kaeru deletes the waiting notes, so that the new tabs don't ask about them again, and it writes
+back the notes of tabs that couldn't be opened. A session that never got a message has no
+conversation file, so its tab starts the agent fresh.
+
+The picker's options say which kinds of tabs are offered, whether the first new tab asks, and
+what closing a single-window terminal means. They are kept in `config.toml`, in the OS's folder
+for app config, such as `%APPDATA%\kaeru\config.toml` on Windows, or in the state folder when
+`KAERU_STATE_DIR` is set. When the options leave out every waiting tab, the notes are deleted,
+because those tabs would never come back.
 
 ## Housekeeping
 

@@ -10,7 +10,8 @@ contract. In short, an adapter answers five questions:
 2. What is my shape? `shape` is `Tabs` if one app process hosts many tabs, or `SingleWindow` if
    each window is its own process with one shell.
 3. How do I open tabs? `reopen` gets the tabs to open (title, folder, profile, shell, and what
-   to run in it) and opens them, in one window when possible.
+   to run in it) and opens them, in one window when possible. It also gets the terminal's
+   executable from the notes, so that the tabs come back in the same copy of the terminal.
 4. Does a tab keep its id when I restore my own session? `tab_id` returns that id. It is
    optional.
 5. Which of my profiles does this tab use? `profile` returns it, for terminals that have
@@ -55,7 +56,7 @@ A row marked (verify) comes from documentation and hasn't been checked on a real
 
 | Terminal | OS | Shape | Process to look for | Hints in the shell | Opening tabs |
 |---|---|---|---|---|---|
-| Windows Terminal | Windows | tabs; all windows in one process | `WindowsTerminal.exe` | `WT_SESSION`, `WT_PROFILE_ID` | `wt.exe -w 0 new-tab -p <profile> -d <dir> <command>`. A portable copy has its own `wt.exe` next to `WindowsTerminal.exe` |
+| Windows Terminal | Windows | tabs; all windows in one process | `WindowsTerminal.exe`, the parent of each tab's shell | `WT_SESSION`, `WT_PROFILE_ID` | `wt.exe -w 0 new-tab -p <profile> -d <dir> <command>`. A portable copy has its own `wt.exe` next to `WindowsTerminal.exe` |
 | Git Bash (mintty) (verify) | Windows | single window | `mintty.exe` | `MSYSTEM` | start `mintty.exe` with bash and a command |
 | Warp (verify) | Windows, macOS, Linux | tabs | `warp.exe` or `Warp` | `TERM_PROGRAM=WarpTerminal` | launch configurations (YAML) opened through a `warp://` URI |
 | Terminal (verify) | macOS | tabs; keeps running after the last window closes | `Terminal`; shells start through `login` | `TERM_PROGRAM=Apple_Terminal`, `TERM_SESSION_ID` | AppleScript `do script` |

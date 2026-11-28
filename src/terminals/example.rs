@@ -5,6 +5,8 @@
 //! matches the [`TerminalAdapter`] trait. It describes a made-up terminal and
 //! is not part of `all()`.
 
+use std::path::Path;
+
 use anyhow::Result;
 
 use super::{Env, TabToOpen, TerminalAdapter};
@@ -39,9 +41,10 @@ impl TerminalAdapter for ExampleTerminal {
         env.get("EXAMPLE_TERMINAL_TAB").cloned()
     }
 
-    fn reopen(&self, tabs: &[TabToOpen]) -> Result<()> {
+    fn reopen(&self, exe: Option<&Path>, tabs: &[TabToOpen]) -> Result<()> {
+        let program = exe.unwrap_or(Path::new("example-terminal"));
         for tab in tabs {
-            std::process::Command::new("example-terminal")
+            std::process::Command::new(program)
                 .args(new_tab_args(tab))
                 .spawn()?;
         }
@@ -58,9 +61,10 @@ fn new_tab_args(tab: &TabToOpen) -> Vec<String> {
         tab.title.clone(),
         "--cwd".into(),
         tab.cwd.clone(),
-        "--shell".into(),
-        tab.shell.clone(),
     ];
+    if let Some(shell) = &tab.shell {
+        args.extend(["--shell".into(), shell.clone()]);
+    }
     if !tab.run.is_empty() {
         args.push("--".into());
         args.extend(tab.run.iter().cloned());
@@ -80,7 +84,7 @@ mod tests {
             title: "mobile-app".into(),
             cwd: cwd.into(),
             profile: None,
-            shell: "bash".into(),
+            shell: Some("bash".into()),
             run: run.iter().map(|arg| arg.to_string()).collect(),
         }
     }

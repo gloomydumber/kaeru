@@ -86,7 +86,7 @@ fn main() -> ExitCode {
 /// Runs one command.
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
-        None => not_yet("The tab picker"),
+        None => tui::pick().map(|()| ExitCode::SUCCESS),
         Some(Command::List) => tui::list().map(|()| ExitCode::SUCCESS),
         Some(Command::Install) => not_yet("`kaeru install`"),
         Some(Command::Uninstall) => not_yet("`kaeru uninstall`"),

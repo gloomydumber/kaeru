@@ -6,6 +6,7 @@ pub mod claude;
 pub mod codex;
 
 use std::io::Read;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -60,6 +61,47 @@ impl Agent {
         match self {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
+        }
+    }
+
+    /// Returns the agent whose id is `id`, as notes store it.
+    pub fn from_id(id: &str) -> Option<Agent> {
+        [Agent::Claude, Agent::Codex]
+            .into_iter()
+            .find(|agent| agent.id() == id)
+    }
+
+    /// Returns the agent's name, as the picker shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+        }
+    }
+
+    /// Returns the file that holds a session's conversation, if there is
+    /// one. A session that never got a message has none, and then it starts
+    /// fresh.
+    pub fn conversation_file(self, note: &AgentNote) -> Option<PathBuf> {
+        let recorded = note
+            .transcript
+            .as_ref()
+            .map(PathBuf::from)
+            .filter(|path| path.is_file());
+        match self {
+            Agent::Claude => recorded
+                .or_else(|| claude::find_transcript(&claude::config_dir()?, &note.conversation)),
+            Agent::Codex => recorded,
+        }
+    }
+
+    /// Returns the command that brings a session back in its tab. It resumes
+    /// the conversation when the conversation's file exists.
+    pub fn resume_command(self, note: &AgentNote) -> Vec<String> {
+        let exists = self.conversation_file(note).is_some();
+        match self {
+            Agent::Claude => claude::resume_command(&note.conversation, exists),
+            Agent::Codex => codex::resume_command(&note.conversation, exists),
         }
     }
 

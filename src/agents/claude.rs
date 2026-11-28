@@ -48,6 +48,19 @@ pub fn config_dir() -> Option<PathBuf> {
         .or_else(|| dirs::home_dir().map(|home| home.join(".claude")))
 }
 
+/// Returns the file of the conversation `session_id`, for a note that didn't
+/// record it. Claude Code keeps conversations as `projects/<folder>/<id>.jsonl`
+/// in its config folder.
+pub fn find_transcript(config_dir: &Path, session_id: &str) -> Option<PathBuf> {
+    if !super::is_uuid(session_id) {
+        return None;
+    }
+    fs::read_dir(config_dir.join("projects"))
+        .ok()?
+        .filter_map(|entry| Some(entry.ok()?.path().join(format!("{session_id}.jsonl"))))
+        .find(|path| path.is_file())
+}
+
 /// Returns the process id of the session `session_id` from Claude Code's own
 /// list of running sessions: the files in the `sessions` folder of its config
 /// folder. The list is not a documented interface, so kaeru uses it only when
@@ -129,5 +142,25 @@ mod tests {
             None
         );
         assert_eq!(registered_pid(&dir.path().join("missing"), ID), None);
+    }
+
+    #[test]
+    fn a_conversation_is_found_in_its_project_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir
+            .path()
+            .join("projects")
+            .join("C--Users-demo-code-mobile-app");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join(format!("{ID}.jsonl")), "{}").unwrap();
+        assert_eq!(
+            find_transcript(dir.path(), ID),
+            Some(project.join(format!("{ID}.jsonl")))
+        );
+        assert_eq!(
+            find_transcript(dir.path(), "00000000-0000-4000-8000-00000000000f"),
+            None
+        );
+        assert_eq!(find_transcript(dir.path(), "../../etc"), None);
     }
 }

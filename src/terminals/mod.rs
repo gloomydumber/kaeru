@@ -6,6 +6,7 @@ mod example;
 pub mod windows_terminal;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use anyhow::Result;
 
@@ -27,8 +28,9 @@ pub struct TabToOpen {
     /// The terminal profile to open the tab with, if the terminal has
     /// profiles.
     pub profile: Option<String>,
-    /// The shell to start, such as `powershell` or `bash`.
-    pub shell: String,
+    /// The shell to start, such as `powershell` or `bash`, or `None` for the
+    /// terminal's or the profile's default.
+    pub shell: Option<String>,
     /// What to run in the shell once it is in `cwd`, as separate arguments,
     /// such as `["claude", "--resume", "<id>"]`. Empty means just the shell.
     pub run: Vec<String>,
@@ -63,8 +65,10 @@ pub trait TerminalAdapter {
         None
     }
 
-    /// Opens these tabs, in one window when the terminal supports it.
-    fn reopen(&self, tabs: &[TabToOpen]) -> Result<()>;
+    /// Opens these tabs, in one window when the terminal supports it. `exe`
+    /// is the terminal's executable from the notes, if they recorded it, so
+    /// that the tabs open in the same copy of the terminal.
+    fn reopen(&self, exe: Option<&Path>, tabs: &[TabToOpen]) -> Result<()>;
 }
 
 /// Returns every adapter kaeru knows. Terminals are added one at a time, and
@@ -144,7 +148,7 @@ mod tests {
         fn find(&self, _env: &Env, lineage: &[ProcInfo]) -> Option<ProcInfo> {
             lineage.iter().find(|p| p.name == self.0).cloned()
         }
-        fn reopen(&self, _tabs: &[TabToOpen]) -> Result<()> {
+        fn reopen(&self, _exe: Option<&Path>, _tabs: &[TabToOpen]) -> Result<()> {
             Ok(())
         }
     }

@@ -9,20 +9,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 
+use crate::engine::config::Config;
 use crate::engine::note::Note;
 use crate::engine::rules::{self, Facts, SingleWindowClose, TabState, TerminalShape};
 use crate::procs::{self, ProcessTable};
 
-/// The environment variable that moves the state folder, for tests and for
-/// trying kaeru without touching the real notes.
+/// The environment variable that moves the state folder, and with it the
+/// config file, for tests and for trying kaeru without touching the real
+/// notes.
 pub const STATE_DIR_VAR: &str = "KAERU_STATE_DIR";
 
 /// How large the log may grow, in bytes, before it starts over.
 const LOG_LIMIT: u64 = 256 * 1024;
 
-/// kaeru's state folder.
+/// kaeru's state folder, and its config file.
 pub struct Store {
     dir: PathBuf,
+    config: PathBuf,
 }
 
 /// A note, and the file it was read from.
@@ -41,20 +44,27 @@ pub struct Reviewed {
 
 impl Store {
     /// Returns the state folder: the one in `KAERU_STATE_DIR` when that is
-    /// set, or else the OS's usual place for app state.
+    /// set, or else the OS's usual place for app state. The config file is
+    /// in the OS's usual place for app config, or in the state folder when
+    /// `KAERU_STATE_DIR` is set.
     ///
     /// # Errors
     ///
     /// Fails when the OS has no such place, or the folder can't be created.
     pub fn open() -> Result<Store> {
-        let dir = match std::env::var_os(STATE_DIR_VAR) {
-            Some(dir) => PathBuf::from(dir),
-            None => default_dir().context("this system has no folder for app state")?,
-        };
-        Store::at(dir)
+        if let Some(dir) = std::env::var_os(STATE_DIR_VAR) {
+            return Store::at(PathBuf::from(dir));
+        }
+        let mut store =
+            Store::at(default_dir().context("this system has no folder for app state")?)?;
+        if let Some(config) = dirs::config_dir() {
+            store.config = config.join("kaeru").join("config.toml");
+        }
+        Ok(store)
     }
 
-    /// Returns the store in `dir`, creating the folders it needs.
+    /// Returns the store in `dir`, with its config file there too, creating
+    /// the folders it needs.
     ///
     /// # Errors
     ///
@@ -62,7 +72,43 @@ impl Store {
     pub fn at(dir: PathBuf) -> Result<Store> {
         let notes = dir.join("notes");
         fs::create_dir_all(&notes).with_context(|| format!("can't create {}", notes.display()))?;
-        Ok(Store { dir })
+        let config = dir.join("config.toml");
+        Ok(Store { dir, config })
+    }
+
+    /// Returns the user's options from the config file, or the defaults when
+    /// there is no file. A file that can't be read is logged, and the
+    /// defaults are used.
+    pub fn config(&self) -> Config {
+        let Ok(text) = fs::read_to_string(&self.config) else {
+            return Config::default();
+        };
+        toml::from_str(&text).unwrap_or_else(|error| {
+            self.log(&format!("can't read {}: {error}", self.config.display()));
+            Config::default()
+        })
+    }
+
+    /// Saves the user's options to the config file.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file can't be written.
+    pub fn save_config(&self, config: &Config) -> Result<()> {
+        if let Some(folder) = self.config.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(&self.config, toml::to_string(config)?)
+            .with_context(|| format!("can't write {}", self.config.display()))
+    }
+
+    /// Returns the note in one file, as it is on disk now.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file is gone or can't be read.
+    pub fn read(&self, path: &Path) -> Result<Note> {
+        read_note(path)
     }
 
     /// Returns every note, oldest process first. A file that can't be read
@@ -355,5 +401,26 @@ mod tests {
             ]
         );
         assert!(!closed.exists());
+    }
+
+    #[test]
+    fn options_are_saved_and_read_back() {
+        let (_dir, store) = temp_store();
+        assert_eq!(store.config(), Config::default(), "no file yet");
+        let config = Config {
+            offer_shells: false,
+            ..Config::default()
+        };
+        store.save_config(&config).unwrap();
+        assert_eq!(store.config(), config);
+    }
+
+    #[test]
+    fn a_broken_config_file_gives_the_defaults_and_is_logged() {
+        let (dir, store) = temp_store();
+        fs::write(dir.path().join("config.toml"), "offer-shells = maybe").unwrap();
+        assert_eq!(store.config(), Config::default());
+        let log = fs::read_to_string(store.log_path()).unwrap();
+        assert!(log.contains("config.toml"));
     }
 }

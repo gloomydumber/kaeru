@@ -72,6 +72,22 @@ impl Note {
             Note::Agent(note) => &note.session,
         }
     }
+
+    /// Returns whether a new tab already asked the user about this note.
+    pub fn offered(&self) -> bool {
+        match self {
+            Note::Shell(note) => note.offered,
+            Note::Agent(note) => note.offered,
+        }
+    }
+
+    /// Records that a new tab asked the user about this note.
+    pub fn set_offered(&mut self) {
+        match self {
+            Note::Shell(note) => note.offered = true,
+            Note::Agent(note) => note.offered = true,
+        }
+    }
 }
 
 /// A shell running in a terminal tab.

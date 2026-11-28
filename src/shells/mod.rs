@@ -10,17 +10,31 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 
+use crate::engine::config::Config;
 use crate::engine::note::{Note, ShellNote};
-use crate::engine::rules::SingleWindowClose;
+use crate::engine::rules::TabState;
+use crate::engine::tabs;
 use crate::os;
 use crate::procs::ProcInfo;
 use crate::procs::system::SystemTable;
-use crate::store::{self, Store};
+use crate::store::{self, Reviewed, Store, StoredNote};
 use crate::terminals::{self, Env};
 
 /// The PowerShell snippet. It is plain ASCII, because PowerShell reads what
 /// `kaeru init` prints in the console's code page.
 const POWERSHELL: &str = include_str!("powershell.ps1");
+
+/// The exit code of `kaeru shell start` that tells the snippet to show the
+/// picker.
+const ASK: u8 = 3;
+
+/// What `kaeru shell start` tells the snippet.
+struct Started {
+    /// The tab's `.cwd` file, or `None` when the shell isn't a tab.
+    cwd_file: Option<PathBuf>,
+    /// Whether this tab shows the picker.
+    ask: bool,
+}
 
 /// A shell that `kaeru init` can print a snippet for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -63,26 +77,34 @@ pub fn print_init(shell: Shell) -> Result<()> {
 
 /// Records a shell that started in a tab, for `kaeru shell start`. It prints
 /// the path of the tab's `.cwd` file for the snippet, or nothing when the
-/// shell isn't a tab. It never fails the shell: problems go to the log.
+/// shell isn't a tab, and exits with code 3 when the tab should show the
+/// picker. It never fails the shell: problems go to the log.
 pub fn start(pid: u32) -> ExitCode {
-    if let Ok(store) = Store::open() {
-        match record(&store, pid) {
-            Ok(Some(cwd_file)) => println!("{}", cwd_file.display()),
-            Ok(None) => {}
-            Err(error) => store.log(&format!("shell start: {error:#}")),
+    let Ok(store) = Store::open() else {
+        return ExitCode::SUCCESS;
+    };
+    match record(&store, pid) {
+        Ok(started) => {
+            if let Some(cwd_file) = started.cwd_file {
+                println!("{}", cwd_file.display());
+            }
+            if started.ask {
+                return ExitCode::from(ASK);
+            }
         }
+        Err(error) => store.log(&format!("shell start: {error:#}")),
     }
     ExitCode::SUCCESS
 }
 
-/// Writes the note of the shell with the id `pid`, unless it has one, and
-/// deletes the notes of closed tabs. Returns the path of the shell's `.cwd`
-/// file, or `None` when the shell isn't a tab.
-fn record(store: &Store, pid: u32) -> Result<Option<PathBuf>> {
+/// Writes the note of the shell with the id `pid`, unless it has one,
+/// deletes the notes of closed tabs, and tells the tab about waiting tabs.
+fn record(store: &Store, pid: u32) -> Result<Started> {
     let mut table = SystemTable::snapshot();
     let lineage = table.lineage(pid);
     let env: Env = std::env::vars().collect();
     let session = os::session_id()?;
+    let config = store.config();
     let cwd = std::env::current_dir()?.display().to_string();
     let path = match shell_note(pid, &lineage, &env, &session, cwd)? {
         // A shell that loads its profile again keeps its note, and with it
@@ -91,8 +113,98 @@ fn record(store: &Store, pid: u32) -> Result<Option<PathBuf>> {
         Some(note) => Some(store.save(&note)?),
         None => None,
     };
-    store::review(store, &table, &session, SingleWindowClose::default());
-    Ok(path.map(|path| store::cwd_file(&path)))
+    let reviewed = store::review(store, &table, &session, config.single_window_close);
+    // Only a tab's own shell says anything, so a shell nested in it doesn't.
+    let ask = match &path {
+        Some(_) => {
+            let command_line = lineage
+                .first()
+                .and_then(|shell| shell.command_line.as_deref())
+                .unwrap_or_default();
+            offer(store, &reviewed, &config, runs_a_command(command_line))?
+        }
+        None => false,
+    };
+    Ok(Started {
+        cwd_file: path.map(|path| store::cwd_file(&path)),
+        ask,
+    })
+}
+
+/// Tells a new tab about the tabs that are waiting, and returns whether it
+/// shows the picker. It does when the user wants that, the shell wasn't
+/// started to run a command, as a reopened agent tab is, and no other tab has
+/// asked about these tabs yet. Otherwise it prints a one-line reminder.
+/// Waiting notes are deleted when the options leave all of them out, because
+/// they would never come back.
+fn offer(
+    store: &Store,
+    reviewed: &[Reviewed],
+    config: &Config,
+    runs_a_command: bool,
+) -> Result<bool> {
+    let waiting: Vec<&StoredNote> = reviewed
+        .iter()
+        .filter(|reviewed| reviewed.state == TabState::Waiting)
+        .map(|reviewed| &reviewed.stored)
+        .collect();
+    let notes: Vec<(Note, String)> = waiting
+        .iter()
+        .map(|stored| (stored.note.clone(), store::last_cwd(stored)))
+        .collect();
+    let count = tabs::to_offer(&notes, config).len();
+    if count == 0 {
+        for stored in &waiting {
+            store.remove(stored);
+        }
+        return Ok(false);
+    }
+    if config.ask_on_start
+        && !runs_a_command
+        && let Some(_lock) = store.try_lock()?
+    {
+        let mut new = false;
+        for stored in &waiting {
+            // Another tab may have asked since the review, so the file on
+            // disk decides.
+            if let Ok(mut note) = store.read(&stored.path)
+                && !note.offered()
+            {
+                note.set_offered();
+                store.save(&note)?;
+                new = true;
+            }
+        }
+        if new {
+            return Ok(true);
+        }
+    }
+    let (tabs, them) = if count == 1 {
+        ("1 tab is".to_string(), "it")
+    } else {
+        (format!("{count} tabs are"), "them")
+    };
+    eprintln!("kaeru: {tabs} waiting to come back. Run kaeru to see {them}.");
+    Ok(false)
+}
+
+/// Returns whether a PowerShell command line runs a command or a script, as
+/// kaeru's reopened agent tabs do, rather than starting a shell to type in.
+/// PowerShell takes any prefix of a parameter's name, such as `-c` for
+/// `-Command`, and `-ec` for `-EncodedCommand`.
+pub fn runs_a_command(command_line: &str) -> bool {
+    command_line.split_whitespace().skip(1).any(|argument| {
+        let Some(name) = argument.strip_prefix(['-', '/']) else {
+            return false;
+        };
+        let name = name.to_ascii_lowercase();
+        !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphabetic())
+            && (name == "ec"
+                || ["command", "file", "encodedcommand"]
+                    .iter()
+                    .any(|parameter| parameter.starts_with(&name)))
+    })
 }
 
 /// Returns the note for the shell with the id `pid`, from its lineage, or
@@ -213,5 +325,93 @@ mod tests {
     #[test]
     fn other_snippets_are_not_built_yet() {
         assert!(print_init(Shell::Bash).is_err());
+    }
+
+    #[test]
+    fn a_shell_started_to_run_something_is_recognized() {
+        assert!(runs_a_command(
+            "powershell.exe -NoExit -EncodedCommand AAAA"
+        ));
+        assert!(runs_a_command("powershell -ec AAAA"));
+        assert!(runs_a_command("pwsh -c Get-Date"));
+        assert!(runs_a_command("powershell -File script.ps1"));
+        assert!(!runs_a_command("powershell.exe"));
+        assert!(!runs_a_command("powershell.exe -NoLogo -NoExit"));
+        assert!(!runs_a_command("pwsh -ExecutionPolicy Bypass"));
+    }
+
+    /// Returns a store in a temporary folder that holds one waiting tab: a
+    /// shell whose terminal is gone.
+    fn store_with_a_waiting_tab() -> (tempfile::TempDir, Store) {
+        use crate::engine::note::{ProcessRef, TerminalRef};
+        use crate::engine::rules::TerminalShape;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        let note = Note::Shell(ShellNote {
+            process: ProcessRef {
+                pid: 20,
+                started_ms: 2_000,
+            },
+            shell: "powershell".into(),
+            cwd: r"C:\Users\demo\code\web-ui".into(),
+            terminal: Some(TerminalRef {
+                adapter: "windows-terminal".into(),
+                process: ProcessRef {
+                    pid: 10,
+                    started_ms: 1_000,
+                },
+                shape: TerminalShape::Tabs,
+                tab_id: None,
+                profile: None,
+                exe: None,
+            }),
+            session: "win-1".into(),
+            offered: false,
+        });
+        store.save(&note).unwrap();
+        (dir, store)
+    }
+
+    /// Returns what the store's notes mean when none of their processes run.
+    fn review_with_nothing_running(store: &Store) -> Vec<Reviewed> {
+        let table = FakeTable::new(&[]);
+        store::review(
+            store,
+            &table,
+            "win-1",
+            Config::default().single_window_close,
+        )
+    }
+
+    #[test]
+    fn only_the_first_new_tab_asks() {
+        let (_dir, store) = store_with_a_waiting_tab();
+        let config = Config::default();
+        let reviewed = review_with_nothing_running(&store);
+        assert!(offer(&store, &reviewed, &config, false).unwrap());
+        let reviewed = review_with_nothing_running(&store);
+        assert!(!offer(&store, &reviewed, &config, false).unwrap());
+        assert_eq!(store.notes().len(), 1, "the tab still waits");
+    }
+
+    #[test]
+    fn a_reopened_agent_tab_never_asks() {
+        let (_dir, store) = store_with_a_waiting_tab();
+        let reviewed = review_with_nothing_running(&store);
+        assert!(!offer(&store, &reviewed, &Config::default(), true).unwrap());
+        assert!(!store.notes()[0].note.offered());
+    }
+
+    #[test]
+    fn tabs_that_the_options_leave_out_are_forgotten() {
+        let (_dir, store) = store_with_a_waiting_tab();
+        let config = Config {
+            offer_shells: false,
+            ..Config::default()
+        };
+        let reviewed = review_with_nothing_running(&store);
+        assert!(!offer(&store, &reviewed, &config, false).unwrap());
+        assert!(store.notes().is_empty());
     }
 }
