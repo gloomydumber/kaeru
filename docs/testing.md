@@ -30,7 +30,8 @@ the one you work in.
 
 ### Windows Terminal
 
-1. `kaeru doctor` reports no problems.
+1. Run `kaeru install`, trust the kaeru hook in Codex's `/hooks`, and open a new tab in the test
+   terminal. `kaeru doctor` reports no problems there.
 2. In the test terminal, open four tabs:
    - A: a shell in some folder;
    - B: Claude Code in another folder, with one message sent;

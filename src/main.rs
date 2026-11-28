@@ -17,7 +17,7 @@ mod tui;
 
 use std::process::ExitCode;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 /// The command line. Its help text is the description in `Cargo.toml`.
@@ -88,18 +88,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         None => tui::pick().map(|()| ExitCode::SUCCESS),
         Some(Command::List) => tui::list().map(|()| ExitCode::SUCCESS),
-        Some(Command::Install) => not_yet("`kaeru install`"),
-        Some(Command::Uninstall) => not_yet("`kaeru uninstall`"),
-        Some(Command::Doctor) => not_yet("`kaeru doctor`"),
+        Some(Command::Install) => install::install().map(|()| ExitCode::SUCCESS),
+        Some(Command::Uninstall) => install::uninstall().map(|()| ExitCode::SUCCESS),
+        Some(Command::Doctor) => install::doctor(),
         Some(Command::Init { shell }) => shells::print_init(shell).map(|()| ExitCode::SUCCESS),
         Some(Command::Shell {
             event: ShellEvent::Start { pid },
         }) => Ok(shells::start(pid)),
         Some(Command::Hook { agent }) => agents::run_hook(agent).map(|()| ExitCode::SUCCESS),
     }
-}
-
-/// Fails with a message that says `what` is not built yet.
-fn not_yet(what: &str) -> Result<ExitCode> {
-    bail!("{what} is not built yet. See the roadmap in README.md.")
 }

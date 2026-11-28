@@ -165,6 +165,40 @@ impl Store {
         let _ = fs::remove_file(cwd_file(&stored.path));
     }
 
+    /// Returns the state folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Returns the path of the config file.
+    pub fn config_path(&self) -> &Path {
+        &self.config
+    }
+
+    /// Deletes everything kaeru keeps: the notes, the lock, the log and the
+    /// config file, and then the state folder if nothing else is in it. Only
+    /// kaeru's own files are deleted, even when `KAERU_STATE_DIR` points to a
+    /// folder that holds other files too.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the notes folder can't be deleted.
+    pub fn delete_all(&self) -> Result<()> {
+        let notes = self.notes_dir();
+        if notes.exists() {
+            fs::remove_dir_all(&notes)
+                .with_context(|| format!("can't delete {}", notes.display()))?;
+        }
+        for file in [self.dir.join("lock"), self.log_path(), self.config.clone()] {
+            let _ = fs::remove_file(file);
+        }
+        let _ = fs::remove_dir(&self.dir);
+        if let Some(folder) = self.config.parent() {
+            let _ = fs::remove_dir(folder);
+        }
+        Ok(())
+    }
+
     /// Takes the lock that lets only one tab ask about waiting tabs, or
     /// returns `None` when another process holds it. The lock is released
     /// when the returned file is dropped, or when the process ends.

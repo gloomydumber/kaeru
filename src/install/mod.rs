@@ -1,2 +1,385 @@
-//! `kaeru install`, `kaeru uninstall` and `kaeru doctor`: the shell profile
-//! line and the agent hooks. Not built yet.
+//! `kaeru install`, `kaeru uninstall` and `kaeru doctor`: the line in the
+//! PowerShell profiles and the agents' hooks. These files aren't kaeru's, so
+//! kaeru asks before it changes each one, and `kaeru uninstall` takes out
+//! exactly what `kaeru install` put in.
+
+mod doctor;
+mod hooks;
+mod profile;
+
+pub use doctor::doctor;
+
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+
+use crate::agents::{claude, codex};
+use crate::store::Store;
+use profile::Profile;
+
+/// The command that Claude Code's hook runs.
+const CLAUDE_HOOK: &str = "kaeru hook claude";
+
+/// The command that Codex's hook runs.
+const CODEX_HOOK: &str = "kaeru hook codex";
+
+/// An agent's hook file.
+struct HookFile {
+    /// The agent, as kaeru names it to you.
+    agent: &'static str,
+    /// The file.
+    path: PathBuf,
+    /// The command that kaeru's hook runs.
+    command: &'static str,
+}
+
+impl HookFile {
+    /// Returns whether the agent is set up on this computer: its folder
+    /// exists. An agent that never ran here has nothing to hook into.
+    fn agent_is_set_up(&self) -> bool {
+        self.path.parent().is_some_and(Path::is_dir)
+    }
+}
+
+/// Returns the agents' hook files: Claude Code's `settings.json`, and Codex's
+/// `hooks.json`.
+fn hook_files() -> Vec<HookFile> {
+    let mut files = Vec::new();
+    if let Some(dir) = claude::config_dir() {
+        files.push(HookFile {
+            agent: "Claude Code",
+            path: dir.join("settings.json"),
+            command: CLAUDE_HOOK,
+        });
+    }
+    if let Some(home) = codex::home_dir() {
+        files.push(HookFile {
+            agent: "Codex",
+            path: home.join("hooks.json"),
+            command: CODEX_HOOK,
+        });
+    }
+    files
+}
+
+/// Sets kaeru up, for `kaeru install`: the line in each PowerShell profile,
+/// and a hook for each agent. It asks before each change.
+///
+/// # Errors
+///
+/// Fails when it doesn't run in a terminal, so that it can't ask, or when a
+/// file can't be read or written.
+pub fn install() -> Result<()> {
+    require_terminal("kaeru install")?;
+    let profiles = profile::profiles();
+    if profiles.is_empty() {
+        println!(
+            "kaeru install sets up PowerShell on Windows so far. See the roadmap in README.md."
+        );
+    }
+    for profile in &profiles {
+        install_profile(profile)?;
+    }
+    for file in hook_files() {
+        if !file.agent_is_set_up() {
+            println!(
+                "{} isn't set up on this computer, so it gets no hook.",
+                file.agent
+            );
+            continue;
+        }
+        if file.command == CODEX_HOOK
+            && let Some(config) = codex_config_with_hooks()
+        {
+            explain_codex_config(&config);
+            continue;
+        }
+        if install_hook(&file)? && file.command == CODEX_HOOK {
+            println!(
+                "Codex runs a new hook only after you trust it: open Codex, type /hooks, and \
+                 trust the kaeru hook."
+            );
+        }
+    }
+    println!("\nOpen a new tab and run kaeru doctor to check the setup.");
+    Ok(())
+}
+
+/// Removes what `kaeru install` added, for `kaeru uninstall`. It asks before
+/// each change, and also offers to delete kaeru's notes and options.
+///
+/// # Errors
+///
+/// Fails when it doesn't run in a terminal, so that it can't ask, or when a
+/// file can't be read or written.
+pub fn uninstall() -> Result<()> {
+    require_terminal("kaeru uninstall")?;
+    for profile in profile::profiles() {
+        let bytes = read_or_empty(&profile.path)?;
+        if profile::has_line(&bytes)?
+            && ask(&format!(
+                "Remove kaeru's lines from the {} profile, {}?",
+                profile.shell,
+                profile.path.display()
+            ))?
+        {
+            write_file(&profile.path, &profile::remove_line(&bytes)?)?;
+            println!("Removed.");
+        }
+    }
+    for file in hook_files() {
+        let mut root = read_json(&file.path)?;
+        if hooks::has_hook(&root, file.command)
+            && ask(&format!(
+                "Remove kaeru's hook from {}'s {}?",
+                file.agent,
+                file.path.display()
+            ))?
+        {
+            hooks::remove_hook(&mut root, file.command);
+            write_json(&file.path, &root)?;
+            let _ = fs::remove_file(backup_of(&file.path));
+            println!("Removed.");
+        }
+    }
+    if let Some(config) = codex_config_with_hooks()
+        && fs::read_to_string(&config).is_ok_and(|text| text.contains(CODEX_HOOK))
+    {
+        println!(
+            "{} runs kaeru's hook. Take out its [[hooks.SessionStart]] entry with {CODEX_HOOK:?} \
+             yourself.",
+            config.display()
+        );
+    }
+    let store = Store::open()?;
+    if ask_default_no(&format!(
+        "Also delete kaeru's notes, log and options, in {}?",
+        store.dir().display()
+    ))? {
+        store.delete_all()?;
+        println!("Deleted.");
+    }
+    Ok(())
+}
+
+/// Adds kaeru's lines to a PowerShell profile, after asking.
+fn install_profile(profile: &Profile) -> Result<()> {
+    let bytes = read_or_empty(&profile.path)?;
+    if profile::has_line(&bytes)? {
+        println!("The {} profile loads kaeru already.", profile.shell);
+        return Ok(());
+    }
+    println!(
+        "\nkaeru adds these lines to the end of the {} profile, {}:\n    {}\n    {}",
+        profile.shell,
+        profile.path.display(),
+        profile::COMMENT,
+        profile::LINE
+    );
+    if ask("Add them?")? {
+        write_file(&profile.path, &profile::add_line(&bytes)?)?;
+        println!("Added.");
+    }
+    Ok(())
+}
+
+/// Adds kaeru's hook to an agent's hook file, after asking, and returns
+/// whether it did. It keeps a copy of the file as it was, next to it.
+fn install_hook(file: &HookFile) -> Result<bool> {
+    let mut root = read_json(&file.path)?;
+    if hooks::has_hook(&root, file.command) {
+        println!("{} runs kaeru's hook already.", file.agent);
+        return Ok(false);
+    }
+    println!(
+        "\nkaeru adds a SessionStart hook that runs {:?} to {}'s {}.",
+        file.command,
+        file.agent,
+        file.path.display()
+    );
+    if !ask("Add it?")? {
+        return Ok(false);
+    }
+    hooks::add_hook(&mut root, file.command)
+        .with_context(|| format!("can't add the hook to {}", file.path.display()))?;
+    if file.path.exists() {
+        fs::copy(&file.path, backup_of(&file.path))?;
+        println!(
+            "The file as it was is kept as {}.",
+            backup_of(&file.path).display()
+        );
+    }
+    write_json(&file.path, &root)?;
+    println!("Added.");
+    Ok(true)
+}
+
+/// Returns Codex's `config.toml` when it declares hooks itself. Codex warns
+/// when one folder has hooks in both `config.toml` and `hooks.json`, so then
+/// kaeru leaves the hook for you to add there.
+fn codex_config_with_hooks() -> Option<PathBuf> {
+    let config = codex::home_dir()?.join("config.toml");
+    let text = fs::read_to_string(&config).ok()?;
+    text.lines()
+        .map(str::trim_start)
+        .any(|line| line.starts_with("[hooks") || line.starts_with("[[hooks"))
+        .then_some(config)
+}
+
+/// Tells you how to add kaeru's hook to a Codex `config.toml` that declares
+/// hooks itself.
+fn explain_codex_config(config: &Path) {
+    if fs::read_to_string(config).is_ok_and(|text| text.contains(CODEX_HOOK)) {
+        println!(
+            "Codex runs kaeru's hook already, from {}.",
+            config.display()
+        );
+        return;
+    }
+    println!(
+        "\nCodex declares hooks in {} already, and it warns when hooks.json has hooks too. \
+         Add this to it yourself, then trust the hook in Codex's /hooks:\n\n\
+         [[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\n\
+         command = {CODEX_HOOK:?}\n",
+        config.display()
+    );
+}
+
+/// Fails unless standard input is a terminal, since `command` asks questions.
+fn require_terminal(command: &str) -> Result<()> {
+    if !io::stdin().is_terminal() {
+        bail!("{command} asks before each change, so run it in a terminal.");
+    }
+    Ok(())
+}
+
+/// Asks a yes or no question, where yes is the default.
+fn ask(question: &str) -> Result<bool> {
+    Ok(answer(question, "[Y/n]")?.is_none_or(|yes| yes))
+}
+
+/// Asks a yes or no question, where no is the default.
+fn ask_default_no(question: &str) -> Result<bool> {
+    Ok(answer(question, "[y/N]")?.is_some_and(|yes| yes))
+}
+
+/// Asks a question until the answer is yes, no or empty, and returns it:
+/// `None` for an empty answer, which means the default.
+fn answer(question: &str, choices: &str) -> Result<Option<bool>> {
+    loop {
+        print!("{question} {choices} ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        if io::stdin().lock().read_line(&mut line)? == 0 {
+            return Ok(Some(false));
+        }
+        match line.trim().to_ascii_lowercase().as_str() {
+            "" => return Ok(None),
+            "y" | "yes" => return Ok(Some(true)),
+            "n" | "no" => return Ok(Some(false)),
+            _ => {}
+        }
+    }
+}
+
+/// Returns a file's bytes, or nothing when the file doesn't exist yet.
+fn read_or_empty(path: &Path) -> Result<Vec<u8>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error).with_context(|| format!("can't read {}", path.display())),
+    }
+}
+
+/// Returns a JSON file's contents, or an empty object when the file doesn't
+/// exist yet.
+fn read_json(path: &Path) -> Result<Value> {
+    let bytes = read_or_empty(path)?;
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(json!({}));
+    }
+    serde_json::from_slice(&bytes).with_context(|| {
+        format!(
+            "can't read {} as JSON, so kaeru leaves it alone",
+            path.display()
+        )
+    })
+}
+
+/// Writes a JSON file, indented as these files usually are.
+fn write_json(path: &Path, value: &Value) -> Result<()> {
+    let mut text = serde_json::to_string_pretty(value)?;
+    text.push('\n');
+    write_file(path, text.as_bytes())
+}
+
+/// Writes a file, creating its folder when needed. The bytes go to a
+/// temporary file that is then renamed, to avoid a half-written file.
+fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).with_context(|| format!("can't create {}", folder.display()))?;
+    }
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".kaeru-tmp");
+    let temp = PathBuf::from(temp);
+    fs::write(&temp, bytes).with_context(|| format!("can't write {}", temp.display()))?;
+    fs::rename(&temp, path).with_context(|| format!("can't write {}", path.display()))
+}
+
+/// Returns the path of the copy that `kaeru install` keeps of a file it
+/// changes.
+fn backup_of(path: &Path) -> PathBuf {
+    let mut name: OsString = path.as_os_str().to_owned();
+    name.push(".kaeru-backup");
+    PathBuf::from(name)
+}
+
+/// Returns where a program is on the PATH, if it is.
+fn on_path(program: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|folder| folder.join(program))
+        .find(|candidate| candidate.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_doesn_t_exist_reads_as_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.json");
+        assert!(read_or_empty(&missing).unwrap().is_empty());
+        assert_eq!(read_json(&missing).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn json_is_written_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new folder").join("settings.json");
+        write_json(&path, &json!({ "a": 1 })).unwrap();
+        assert_eq!(read_json(&path).unwrap(), json!({ "a": 1 }));
+        assert!(fs::read_to_string(&path).unwrap().ends_with("}\n"));
+    }
+
+    #[test]
+    fn broken_json_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, "{ not json").unwrap();
+        assert!(read_json(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn the_backup_sits_next_to_the_file() {
+        assert_eq!(
+            backup_of(Path::new("settings.json")),
+            Path::new("settings.json.kaeru-backup")
+        );
+    }
+}

@@ -1,0 +1,226 @@
+//! `kaeru doctor`: checks the setup, and says what to fix.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use anyhow::Result;
+
+use super::read_or_empty;
+use super::{CODEX_HOOK, codex_config_with_hooks, hook_files, hooks, on_path, profile, read_json};
+use crate::procs::ProcessTable;
+use crate::procs::system::SystemTable;
+use crate::store::Store;
+use crate::terminals::{self, Env};
+
+/// The name of kaeru's executable, which the profile line and the hooks run.
+const KAERU: &str = if cfg!(windows) { "kaeru.exe" } else { "kaeru" };
+
+/// What `kaeru doctor` found, printed one line at a time.
+#[derive(Default)]
+struct Report {
+    /// How many things need fixing.
+    problems: usize,
+}
+
+impl Report {
+    /// Prints something that is set up right.
+    fn ok(&mut self, text: &str) {
+        println!("ok       {text}");
+    }
+
+    /// Prints something that needs fixing, and counts it.
+    fn problem(&mut self, text: &str) {
+        println!("problem  {text}");
+        self.problems += 1;
+    }
+
+    /// Prints something that is worth knowing but needs no fixing.
+    fn note(&mut self, text: &str) {
+        println!("note     {text}");
+    }
+}
+
+/// Checks that kaeru is set up and prints what it found, for `kaeru doctor`.
+/// It exits with 1 when something needs fixing.
+///
+/// # Errors
+///
+/// Fails when the state folder can't be opened.
+pub fn doctor() -> Result<ExitCode> {
+    let mut report = Report::default();
+    match on_path(KAERU) {
+        Some(path) => report.ok(&format!("kaeru is on the PATH: {}", path.display())),
+        None => report
+            .problem("kaeru isn't on the PATH, so the profile line and the hooks can't run it."),
+    }
+    for profile in profile::profiles() {
+        let loads = read_or_empty(&profile.path).and_then(|bytes| profile::has_line(&bytes));
+        match loads {
+            Ok(true) => report.ok(&format!("The {} profile loads kaeru.", profile.shell)),
+            Ok(false) => report.problem(&format!(
+                "The {} profile doesn't load kaeru. Run kaeru install.",
+                profile.shell
+            )),
+            Err(error) => report.problem(&format!("{error:#}")),
+        }
+    }
+    let store = Store::open()?;
+    check_this_tab(&mut report, &store);
+    check_hooks(&mut report);
+    if let Ok(log) = fs::read_to_string(store.log_path()) {
+        let recent: Vec<&str> = log.lines().rev().take(3).collect();
+        if !recent.is_empty() {
+            report.note(&format!(
+                "The last problems in {}:",
+                store.log_path().display()
+            ));
+            for line in recent.iter().rev() {
+                println!("           {line}");
+            }
+        }
+    }
+    if report.problems == 0 {
+        println!("\nNo problems found.");
+        Ok(ExitCode::SUCCESS)
+    } else {
+        Ok(ExitCode::FAILURE)
+    }
+}
+
+/// Checks the tab that `kaeru doctor` runs in: whether it is a tab of a known
+/// terminal, whether its shell loaded kaeru, and whether the terminal reopens
+/// its own tabs.
+fn check_this_tab(report: &mut Report, store: &Store) {
+    let mut table = SystemTable::snapshot();
+    let Some(shell) = table.get(std::process::id()).and_then(|me| me.parent) else {
+        return;
+    };
+    let lineage = table.lineage(shell);
+    let env: Env = std::env::vars().collect();
+    match terminals::tab_of(&terminals::all(), &env, &lineage) {
+        Some((0, terminal)) => {
+            let name = terminals::name_of(&terminal.adapter);
+            let process = lineage.first().and_then(|shell| shell.to_ref());
+            let tracked = process.is_some_and(|process| {
+                store
+                    .notes()
+                    .iter()
+                    .any(|stored| *stored.note.process() == process)
+            });
+            if tracked {
+                report.ok(&format!("This tab of {name} is tracked."));
+            } else {
+                report.problem(&format!(
+                    "This tab of {name} isn't tracked, because its shell didn't load kaeru. \
+                     Open a new tab after kaeru install."
+                ));
+            }
+            if terminal.adapter == "windows-terminal"
+                && let Some(settings) =
+                    restores_its_own_tabs(terminal.exe.as_deref().map(Path::new))
+            {
+                report.problem(&format!(
+                    "Windows Terminal reopens its own tabs (\"firstWindowPreference\" is \
+                     \"persistedWindowLayout\" in {}), so tabs could come back twice. Turn off \
+                     \"Open windows from a previous session\" in its settings.",
+                    settings.display()
+                ));
+            }
+        }
+        Some(_) => report
+            .note("This shell runs inside another program in a tab, which kaeru tracks instead."),
+        None => report.note(
+            "This shell isn't a tab of a terminal that kaeru knows, so kaeru doesn't track it.",
+        ),
+    }
+}
+
+/// Checks the agents' hooks.
+fn check_hooks(report: &mut Report) {
+    for file in hook_files() {
+        if !file.agent_is_set_up() {
+            report.note(&format!("{} isn't set up on this computer.", file.agent));
+            continue;
+        }
+        let inline = (file.command == CODEX_HOOK)
+            .then(codex_config_with_hooks)
+            .flatten();
+        let has_hook = match &inline {
+            Some(config) => fs::read_to_string(config).is_ok_and(|text| text.contains(CODEX_HOOK)),
+            None => match read_json(&file.path) {
+                Ok(root) => hooks::has_hook(&root, file.command),
+                Err(error) => {
+                    report.problem(&format!("{error:#}"));
+                    continue;
+                }
+            },
+        };
+        if has_hook {
+            report.ok(&format!("{} runs kaeru's hook.", file.agent));
+            if file.command == CODEX_HOOK {
+                report.note("Codex runs the hook only after you trust it in /hooks, which kaeru can't check.");
+            }
+        } else {
+            report.problem(&format!(
+                "{} doesn't run kaeru's hook. Run kaeru install.",
+                file.agent
+            ));
+        }
+    }
+}
+
+/// Returns Windows Terminal's settings file when the terminal is set to reopen
+/// its own tabs ("Open windows from a previous session"). For the Microsoft
+/// Store copy, the settings are in its package's folder; for a portable copy,
+/// next to it (verify); and otherwise in the user's local app data.
+fn restores_its_own_tabs(exe: Option<&Path>) -> Option<PathBuf> {
+    let local = dirs::data_local_dir()?;
+    let exe_text = exe.map(|exe| exe.to_string_lossy().to_ascii_lowercase());
+    let folder = exe.and_then(Path::parent);
+    let settings = match (&exe_text, folder) {
+        (Some(text), _) if text.contains(r"\windowsapps\") => {
+            let package = if text.contains("windowsterminalpreview") {
+                "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe"
+            } else {
+                "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
+            };
+            local
+                .join("Packages")
+                .join(package)
+                .join("LocalState")
+                .join("settings.json")
+        }
+        (_, Some(folder)) if folder.join(".portable").exists() => {
+            folder.join("settings").join("settings.json")
+        }
+        _ => local
+            .join("Microsoft")
+            .join("Windows Terminal")
+            .join("settings.json"),
+    };
+    persists_windows(&fs::read_to_string(&settings).ok()?).then_some(settings)
+}
+
+/// Returns whether Windows Terminal's settings make it reopen its own tabs.
+fn persists_windows(settings: &str) -> bool {
+    settings.lines().any(|line| {
+        line.contains("\"firstWindowPreference\"") && line.contains("\"persistedWindowLayout\"")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_terminal_s_own_restore_is_noticed() {
+        assert!(persists_windows(
+            "{\n    \"firstWindowPreference\": \"persistedWindowLayout\",\n}"
+        ));
+        assert!(!persists_windows(
+            "{\n    \"firstWindowPreference\": \"defaultProfile\",\n}"
+        ));
+        assert!(!persists_windows("{}"));
+    }
+}

@@ -77,6 +77,15 @@ pub fn all() -> Vec<Box<dyn TerminalAdapter>> {
     vec![Box::new(windows_terminal::WindowsTerminal)]
 }
 
+/// Returns the name of the terminal whose adapter has the id `adapter`, or
+/// the id itself when this version of kaeru has no such adapter.
+pub fn name_of(adapter: &str) -> String {
+    all()
+        .iter()
+        .find(|known| known.id() == adapter)
+        .map_or_else(|| adapter.to_string(), |known| known.name().to_string())
+}
+
 /// Returns the terminal a shell runs in: the adapter whose process is nearest
 /// to the shell. For example, a shell inside VS Code that was itself started
 /// from Windows Terminal belongs to VS Code.
@@ -151,6 +160,12 @@ mod tests {
         fn reopen(&self, _exe: Option<&Path>, _tabs: &[TabToOpen]) -> Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn terminals_are_named_by_their_adapter() {
+        assert_eq!(name_of("windows-terminal"), "Windows Terminal");
+        assert_eq!(name_of("some-future-terminal"), "some-future-terminal");
     }
 
     #[test]

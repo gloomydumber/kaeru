@@ -7,8 +7,8 @@ Code or Codex, comes back with the same conversation.
 The name is Japanese. kaeru can be written 帰る, "to go home", 返る, "to return to how it was",
 or 蛙, "frog". In Japan, a frog charm is a wish for a safe return.
 
-**Status:** kaeru is in early development and doesn't work yet. This README describes what is
-being built, and the [roadmap](#roadmap) shows what is done.
+**Status:** kaeru is in early development. Its first version, for Windows Terminal and
+PowerShell on Windows, is being tested, and the [roadmap](#roadmap) shows what is done.
 
 ## How it works
 
@@ -36,13 +36,27 @@ A tab you closed yourself is not offered again. kaeru only brings back tabs that
 together with their whole terminal, for example when the terminal crashed or the computer
 restarted.
 
-To learn about your tabs, kaeru needs two things, and `kaeru install` sets up both:
-
-- a line in your shell profile, which tells kaeru about each new tab and keeps track of its
-  folder;
-- a hook for each agent you use, which tells kaeru which conversation runs in which tab.
-
 The details are in [docs/architecture.md](docs/architecture.md).
+
+## Install
+
+kaeru works on Windows, in Windows Terminal with PowerShell, so far.
+
+1. Install kaeru with Rust's package manager:
+   `cargo install --git https://github.com/gloomydumber/kaeru`. Ready-made downloads come with
+   the first release.
+2. Run `kaeru install`. To learn about your tabs, kaeru needs two things, and it asks before it
+   adds each one:
+   - a line in your PowerShell profile, which tells kaeru about each new tab and keeps track of
+     its folder;
+   - a `SessionStart` hook for each agent you use, Claude Code and Codex, which tells kaeru
+     which conversation runs in which tab. It keeps a copy of each agent's file as it was.
+3. If you use Codex, open it, type `/hooks`, and trust the kaeru hook. Codex runs a new hook
+   only after you trust it.
+4. Open a new tab and run `kaeru doctor`. It checks the setup and says what to fix.
+
+`kaeru uninstall` takes out everything that `kaeru install` added, and it can also delete
+kaeru's notes.
 
 ## Roadmap
 

@@ -93,7 +93,8 @@ what `kaeru list` prints.
 
 ### `src/install/`
 
-`kaeru install`, `kaeru uninstall` and `kaeru doctor`.
+`kaeru install` and `kaeru uninstall`, with the PowerShell profiles (`profile.rs`) and the
+agents' hook files (`hooks.rs`), and `kaeru doctor` (`doctor.rs`).
 
 ### `tests/`
 
@@ -220,6 +221,30 @@ what closing a single-window terminal means. They are kept in `config.toml`, in 
 for app config, such as `%APPDATA%\kaeru\config.toml` on Windows, or in the state folder when
 `KAERU_STATE_DIR` is set. When the options leave out every waiting tab, the notes are deleted,
 because those tabs would never come back.
+
+## Setting up
+
+`kaeru install` changes files that aren't kaeru's, so it shows each change and asks first, and
+`kaeru uninstall` takes out exactly what it added.
+
+- PowerShell profiles: the current user's console profile of Windows PowerShell, and of
+  PowerShell 7 when `pwsh.exe` is on the PATH. Both are in the Documents folder that Windows
+  reports, wherever it is redirected to, which is where PowerShell's `$PROFILE` points. kaeru
+  adds a comment and the line `Invoke-Expression (& kaeru init powershell | Out-String)` at the
+  end. It changes the file byte by byte, so that a profile saved in any code page keeps its
+  encoding, and it decodes only a UTF-16 profile.
+- Agents' hook files: Claude Code's `settings.json` in its config folder (`CLAUDE_CONFIG_DIR`, or
+  `~/.claude`), and Codex's `hooks.json` in its home folder (`CODEX_HOME`, or `~/.codex`). kaeru
+  adds a `SessionStart` hook that runs `kaeru hook claude` or `kaeru hook codex`, keeps the
+  rest of the file and its key order, and keeps a copy of the file as it was next to it. An
+  agent whose folder doesn't exist isn't set up on the computer, so it gets no hook. When Codex's
+  `config.toml` declares hooks itself, kaeru asks you to add the hook there instead, because
+  Codex warns when one folder has hooks in both files.
+
+`kaeru doctor` checks all of this: kaeru on the PATH, the profile lines, whether the tab it runs
+in is tracked, the hooks, and the last problems in the log. It also warns when Windows Terminal
+reopens its own tabs, because those tabs would come back twice. It exits with 1 when something
+needs fixing.
 
 ## Housekeeping
 

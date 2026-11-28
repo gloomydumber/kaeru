@@ -160,7 +160,7 @@ fn entry(tab: &Tab) -> Entry {
         what,
         when,
         folder: home_as_tilde(&tab.cwd),
-        terminal: terminal_name(&tab.terminal.adapter),
+        terminal: terminals::name_of(&tab.terminal.adapter),
     }
 }
 
@@ -207,21 +207,12 @@ fn describe(reviewed: &Reviewed) -> String {
     };
     let terminal = reviewed.stored.note.terminal().map_or_else(
         || "unknown terminal".to_string(),
-        |terminal| terminal_name(&terminal.adapter),
+        |terminal| terminals::name_of(&terminal.adapter),
     );
     format!(
         "{what:<12} {}   ({terminal})",
         store::last_cwd(&reviewed.stored)
     )
-}
-
-/// Returns the name of the terminal whose adapter has the id `adapter`, or
-/// the id itself when this version of kaeru has no such adapter.
-fn terminal_name(adapter: &str) -> String {
-    terminals::all()
-        .iter()
-        .find(|known| known.id() == adapter)
-        .map_or_else(|| adapter.to_string(), |known| known.name().to_string())
 }
 
 /// Returns a shell's name as the picker shows it, such as `PowerShell`.
@@ -299,15 +290,6 @@ fn count(tabs: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn terminals_are_listed_by_name() {
-        assert_eq!(terminal_name("windows-terminal"), "Windows Terminal");
-        assert_eq!(
-            terminal_name("some-future-terminal"),
-            "some-future-terminal"
-        );
-    }
 
     #[test]
     fn a_tab_is_named_after_its_folder() {
