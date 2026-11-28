@@ -1,10 +1,6 @@
 //! kaeru reopens terminal tabs after the terminal closes or the computer
 //! restarts. docs/architecture.md describes how the pieces fit together.
 
-// `expect` instead of `allow`, so that clippy (run with `-D warnings`) fails
-// once nothing is unused, until this attribute is removed.
-#![expect(dead_code, reason = "building blocks that no command uses yet")]
-
 mod agents;
 mod engine;
 mod install;

@@ -170,11 +170,6 @@ impl Store {
         &self.dir
     }
 
-    /// Returns the path of the config file.
-    pub fn config_path(&self) -> &Path {
-        &self.config
-    }
-
     /// Deletes everything kaeru keeps: the notes, the lock, the log and the
     /// config file, and then the state folder if nothing else is in it. Only
     /// kaeru's own files are deleted, even when `KAERU_STATE_DIR` points to a
