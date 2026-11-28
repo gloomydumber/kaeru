@@ -3,11 +3,13 @@
 
 #[cfg(test)]
 mod example;
+pub mod windows_terminal;
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
 
+use crate::engine::note::TerminalRef;
 use crate::engine::rules::TerminalShape;
 use crate::procs::ProcInfo;
 
@@ -68,7 +70,7 @@ pub trait TerminalAdapter {
 /// Returns every adapter kaeru knows. Terminals are added one at a time, and
 /// the README roadmap lists them.
 pub fn all() -> Vec<Box<dyn TerminalAdapter>> {
-    Vec::new()
+    vec![Box::new(windows_terminal::WindowsTerminal)]
 }
 
 /// Returns the terminal a shell runs in: the adapter whose process is nearest
@@ -88,6 +90,24 @@ pub fn detect<'a>(
         })
         .min_by_key(|(depth, _, _)| *depth)
         .map(|(_, adapter, process)| (adapter, process))
+}
+
+/// Returns what a note records about the terminal that a shell runs in, or
+/// `None` when the terminal is unknown or its start time can't be read.
+pub fn terminal_ref(
+    adapters: &[Box<dyn TerminalAdapter>],
+    env: &Env,
+    lineage: &[ProcInfo],
+) -> Option<TerminalRef> {
+    let (adapter, process) = detect(adapters, env, lineage)?;
+    Some(TerminalRef {
+        adapter: adapter.id().into(),
+        process: process.to_ref()?,
+        shape: adapter.shape(),
+        tab_id: adapter.tab_id(env),
+        profile: adapter.profile(env),
+        exe: process.exe.as_ref().map(|exe| exe.display().to_string()),
+    })
 }
 
 #[cfg(test)]
@@ -131,6 +151,29 @@ mod tests {
         let (adapter, process) = detect(&adapters, &Env::new(), &chain).unwrap();
         assert_eq!(adapter.id(), "inner-terminal");
         assert_eq!(process.pid, 20);
+    }
+
+    #[test]
+    fn a_terminal_ref_records_the_adapter_and_its_process() {
+        let table = FakeTable::new(&[
+            (20, Some(10), "powershell.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+        ])
+        .with_exe(10, r"C:\tools\terminal\WindowsTerminal.exe");
+        let env = Env::from([
+            ("WT_SESSION".to_string(), "x".to_string()),
+            ("WT_PROFILE_ID".to_string(), "{p}".to_string()),
+        ]);
+        let found = terminal_ref(&all(), &env, &lineage(&table, 20)).unwrap();
+        assert_eq!(found.adapter, "windows-terminal");
+        assert_eq!(found.process.pid, 10);
+        assert_eq!(found.process.started_ms, 1_000);
+        assert_eq!(found.shape, TerminalShape::Tabs);
+        assert_eq!(found.profile.as_deref(), Some("{p}"));
+        assert_eq!(
+            found.exe.as_deref(),
+            Some(r"C:\tools\terminal\WindowsTerminal.exe")
+        );
     }
 
     #[test]

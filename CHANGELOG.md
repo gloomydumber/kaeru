@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- PowerShell tabs in Windows Terminal are tracked. Add
+  `Invoke-Expression (& kaeru init powershell | Out-String)` to your PowerShell profile, and
+  `kaeru list` shows the tabs.
+
 ### Changed
 
 - Building kaeru needs Rust 1.89 or newer.

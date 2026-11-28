@@ -8,10 +8,14 @@
 mod agents;
 mod engine;
 mod install;
+mod os;
 mod procs;
 mod shells;
+mod store;
 mod terminals;
 mod tui;
+
+use std::process::ExitCode;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
@@ -60,26 +64,42 @@ enum Command {
 #[derive(Subcommand)]
 enum ShellEvent {
     /// Record a shell that started in a tab
-    Start,
+    Start {
+        /// The shell's process id
+        #[arg(long)]
+        pid: u32,
+    },
 }
 
-/// Runs the command given on the command line.
-fn main() -> Result<()> {
-    match Cli::parse().command {
+/// Runs the command given on the command line, and prints its error if it
+/// fails.
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("kaeru: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs one command.
+fn run(cli: Cli) -> Result<ExitCode> {
+    match cli.command {
         None => not_yet("The tab picker"),
-        Some(Command::List) => not_yet("`kaeru list`"),
+        Some(Command::List) => tui::list().map(|()| ExitCode::SUCCESS),
         Some(Command::Install) => not_yet("`kaeru install`"),
         Some(Command::Uninstall) => not_yet("`kaeru uninstall`"),
         Some(Command::Doctor) => not_yet("`kaeru doctor`"),
-        Some(Command::Init { shell }) => shells::print_init(shell),
+        Some(Command::Init { shell }) => shells::print_init(shell).map(|()| ExitCode::SUCCESS),
         Some(Command::Shell {
-            event: ShellEvent::Start,
-        }) => not_yet("`kaeru shell start`"),
-        Some(Command::Hook { agent }) => agents::run_hook(agent),
+            event: ShellEvent::Start { pid },
+        }) => Ok(shells::start(pid)),
+        Some(Command::Hook { agent }) => agents::run_hook(agent).map(|()| ExitCode::SUCCESS),
     }
 }
 
 /// Fails with a message that says `what` is not built yet.
-fn not_yet(what: &str) -> Result<()> {
+fn not_yet(what: &str) -> Result<ExitCode> {
     bail!("{what} is not built yet. See the roadmap in README.md.")
 }

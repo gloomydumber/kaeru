@@ -1,0 +1,359 @@
+//! Notes on disk: one JSON file per note in kaeru's state folder, the `.cwd`
+//! file that a shell keeps its folder in, the lock that lets only one tab ask
+//! about waiting tabs, and the log of the commands that print nothing.
+
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+
+use crate::engine::note::Note;
+use crate::engine::rules::{self, Facts, SingleWindowClose, TabState, TerminalShape};
+use crate::procs::{self, ProcessTable};
+
+/// The environment variable that moves the state folder, for tests and for
+/// trying kaeru without touching the real notes.
+pub const STATE_DIR_VAR: &str = "KAERU_STATE_DIR";
+
+/// How large the log may grow, in bytes, before it starts over.
+const LOG_LIMIT: u64 = 256 * 1024;
+
+/// kaeru's state folder.
+pub struct Store {
+    dir: PathBuf,
+}
+
+/// A note, and the file it was read from.
+#[derive(Debug, Clone)]
+pub struct StoredNote {
+    pub path: PathBuf,
+    pub note: Note,
+}
+
+/// A note, and what it means now.
+#[derive(Debug, Clone)]
+pub struct Reviewed {
+    pub stored: StoredNote,
+    pub state: TabState,
+}
+
+impl Store {
+    /// Returns the state folder: the one in `KAERU_STATE_DIR` when that is
+    /// set, or else the OS's usual place for app state.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the OS has no such place, or the folder can't be created.
+    pub fn open() -> Result<Store> {
+        let dir = match std::env::var_os(STATE_DIR_VAR) {
+            Some(dir) => PathBuf::from(dir),
+            None => default_dir().context("this system has no folder for app state")?,
+        };
+        Store::at(dir)
+    }
+
+    /// Returns the store in `dir`, creating the folders it needs.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the folders can't be created.
+    pub fn at(dir: PathBuf) -> Result<Store> {
+        let notes = dir.join("notes");
+        fs::create_dir_all(&notes).with_context(|| format!("can't create {}", notes.display()))?;
+        Ok(Store { dir })
+    }
+
+    /// Returns every note, oldest process first. A file that can't be read
+    /// is skipped and logged.
+    pub fn notes(&self) -> Vec<StoredNote> {
+        let Ok(entries) = fs::read_dir(self.notes_dir()) else {
+            return Vec::new();
+        };
+        let mut notes: Vec<StoredNote> = entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .filter_map(|path| match read_note(&path) {
+                Ok(note) => Some(StoredNote { path, note }),
+                Err(error) => {
+                    self.log(&format!("skipped {}: {error:#}", path.display()));
+                    None
+                }
+            })
+            .collect();
+        notes.sort_by_key(|stored| stored.note.process().started_ms);
+        notes
+    }
+
+    /// Returns the path that a note is saved at.
+    pub fn path_of(&self, note: &Note) -> PathBuf {
+        self.notes_dir().join(file_name(note))
+    }
+
+    /// Writes a note, replacing an earlier one for the same process. The note
+    /// goes to a temporary file that is then renamed, to avoid half-written
+    /// notes after a crash.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file can't be written.
+    pub fn save(&self, note: &Note) -> Result<PathBuf> {
+        let path = self.path_of(note);
+        let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        fs::write(&temp, serde_json::to_vec_pretty(note)?)
+            .with_context(|| format!("can't write {}", temp.display()))?;
+        if let Err(error) = fs::rename(&temp, &path) {
+            let _ = fs::remove_file(&temp);
+            return Err(error).with_context(|| format!("can't write {}", path.display()));
+        }
+        Ok(path)
+    }
+
+    /// Deletes a note, and the `.cwd` file of a shell note.
+    pub fn remove(&self, stored: &StoredNote) {
+        let _ = fs::remove_file(&stored.path);
+        let _ = fs::remove_file(cwd_file(&stored.path));
+    }
+
+    /// Takes the lock that lets only one tab ask about waiting tabs, or
+    /// returns `None` when another process holds it. The lock is released
+    /// when the returned file is dropped, or when the process ends.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the lock file can't be opened.
+    pub fn try_lock(&self) -> Result<Option<File>> {
+        let path = self.dir.join("lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("can't open {}", path.display()))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => {
+                Err(error).with_context(|| format!("can't lock {}", path.display()))
+            }
+        }
+    }
+
+    /// Returns the path of the log.
+    pub fn log_path(&self) -> PathBuf {
+        self.dir.join("kaeru.log")
+    }
+
+    /// Appends a line to the log. The commands that a shell or an agent runs
+    /// print nothing, so their problems go here, for `kaeru doctor` to
+    /// show. The log starts over when it grows past 256 KB.
+    pub fn log(&self, message: &str) {
+        let path = self.log_path();
+        if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > LOG_LIMIT) {
+            let _ = fs::remove_file(&path);
+        }
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(file, "{seconds} [{}] {message}", std::process::id());
+        }
+    }
+
+    /// Returns the folder that the notes are in.
+    fn notes_dir(&self) -> PathBuf {
+        self.dir.join("notes")
+    }
+}
+
+/// Returns a note's file name: its kind, process id and start time, which
+/// together are unique.
+pub fn file_name(note: &Note) -> String {
+    let kind = match note {
+        Note::Shell(_) => "shell",
+        Note::Agent(_) => "agent",
+    };
+    let process = note.process();
+    format!("{kind}-{}-{}.json", process.pid, process.started_ms)
+}
+
+/// Returns the path of the `.cwd` file that belongs to a note file.
+pub fn cwd_file(note_path: &Path) -> PathBuf {
+    note_path.with_extension("cwd")
+}
+
+/// Returns the folder a tab was last in: what its shell wrote to the `.cwd`
+/// file, or else the folder the note records.
+pub fn last_cwd(stored: &StoredNote) -> String {
+    let recorded = match &stored.note {
+        Note::Shell(note) => &note.cwd,
+        Note::Agent(note) => &note.cwd,
+    };
+    fs::read_to_string(cwd_file(&stored.path))
+        .ok()
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| recorded.clone())
+}
+
+/// Returns what every note means now, and deletes the notes of closed tabs,
+/// as docs/architecture.md describes under Housekeeping.
+pub fn review(
+    store: &Store,
+    table: &dyn ProcessTable,
+    session: &str,
+    single_window_close: SingleWindowClose,
+) -> Vec<Reviewed> {
+    let mut kept = Vec::new();
+    for stored in store.notes() {
+        let terminal = stored.note.terminal();
+        let facts = Facts {
+            program: procs::liveness(table, stored.note.process()),
+            terminal: terminal.map(|terminal| procs::liveness(table, &terminal.process)),
+            shape: terminal.map_or(TerminalShape::SingleWindow, |terminal| terminal.shape),
+            same_session: stored.note.session() == session,
+            single_window_close,
+        };
+        let state = rules::decide(&facts);
+        if state == TabState::Closed {
+            store.remove(&stored);
+        } else {
+            kept.push(Reviewed { stored, state });
+        }
+    }
+    kept
+}
+
+/// Reads one note file.
+fn read_note(path: &Path) -> Result<Note> {
+    Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
+}
+
+/// Returns the OS's usual folder for kaeru's state.
+fn default_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    let base = dirs::state_dir();
+    #[cfg(not(target_os = "linux"))]
+    let base = dirs::data_local_dir();
+    base.map(|dir| dir.join("kaeru"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::note::{ProcessRef, ShellNote, TerminalRef};
+    use crate::procs::fake::FakeTable;
+
+    fn temp_store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        (dir, store)
+    }
+
+    fn shell(pid: u32, started_ms: u64, terminal: Option<(u32, u64)>) -> Note {
+        Note::Shell(ShellNote {
+            process: ProcessRef { pid, started_ms },
+            shell: "powershell".into(),
+            cwd: r"C:\Users\demo\code\api-server".into(),
+            terminal: terminal.map(|(pid, started_ms)| TerminalRef {
+                adapter: "windows-terminal".into(),
+                process: ProcessRef { pid, started_ms },
+                shape: TerminalShape::Tabs,
+                tab_id: None,
+                profile: None,
+                exe: None,
+            }),
+            session: "win-1".into(),
+            offered: false,
+        })
+    }
+
+    #[test]
+    fn a_saved_note_reads_back() {
+        let (_dir, store) = temp_store();
+        let note = shell(10, 1_000, None);
+        let path = store.save(&note).unwrap();
+        assert!(path.ends_with("shell-10-1000.json"));
+        let notes = store.notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].note, note);
+    }
+
+    #[test]
+    fn saving_the_same_process_again_replaces_its_note() {
+        let (_dir, store) = temp_store();
+        store.save(&shell(10, 1_000, None)).unwrap();
+        store.save(&shell(10, 1_000, Some((1, 500)))).unwrap();
+        let notes = store.notes();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].note.terminal().is_some());
+    }
+
+    #[test]
+    fn removing_a_note_also_removes_its_cwd_file() {
+        let (_dir, store) = temp_store();
+        let path = store.save(&shell(10, 1_000, None)).unwrap();
+        fs::write(cwd_file(&path), "D:\\work").unwrap();
+        store.remove(&store.notes()[0]);
+        assert!(!path.exists());
+        assert!(!cwd_file(&path).exists());
+    }
+
+    #[test]
+    fn an_unreadable_note_is_skipped_and_logged() {
+        let (dir, store) = temp_store();
+        fs::write(dir.path().join("notes").join("shell-1-1.json"), "not json").unwrap();
+        assert!(store.notes().is_empty());
+        let log = fs::read_to_string(store.log_path()).unwrap();
+        assert!(log.contains("skipped"));
+    }
+
+    #[test]
+    fn the_last_folder_comes_from_the_cwd_file() {
+        let (_dir, store) = temp_store();
+        let path = store.save(&shell(10, 1_000, None)).unwrap();
+        let stored = store.notes().remove(0);
+        assert_eq!(last_cwd(&stored), r"C:\Users\demo\code\api-server");
+        fs::write(cwd_file(&path), "D:\\work\\프로젝트\r\n").unwrap();
+        assert_eq!(last_cwd(&stored), "D:\\work\\프로젝트");
+    }
+
+    #[test]
+    fn only_one_holder_gets_the_lock() {
+        let (_dir, store) = temp_store();
+        let first = store.try_lock().unwrap();
+        assert!(first.is_some());
+        assert!(store.try_lock().unwrap().is_none());
+        drop(first);
+        assert!(store.try_lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn review_deletes_closed_tabs_and_keeps_the_rest() {
+        let (_dir, store) = temp_store();
+        let open = store.save(&shell(10, 1_000, Some((1, 500)))).unwrap();
+        let closed = store.save(&shell(20, 2_000, Some((1, 500)))).unwrap();
+        let waiting = store.save(&shell(30, 3_000, Some((2, 600)))).unwrap();
+        let table = FakeTable::new(&[
+            (10, Some(1), "powershell.exe", Some(1_000)),
+            (1, None, "WindowsTerminal.exe", Some(500)),
+        ]);
+        let reviewed = review(&store, &table, "win-1", SingleWindowClose::Forget);
+        let states: Vec<(&Path, TabState)> = reviewed
+            .iter()
+            .map(|reviewed| (reviewed.stored.path.as_path(), reviewed.state))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                (open.as_path(), TabState::Open),
+                (waiting.as_path(), TabState::Waiting)
+            ]
+        );
+        assert!(!closed.exists());
+    }
+}

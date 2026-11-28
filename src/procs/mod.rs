@@ -1,8 +1,10 @@
 //! Process information.
 //!
 //! Everything above this module works on the [`ProcessTable`] trait, so that
-//! the logic can be tested with a fake table. The real table, one per OS, is
-//! not built yet.
+//! the logic can be tested with a fake table. [`system::SystemTable`] is the
+//! real one, read from the OS.
+
+pub mod system;
 
 use std::path::PathBuf;
 
@@ -30,6 +32,9 @@ pub struct ProcInfo {
     /// The start time, in milliseconds since the Unix epoch, or `None` when
     /// the process can't be inspected.
     pub started_ms: Option<u64>,
+    /// The command line, with its arguments joined by spaces, if it can be
+    /// read.
+    pub command_line: Option<String>,
 }
 
 impl ProcInfo {
@@ -112,11 +117,29 @@ pub(crate) mod fake {
                             name: name.into(),
                             exe: None,
                             started_ms,
+                            command_line: None,
                         };
                         (pid, info)
                     })
                     .collect(),
             )
+        }
+
+        /// Returns the table with a command line for one of its processes.
+        pub(crate) fn with_command_line(mut self, pid: u32, command_line: &str) -> Self {
+            if let Some(info) = self.0.get_mut(&pid) {
+                info.command_line = Some(command_line.into());
+            }
+            self
+        }
+
+        /// Returns the table with an executable path for one of its
+        /// processes.
+        pub(crate) fn with_exe(mut self, pid: u32, exe: &str) -> Self {
+            if let Some(info) = self.0.get_mut(&pid) {
+                info.exe = Some(exe.into());
+            }
+            self
         }
     }
 

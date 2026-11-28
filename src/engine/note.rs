@@ -32,6 +32,10 @@ pub struct TerminalRef {
     /// profiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// The terminal app's executable, so that tabs reopen in the same copy
+    /// of the terminal, such as a portable one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe: Option<String>,
 }
 
 /// One note: a shell tab or an agent session.
@@ -42,6 +46,32 @@ pub enum Note {
     Shell(ShellNote),
     /// An agent session running in a tab.
     Agent(AgentNote),
+}
+
+impl Note {
+    /// Returns the process the note is about.
+    pub fn process(&self) -> &ProcessRef {
+        match self {
+            Note::Shell(note) => &note.process,
+            Note::Agent(note) => &note.process,
+        }
+    }
+
+    /// Returns the terminal the note's tab runs in, if kaeru knows it.
+    pub fn terminal(&self) -> Option<&TerminalRef> {
+        match self {
+            Note::Shell(note) => note.terminal.as_ref(),
+            Note::Agent(note) => note.terminal.as_ref(),
+        }
+    }
+
+    /// Returns the boot and sign-in session the note was written in.
+    pub fn session(&self) -> &str {
+        match self {
+            Note::Shell(note) => &note.session,
+            Note::Agent(note) => &note.session,
+        }
+    }
 }
 
 /// A shell running in a terminal tab.
@@ -102,6 +132,7 @@ mod tests {
             shape: TerminalShape::Tabs,
             tab_id: Some("00000000-0000-4000-8000-00000000000a".into()),
             profile: None,
+            exe: Some(r"C:\tools\terminal\WindowsTerminal.exe".into()),
         }
     }
 

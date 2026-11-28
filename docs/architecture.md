@@ -53,14 +53,28 @@ be tested with made-up input.
 ### `src/procs/`
 
 Process trees. `lineage` walks from a process up through its parents, and `liveness` tells
-whether a process in a note still runs. Both work on the `ProcessTable` trait, which the OS or a
-test (`procs::fake::FakeTable`) provides.
+whether a process in a note still runs. Both work on the `ProcessTable` trait, which
+`procs::system::SystemTable` provides from the OS, through sysinfo, and a test provides with
+`procs::fake::FakeTable`.
+
+### `src/os/`
+
+The thin layer that calls the OS directly, and the only place with `unsafe` code. It holds the
+session id that tells whether the computer restarted or you signed out (see
+[Restarts and sign-outs](#restarts-and-sign-outs)).
+
+### `src/store/`
+
+Notes on disk: reading, writing and deleting them, the `.cwd` file of each shell tab, the lock
+that lets one tab ask about waiting tabs, and the log. `review` applies the rule to every note
+and deletes the notes of closed tabs.
 
 ### `src/terminals/`
 
 One adapter per terminal app, behind the `TerminalAdapter` trait, and `detect`, which finds the
-terminal a shell runs in. `example.rs` is a complete adapter for a made-up terminal. It is
-compiled with the tests, and you copy it when [adding a terminal](adding-a-terminal.md).
+terminal a shell runs in. `windows_terminal.rs` is the adapter for Windows Terminal.
+`example.rs` is a complete adapter for a made-up terminal. It is compiled with the tests, and you
+copy it when [adding a terminal](adding-a-terminal.md).
 
 ### `src/shells/`
 
@@ -73,7 +87,7 @@ its process, and how to resume a conversation.
 
 ### `src/tui/`
 
-The picker and its options screen.
+The picker and its options screen, and what `kaeru list` prints.
 
 ### `src/install/`
 
@@ -125,6 +139,11 @@ shape, and opens tabs in it. When more than one adapter matches, as for a shell 
 that was started from Windows Terminal, the terminal nearest to the shell wins. Tabs reopen in
 the terminal they came from.
 
+Windows Terminal starts each tab's shell as a direct child of `WindowsTerminal.exe`, and sets
+`WT_SESSION` and `WT_PROFILE_ID` in the tab. Its adapter counts a shell as a tab only when both
+hold, so that a shell inside another program in the tab, such as a nested shell or an editor,
+isn't a tab of its own. A tab reopens with the profile in `WT_PROFILE_ID`.
+
 Some terminals reopen their own tabs after a restart: macOS Terminal and iTerm2, and Windows
 Terminal when "Open windows from a previous session" is on. A restored tab can keep an id that
 the adapter reports, such as `TERM_SESSION_ID` in macOS Terminal (verify). When a new shell
@@ -139,16 +158,25 @@ Each note is a JSON file in kaeru's state folder:
 - macOS: `~/Library/Application Support/kaeru/notes/`
 - Linux: `$XDG_STATE_HOME/kaeru/notes/`, usually `~/.local/state/kaeru/notes/`
 
-A note is written to a temporary file and then renamed, to avoid half-written notes after a
-crash. Unknown fields are ignored, so that an older kaeru can read notes from a newer one.
+A note's file name is its kind, process id and start time, such as
+`shell-1234-1700000000000.json`. A shell note has a `.cwd` file next to it, where the shell keeps
+its current folder. A note is written to a temporary file and then renamed, to avoid
+half-written notes after a crash. Unknown fields are ignored, so that an older kaeru can read
+notes from a newer one.
+
+The state folder also holds `lock`, which lets one tab ask about waiting tabs, and `kaeru.log`.
+The commands that a shell or an agent runs print nothing, so their problems go to the log.
+Setting `KAERU_STATE_DIR` moves the state folder, for tests and for trying kaeru without
+touching the real notes.
 
 ## Restarts and sign-outs
 
 The single-window rule needs to know whether the computer restarted, or you signed out, since a
 note was written. For that, each note stores a session id:
 
-- Windows: a random id in a volatile registry key. Windows deletes volatile keys when you sign
-  out or restart, which also covers Fast Startup, where the boot time stays the same.
+- Windows: an id in a volatile registry key, `HKEY_CURRENT_USER\Software\kaeru\Session`.
+  Windows deletes volatile keys when you sign out or restart, which also covers Fast Startup,
+  where the boot time stays the same.
 - macOS and Linux: the boot time, plus the login session where there is one.
 
 ## Asking once
