@@ -1,0 +1,182 @@
+# Architecture
+
+This document describes how kaeru works and where its code is. It describes the design; the
+[roadmap](../README.md#roadmap) in the README says which parts are built.
+
+## Overview
+
+kaeru keeps a small note for every terminal tab, and for every agent session (such as Claude
+Code or Codex) running in a tab. A note records two processes: the tab's own process, and the
+process of the terminal the tab runs in. Later, kaeru checks which of the two still run, and
+that tells it what happened to the tab:
+
+| The tab's process | Its terminal | Terminal shape | What happened | What kaeru does |
+|---|---|---|---|---|
+| running | any state | any | The tab is still open. | Keeps the note. |
+| gone | running | any | You closed the tab. | Deletes the note. |
+| gone | gone | tabs | The whole terminal closed or crashed, or the computer restarted. | Offers to reopen the tab. |
+| gone | gone | single window | The window closed, which is the same as closing the tab. | Forgets the tab, unless the computer restarted or you signed out since then. An option makes kaeru offer it anyway. |
+
+Each terminal's adapter knows the terminal's shape:
+
+- Tabs: one app process hosts many tabs and windows, as in Windows Terminal, Warp and iTerm2.
+  When one process hosts all the windows, closing one window while another stays open counts as
+  closing the tabs in it.
+- Single window: each window is its own process with one shell, as in Git Bash (mintty) and the
+  classic Windows console.
+
+On macOS, a terminal app usually keeps running after you close its last window (verify), so
+there the whole terminal goes away only when you quit the app with Cmd+Q. On Windows, closing
+the last window, for example with Alt+F4, quits Windows Terminal.
+
+A note whose terminal kaeru doesn't know is treated like a single window. A process that exists
+but can't be inspected, for example because it runs elevated, counts as running, to avoid
+offering a tab that may still be open.
+
+The exact rule is the `decide` function in `src/engine/rules.rs`, and its tests follow the
+table above row by row.
+
+## Code map
+
+Files, modules and types are named here so that you can find them with a symbol search.
+
+### `src/main.rs`
+
+The command line, built with clap. Each command calls into the modules below.
+
+### `src/engine/`
+
+Notes (`note.rs`) and the rule (`rules.rs`). A `Note` is either a `ShellNote` or an `AgentNote`.
+This is where kaeru makes its decisions, and it never calls the OS, so that every decision can
+be tested with made-up input.
+
+### `src/procs/`
+
+Process trees. `lineage` walks from a process up through its parents, and `liveness` tells
+whether a process in a note still runs. Both work on the `ProcessTable` trait, which the OS or a
+test (`procs::fake::FakeTable`) provides.
+
+### `src/terminals/`
+
+One adapter per terminal app, behind the `TerminalAdapter` trait, and `detect`, which finds the
+terminal a shell runs in. `example.rs` is a complete adapter for a made-up terminal. It is
+compiled with the tests, and you copy it when [adding a terminal](adding-a-terminal.md).
+
+### `src/shells/`
+
+The snippets that `kaeru init <shell>` prints, one per shell.
+
+### `src/agents/`
+
+One module per agent, such as `claude.rs` for Claude Code: what its hook sends, how to recognize
+its process, and how to resume a conversation.
+
+### `src/tui/`
+
+The picker and its options screen.
+
+### `src/install/`
+
+`kaeru install`, `kaeru uninstall` and `kaeru doctor`.
+
+### `tests/`
+
+`conventions.rs`, which checks the repository against [CONVENTIONS.md](../CONVENTIONS.md).
+
+## Process identity
+
+Operating systems reuse process ids. kaeru identifies a process by its id and its start time
+(`ProcessRef`), to avoid mistaking a new process that got an old id for the one in a note.
+Parent ids can be stale in the same way. When a process's recorded parent started after the
+process itself, the real parent has ended and its id was reused, so `lineage` stops there.
+
+## Tracking a tab
+
+`kaeru init <shell>` prints a snippet for the shell, and one line in the shell's profile or rc
+file loads it, the same way zoxide and starship are set up. The snippet does two things:
+
+1. When the shell starts, it runs `kaeru shell start` once. kaeru writes the tab's note, and if
+   tabs are waiting and nobody has been asked about them yet, it shows the picker.
+2. Whenever the folder changes, the shell writes it to the note's `.cwd` file itself, so that no
+   process starts on each prompt.
+
+## Agent sessions
+
+Each agent integration tells kaeru which conversation runs in which tab, and how to resume it.
+Agents that can run a command when a session starts or resumes call `kaeru hook <agent>` from
+that hook, with details about the session, such as its id and folder, as JSON on standard input.
+Claude Code has such a hook (`SessionStart`), and so does Codex (verify).
+
+The hook walks up the process tree to find the agent's process, the shell it runs in and the
+terminal, and writes an agent note. Runs that aren't interactive sessions, such as `claude -p`,
+are ignored.
+
+An agent note points to the `ProcessRef` of its shell, and that link makes an agent session and
+its tab one entry in the picker, in any terminal. When the tab comes back, its shell starts in
+the folder and runs the agent's resume command, such as `claude --resume <id>` or
+`codex resume <id>`. When there is nothing to resume (a Claude Code session that never got a
+message has no conversation file), the agent starts fresh. If the agent ended but the tab stayed
+open, the tab comes back as a plain shell.
+
+## Terminals
+
+A terminal adapter recognizes its terminal in a shell's process tree, knows the terminal's
+shape, and opens tabs in it. When more than one adapter matches, as for a shell inside VS Code
+that was started from Windows Terminal, the terminal nearest to the shell wins. Tabs reopen in
+the terminal they came from.
+
+Some terminals reopen their own tabs after a restart: macOS Terminal and iTerm2, and Windows
+Terminal when "Open windows from a previous session" is on. A restored tab can keep an id that
+the adapter reports, such as `TERM_SESSION_ID` in macOS Terminal (verify). When a new shell
+starts with the tab id of a waiting note, kaeru resumes the agent in that tab instead of opening
+a duplicate. Adapters add this one terminal at a time.
+
+## Notes on disk
+
+Each note is a JSON file in kaeru's state folder:
+
+- Windows: `%LOCALAPPDATA%\kaeru\notes\`
+- macOS: `~/Library/Application Support/kaeru/notes/`
+- Linux: `$XDG_STATE_HOME/kaeru/notes/`, usually `~/.local/state/kaeru/notes/`
+
+A note is written to a temporary file and then renamed, to avoid half-written notes after a
+crash. Unknown fields are ignored, so that an older kaeru can read notes from a newer one.
+
+## Restarts and sign-outs
+
+The single-window rule needs to know whether the computer restarted, or you signed out, since a
+note was written. For that, each note stores a session id:
+
+- Windows: a random id in a volatile registry key. Windows deletes volatile keys when you sign
+  out or restart, which also covers Fast Startup, where the boot time stays the same.
+- macOS and Linux: the boot time, plus the login session where there is one.
+
+## Asking once
+
+When tabs are waiting, the first new tab shows the picker. kaeru takes a named lock and marks the
+notes as offered as soon as the picker shows them, to avoid two tabs that open at the same
+moment both asking. Running `kaeru` shows the picker at any time.
+
+## Housekeeping
+
+kaeru deletes the notes of closed tabs whenever it runs: when a tab opens, when an agent session
+starts, and on `kaeru list`. So a tab that you closed right before the whole terminal, with
+nothing started in between, can be offered once.
+
+## Invariants
+
+These hold everywhere in the code. Breaking one is a bug.
+
+- The engine never calls the OS.
+- Nothing starts a process on each shell prompt.
+- Agent hooks print nothing to standard output and always exit 0, to avoid breaking or
+  cluttering the agent that runs them.
+- kaeru never offers a tab that may still be open.
+- kaeru asks before it changes a file it doesn't own, such as a shell profile or an agent's
+  settings, and `kaeru uninstall` removes everything that `kaeru install` added.
+- Names stored in notes (adapter ids, note kinds and field names) never change after a release.
+  New fields are optional, so that older versions can still read newer notes.
+- kaeru puts one command on the PATH, `kaeru`, and everything else is a subcommand, to avoid
+  clashing with commands that other tools install.
+- kaeru runs whenever a shell or an agent session starts, so it has to be fast. It reads process
+  information from each OS's native process APIs, not from slower layers such as WMI.

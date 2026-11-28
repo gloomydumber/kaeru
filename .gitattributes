@@ -1,0 +1,4 @@
+# Text files are checked out with LF line endings on every OS, so that the
+# shell snippets that kaeru embeds still work in bash and zsh when the code is
+# checked out on Windows.
+* text=auto eol=lf

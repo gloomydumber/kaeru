@@ -1,0 +1,63 @@
+# Adding a terminal
+
+A terminal adapter teaches kaeru about one terminal app. The `TerminalAdapter` trait in
+[src/terminals/mod.rs](../src/terminals/mod.rs) defines it, and its doc comments are the exact
+contract. In short, an adapter answers five questions:
+
+1. Is this shell running in me? `find` gets the shell's environment variables and its process
+   lineage (the shell first, then its parent, and so on), and returns the terminal's process if
+   it is there.
+2. What is my shape? `shape` is `Tabs` if one app process hosts many tabs, or `SingleWindow` if
+   each window is its own process with one shell.
+3. How do I open tabs? `reopen` gets the tabs to open (title, folder, profile, shell, and what
+   to run in it) and opens them, in one window when possible.
+4. Does a tab keep its id when I restore my own session? `tab_id` returns that id. It is
+   optional.
+5. Which of my profiles does this tab use? `profile` returns it, for terminals that have
+   profiles. It is optional too.
+
+`id` is the adapter's name in notes, and `name` is what the picker shows.
+
+## Steps
+
+1. Research the terminal with the checklist below, and add what you found to the table at the
+   end of this page.
+2. Copy [src/terminals/example.rs](../src/terminals/example.rs) to
+   `src/terminals/<terminal>.rs`. It is a complete adapter with tests, and it is compiled with
+   the rest of the code, so it always matches the trait. Put OS-specific parts behind
+   `#[cfg(target_os = "...")]`.
+3. Add the adapter to `terminals::all()`.
+4. Adapt the tests, with made-up data only:
+   - `find` with a fake lineage (`procs::fake::FakeTable`), shaped like the real process tree;
+   - the command that `reopen` runs, for folders with spaces, quotes and non-ASCII characters.
+     Build the command in a pure function and test that function, and keep the code that
+     launches it thin.
+5. Add a manual checklist to [testing.md](testing.md), and update the
+   [roadmap](../README.md#roadmap).
+
+## Research checklist
+
+- Process tree, from the terminal down to the shell:
+  - Windows: `Get-CimInstance Win32_Process | Select ProcessId, ParentProcessId, Name, CommandLine`
+  - macOS and Linux: `ps -axo pid,ppid,lstart,comm`
+- Environment variables that the terminal sets in the shell, such as `TERM_PROGRAM` or
+  `WT_SESSION`.
+- Shape: tabs in one process, or one process per window? Does the app keep running after its
+  last window closes? (This is common on macOS.)
+- Opening tabs from outside: a command-line tool, a URI scheme, AppleScript, D-Bus, or a config
+  file. Can it open several tabs in one window, and run a command in the new tab?
+- Session restore: does the terminal reopen its own tabs, and does a restored tab keep an id?
+- Permissions: macOS asks the user to allow controlling other apps (Automation) the first time.
+
+## What we know about each terminal
+
+A row marked (verify) comes from documentation and hasn't been checked on a real machine yet.
+
+| Terminal | OS | Shape | Process to look for | Hints in the shell | Opening tabs |
+|---|---|---|---|---|---|
+| Windows Terminal | Windows | tabs; all windows in one process | `WindowsTerminal.exe` | `WT_SESSION`, `WT_PROFILE_ID` | `wt.exe -w 0 new-tab -p <profile> -d <dir> <command>`. A portable copy has its own `wt.exe` next to `WindowsTerminal.exe` |
+| Git Bash (mintty) (verify) | Windows | single window | `mintty.exe` | `MSYSTEM` | start `mintty.exe` with bash and a command |
+| Warp (verify) | Windows, macOS, Linux | tabs | `warp.exe` or `Warp` | `TERM_PROGRAM=WarpTerminal` | launch configurations (YAML) opened through a `warp://` URI |
+| Terminal (verify) | macOS | tabs; keeps running after the last window closes | `Terminal`; shells start through `login` | `TERM_PROGRAM=Apple_Terminal`, `TERM_SESSION_ID` | AppleScript `do script` |
+| iTerm2 (verify) | macOS | tabs; may keep shells in a separate server process | `iTerm2`, `iTermServer-*` | `TERM_PROGRAM=iTerm.app`, `ITERM_SESSION_ID` | AppleScript `create tab with default profile`, then `write text` |
+| Ghostty (verify) | macOS, Linux | tabs | `ghostty` | `TERM_PROGRAM=ghostty` | command-line tool, or `open -na Ghostty --args ...` on macOS |

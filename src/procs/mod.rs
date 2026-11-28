@@ -1,0 +1,193 @@
+//! Process information.
+//!
+//! Everything above this module works on the [`ProcessTable`] trait, so that
+//! the logic can be tested with a fake table. The real table, one per OS, is
+//! not built yet.
+
+use std::path::PathBuf;
+
+use crate::engine::note::ProcessRef;
+use crate::engine::rules::Liveness;
+
+/// How far apart two start times of the same process can be. Different OS
+/// APIs round start times differently.
+const START_TOLERANCE_MS: u64 = 2_000;
+
+/// How many processes `lineage` walks at most. Real process trees are
+/// shallow; the limit guards against loops in bad data.
+const MAX_DEPTH: usize = 32;
+
+/// What kaeru knows about one running process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcInfo {
+    pub pid: u32,
+    /// The parent's process id, if the process has a parent.
+    pub parent: Option<u32>,
+    /// The executable's file name, such as `WindowsTerminal.exe` or `zsh`.
+    pub name: String,
+    /// The executable's full path, if it can be read.
+    pub exe: Option<PathBuf>,
+    /// The start time, in milliseconds since the Unix epoch, or `None` when
+    /// the process can't be inspected.
+    pub started_ms: Option<u64>,
+}
+
+impl ProcInfo {
+    /// Returns this process as a [`ProcessRef`] for a note, or `None` when
+    /// its start time is unknown.
+    pub fn to_ref(&self) -> Option<ProcessRef> {
+        Some(ProcessRef {
+            pid: self.pid,
+            started_ms: self.started_ms?,
+        })
+    }
+}
+
+/// A source of process information: the OS, or a fixed table in tests.
+pub trait ProcessTable {
+    /// Returns the process with this id, if there is one.
+    fn get(&self, pid: u32) -> Option<ProcInfo>;
+}
+
+/// Returns the process and its ancestors, nearest first.
+///
+/// The walk stops when a "parent" started after its child, because then the
+/// real parent has ended and an unrelated process reused its id.
+pub fn lineage(table: &dyn ProcessTable, pid: u32) -> Vec<ProcInfo> {
+    let mut chain: Vec<ProcInfo> = Vec::new();
+    let mut next = Some(pid);
+    while let Some(id) = next {
+        if chain.len() >= MAX_DEPTH || chain.iter().any(|p| p.pid == id) {
+            break;
+        }
+        let Some(info) = table.get(id) else { break };
+        let child_start = chain.last().and_then(|child| child.started_ms);
+        if let (Some(child), Some(parent)) = (child_start, info.started_ms) {
+            if parent > child.saturating_add(START_TOLERANCE_MS) {
+                break;
+            }
+        }
+        next = info.parent;
+        chain.push(info);
+    }
+    chain
+}
+
+/// Returns whether the process in a note is still the same running process.
+pub fn liveness(table: &dyn ProcessTable, process: &ProcessRef) -> Liveness {
+    match table.get(process.pid) {
+        None => Liveness::Gone,
+        Some(ProcInfo {
+            started_ms: None, ..
+        }) => Liveness::Unknown,
+        Some(ProcInfo {
+            started_ms: Some(started),
+            ..
+        }) if started.abs_diff(process.started_ms) <= START_TOLERANCE_MS => Liveness::Running,
+        // Same id, different start time: another process reused the id.
+        Some(_) => Liveness::Gone,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::collections::HashMap;
+
+    use super::{ProcInfo, ProcessTable};
+
+    /// A fixed process table for tests, built from
+    /// `(pid, parent, name, started_ms)` tuples.
+    pub(crate) struct FakeTable(HashMap<u32, ProcInfo>);
+
+    impl FakeTable {
+        /// Returns a table that holds these processes.
+        pub(crate) fn new(entries: &[(u32, Option<u32>, &str, Option<u64>)]) -> Self {
+            FakeTable(
+                entries
+                    .iter()
+                    .map(|&(pid, parent, name, started_ms)| {
+                        let info = ProcInfo {
+                            pid,
+                            parent,
+                            name: name.into(),
+                            exe: None,
+                            started_ms,
+                        };
+                        (pid, info)
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    impl ProcessTable for FakeTable {
+        fn get(&self, pid: u32) -> Option<ProcInfo> {
+            self.0.get(&pid).cloned()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::FakeTable;
+    use super::*;
+
+    fn names(chain: &[ProcInfo]) -> Vec<&str> {
+        chain.iter().map(|p| p.name.as_str()).collect()
+    }
+
+    #[test]
+    fn lineage_walks_up_to_the_terminal() {
+        let table = FakeTable::new(&[
+            (40, Some(30), "kaeru.exe", Some(400)),
+            (30, Some(20), "claude.exe", Some(300)),
+            (20, Some(10), "powershell.exe", Some(200)),
+            (10, Some(1), "WindowsTerminal.exe", Some(100)),
+        ]);
+        assert_eq!(
+            names(&lineage(&table, 40)),
+            [
+                "kaeru.exe",
+                "claude.exe",
+                "powershell.exe",
+                "WindowsTerminal.exe"
+            ]
+        );
+    }
+
+    #[test]
+    fn lineage_stops_at_a_reused_parent_id() {
+        // The shell's real parent ended; its id 10 now belongs to a newer
+        // process.
+        let table = FakeTable::new(&[
+            (20, Some(10), "bash", Some(200_000)),
+            (10, Some(1), "unrelated", Some(900_000)),
+        ]);
+        assert_eq!(names(&lineage(&table, 20)), ["bash"]);
+    }
+
+    #[test]
+    fn lineage_survives_a_loop() {
+        let table = FakeTable::new(&[(1, Some(2), "a", Some(1)), (2, Some(1), "b", Some(1))]);
+        assert_eq!(names(&lineage(&table, 1)), ["a", "b"]);
+    }
+
+    #[test]
+    fn liveness_compares_start_times() {
+        let table = FakeTable::new(&[(7, None, "zsh", Some(10_000)), (8, None, "x", None)]);
+        let at = |pid, started_ms| liveness(&table, &ProcessRef { pid, started_ms });
+        assert_eq!(at(7, 10_000), Liveness::Running);
+        assert_eq!(
+            at(7, 11_500),
+            Liveness::Running,
+            "within rounding tolerance"
+        );
+        assert_eq!(
+            at(7, 50_000),
+            Liveness::Gone,
+            "id reused by a newer process"
+        );
+        assert_eq!(at(9, 10_000), Liveness::Gone, "no such process");
+        assert_eq!(at(8, 10_000), Liveness::Unknown, "can't be inspected");
+    }
+}
