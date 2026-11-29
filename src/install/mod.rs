@@ -113,7 +113,36 @@ pub fn install() -> Result<()> {
             );
         }
     }
+    if hook_files()
+        .iter()
+        .any(|file| file.command == CODEX_HOOK && file.agent_is_set_up())
+    {
+        install_codex_no_daemon()?;
+    }
     println!("\nOpen a new tab and run kaeru doctor to check the setup.");
+    Ok(())
+}
+
+/// Asks whether the tabs that kaeru tracks should start Codex with
+/// `--no-daemon`, and keeps the answer in kaeru's options.
+fn install_codex_no_daemon() -> Result<()> {
+    let store = Store::open()?;
+    let mut config = store.config();
+    if config.codex_no_daemon {
+        println!("Tabs that kaeru tracks start Codex with --no-daemon already.");
+        return Ok(());
+    }
+    println!(
+        "\nCodex runs its sessions in a shared background server, so its hooks can't tell which \
+         tab a session runs in, and kaeru works it out from when and where the session started. \
+         Started with --no-daemon, a session runs in its tab, and kaeru knows exactly where it \
+         is. Codex's remote control needs the background server, so those sessions can't use it."
+    );
+    if ask("Start Codex with --no-daemon in the tabs that kaeru tracks?")? {
+        config.codex_no_daemon = true;
+        store.save_config(&config)?;
+        println!("Done. The tabs that you open from now on start Codex this way.");
+    }
     Ok(())
 }
 

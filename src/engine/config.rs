@@ -1,5 +1,6 @@
-//! The options that the picker's options screen changes. They are kept in
-//! `config.toml`, whose place docs/architecture.md gives.
+//! The user's options, which the picker's options screen and
+//! `kaeru install` change. They are kept in `config.toml`, whose place
+//! docs/architecture.md gives.
 
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +21,10 @@ pub struct Config {
     pub ask_on_start: bool,
     /// What closing a single-window terminal means.
     pub single_window_close: SingleWindowClose,
+    /// Whether the tabs that kaeru tracks start Codex with `--no-daemon`, so
+    /// that its sessions run in their tab and kaeru knows exactly which tab
+    /// each one is in. `kaeru install` asks about it.
+    pub codex_no_daemon: bool,
 }
 
 impl Default for Config {
@@ -29,6 +34,7 @@ impl Default for Config {
             offer_shells: true,
             ask_on_start: true,
             single_window_close: SingleWindowClose::Forget,
+            codex_no_daemon: false,
         }
     }
 }
@@ -54,10 +60,12 @@ mod tests {
         let config = Config {
             ask_on_start: false,
             single_window_close: SingleWindowClose::Offer,
+            codex_no_daemon: true,
             ..Config::default()
         };
         let text = toml::to_string(&config).unwrap();
         assert!(text.contains("single-window-close = \"offer\""));
+        assert!(text.contains("codex-no-daemon = true"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }
 }

@@ -51,6 +51,12 @@ kaeru works on Windows, in Windows Terminal with PowerShell, so far.
      its folder;
    - a `SessionStart` hook for each agent you use, Claude Code and Codex, which tells kaeru
      which conversation runs in which tab. It keeps a copy of each agent's file as it was.
+
+   If you use Codex, it also asks whether the tabs it tracks should start Codex with
+   `--no-daemon`. Otherwise Codex runs its sessions in a shared background server, which hides
+   which tab a session runs in, so kaeru has to work that out from when and where the session
+   started. Codex's remote control needs that server, so the sessions started this way can't
+   use it.
 3. If you use Codex, start it. It asks about the new kaeru hook: trust it, because Codex runs a
    new hook only after you trust it. Codex's `/hooks` lists it too.
 4. Open a new tab and run `kaeru doctor`. It checks the setup and says what to fix.

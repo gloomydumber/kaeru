@@ -43,3 +43,7 @@ the one you work in.
 6. Press Enter. A comes back in its folder, B comes back with `claude --resume`, and C comes
    back with `codex resume`, all in the test terminal and not in your main one.
 7. Close the test terminal, and press `x` the next time you're asked, to forget the test tabs.
+
+Run the checklist twice for Codex: once with the `codex-no-daemon` option on, which you turn on
+in `kaeru install`, and once with `codex-no-daemon = false` in kaeru's `config.toml`. In the
+first run, C runs in its tab; in the second, Codex's shared background server runs it.

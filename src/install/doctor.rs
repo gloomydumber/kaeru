@@ -163,6 +163,7 @@ fn check_hooks(report: &mut Report) {
                     "Codex runs the hook only after you trust it: Codex asks when it starts, \
                      and /hooks lists it.",
                 );
+                check_codex_mode(report);
             }
         } else {
             report.problem(&format!(
@@ -170,6 +171,24 @@ fn check_hooks(report: &mut Report) {
                 file.agent
             ));
         }
+    }
+}
+
+/// Says how kaeru knows which tab a Codex session is in: exactly, when tabs
+/// start Codex with `--no-daemon`, or else from when and where the session
+/// started.
+fn check_codex_mode(report: &mut Report) {
+    if Store::open().is_ok_and(|store| store.config().codex_no_daemon) {
+        report.ok(
+            "Tabs that kaeru tracks start Codex with --no-daemon, so kaeru knows exactly which \
+             tab each Codex session is in.",
+        );
+    } else {
+        report.note(
+            "Codex runs sessions in a shared background server, so kaeru works out a session's \
+             tab from when and where it started. To make it exact, run kaeru install and let \
+             tabs start Codex with --no-daemon.",
+        );
     }
 }
 

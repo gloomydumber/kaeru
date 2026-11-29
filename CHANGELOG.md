@@ -25,7 +25,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   its folder, and resumes their Claude Code or Codex sessions. Its options say which kinds of
   tabs are offered and whether the first new tab asks.
 - `kaeru install` sets kaeru up: the line in your PowerShell profiles, and a hook for Claude
-  Code and Codex. It asks before each change and keeps a copy of each agent's file.
+  Code and Codex. It asks before each change and keeps a copy of each agent's file. It also
+  offers to start Codex with `--no-daemon` in the tabs that kaeru tracks, so that kaeru knows
+  exactly which tab each Codex session is in.
   `kaeru uninstall` takes it all out again, and `kaeru doctor` checks the setup, including
   whether Windows Terminal reopens its own tabs, which would bring them back twice.
 

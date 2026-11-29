@@ -10,6 +10,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 
+use crate::agents::codex;
 use crate::engine::config::Config;
 use crate::engine::note::{Note, ShellNote};
 use crate::engine::rules::TabState;
@@ -23,6 +24,11 @@ use crate::terminals::{self, Env};
 /// The PowerShell snippet. It is plain ASCII, because PowerShell reads what
 /// `kaeru init` prints in the console's code page.
 const POWERSHELL: &str = include_str!("powershell.ps1");
+
+/// The PowerShell function that starts Codex with `--no-daemon`, which the
+/// snippet ends with when the `codex-no-daemon` option is on. Plain ASCII,
+/// like the snippet.
+const POWERSHELL_CODEX: &str = include_str!("powershell-codex.ps1");
 
 /// The exit code of `kaeru shell start` that tells the snippet to show the
 /// picker.
@@ -57,7 +63,7 @@ impl Shell {
     }
 }
 
-/// Prints the snippet for `shell`.
+/// Prints the snippet for `shell`, as the user's options want it.
 ///
 /// # Errors
 ///
@@ -65,7 +71,10 @@ impl Shell {
 pub fn print_init(shell: Shell) -> Result<()> {
     match shell {
         Shell::Powershell => {
-            print!("{POWERSHELL}");
+            let config = Store::open()
+                .map(|store| store.config())
+                .unwrap_or_default();
+            print!("{}", powershell_snippet(&config));
             Ok(())
         }
         _ => bail!(
@@ -73,6 +82,21 @@ pub fn print_init(shell: Shell) -> Result<()> {
             shell.name()
         ),
     }
+}
+
+/// Returns the PowerShell snippet: the part that tracks the tab and, when the
+/// `codex-no-daemon` option is on, the function that starts Codex with
+/// `--no-daemon`.
+fn powershell_snippet(config: &Config) -> String {
+    let mut snippet = POWERSHELL.to_string();
+    if config.codex_no_daemon {
+        let one_off: Vec<String> = codex::ONE_OFF_COMMANDS
+            .iter()
+            .map(|command| format!("'{command}'"))
+            .collect();
+        snippet.push_str(&POWERSHELL_CODEX.replace("KAERU_ONE_OFF_COMMANDS", &one_off.join(", ")));
+    }
+    snippet
 }
 
 /// Records a shell that started in a tab, for `kaeru shell start`. It prints
@@ -325,6 +349,91 @@ mod tests {
     #[test]
     fn other_snippets_are_not_built_yet() {
         assert!(print_init(Shell::Bash).is_err());
+    }
+
+    #[test]
+    fn the_codex_function_comes_only_with_its_option() {
+        let plain = powershell_snippet(&Config::default());
+        assert!(!plain.contains("function global:codex"));
+        let with_codex = powershell_snippet(&Config {
+            codex_no_daemon: true,
+            ..Config::default()
+        });
+        assert!(with_codex.starts_with(POWERSHELL));
+        assert!(with_codex.contains("function global:codex"));
+        assert!(with_codex.contains("'exec', "));
+        assert!(!with_codex.contains("KAERU_"));
+        assert!(with_codex.is_ascii());
+    }
+
+    /// Runs the snippet's Codex function in Windows PowerShell, with a
+    /// stand-in for Codex that prints what it reads and its arguments, and
+    /// returns what it printed. The PATH holds only the stand-in and Windows,
+    /// so that a real Codex can't run. The stand-in is both a script and a
+    /// batch file, because PowerShell may pick either one, as it does for the
+    /// npm package's `codex.ps1` and `codex.cmd`.
+    #[cfg(windows)]
+    fn run_codex_function(calls: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("codex.ps1"),
+            "foreach ($line in $input) { \"in:$line\" }\r\n\
+             foreach ($argument in $args) { \"arg:$argument\" }\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("codex.cmd"),
+            "@echo off\r\n\
+             for /f \"delims=\" %%l in ('findstr \"^\"') do echo in:%%l\r\n\
+             :next\r\nif \"%~1\"==\"\" goto :eof\r\necho arg:%~1\r\nshift\r\ngoto next\r\n",
+        )
+        .unwrap();
+        let function = powershell_snippet(&Config {
+            codex_no_daemon: true,
+            ..Config::default()
+        });
+        let function = &function[POWERSHELL.len()..];
+        let script = format!(
+            "$env:PATH = '{};' + $env:SystemRoot + '\\System32'\n\
+             $global:__kaeru_cwd_file = 'tracked'\n{function}\n{calls}",
+            dir.path().display()
+        );
+        let powershell = std::path::Path::new(&std::env::var("SystemRoot").unwrap())
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let output = std::process::Command::new(powershell)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+            ])
+            .args(["-Command", &script])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_codex_function_adds_no_daemon_only_for_the_interactive_screen() {
+        let printed = run_codex_function(
+            "'1'; codex\n\
+             '2'; codex resume --last\n\
+             '3'; codex exec 'fix the tests'\n\
+             '4'; codex --no-daemon\n\
+             '5'; codex --remote ws://localhost:1\n\
+             '6'; 'fix the tests' | codex exec -",
+        );
+        assert_eq!(
+            printed.trim_end(),
+            "1\narg:--no-daemon\n\
+             2\narg:--no-daemon\narg:resume\narg:--last\n\
+             3\narg:exec\narg:fix the tests\n\
+             4\narg:--no-daemon\n\
+             5\narg:--remote\narg:ws://localhost:1\n\
+             6\nin:fix the tests\narg:exec\narg:-"
+        );
     }
 
     #[test]

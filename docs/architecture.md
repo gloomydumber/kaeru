@@ -79,7 +79,8 @@ copy it when [adding a terminal](adding-a-terminal.md).
 
 ### `src/shells/`
 
-The snippets that `kaeru init <shell>` prints, one per shell.
+The snippets that `kaeru init <shell>` prints, one per shell, and the PowerShell `codex` function
+that the `codex-no-daemon` option adds to them (`powershell-codex.ps1`).
 
 ### `src/agents/`
 
@@ -160,7 +161,12 @@ other than a Codex window, such as Codex's remote control. The session's tab is 
 shell note names a process in the window's lineage.
 
 Started with `--no-daemon`, a session runs in its window again, so the hook finds the tab
-exactly, after `/new` and `/resume` too. An open request to Codex, [openai/codex#44902](https://github.com/openai/codex/issues/44902), asks
+exactly, after `/new` and `/resume` too. When the `codex-no-daemon` option is on, the PowerShell
+snippet adds a `codex` function to the tabs that kaeru tracks. It adds `--no-daemon` when Codex
+opens its interactive screen, that is, with no subcommand or with `resume`, `fork` or `agents`,
+and runs other Codex commands as they are, because `codex remote-control` reads the flag
+differently. Codex's remote control needs the shared server, so those sessions can't use it. An
+open request to Codex, [openai/codex#44902](https://github.com/openai/codex/issues/44902), asks
 it to pass chosen variables of a window to the hooks of its sessions. Once Codex does that,
 kaeru can use them instead of these clues.
 
@@ -247,7 +253,8 @@ The picker's options say which kinds of tabs are offered, whether the first new 
 what closing a single-window terminal means. They are kept in `config.toml`, in the OS's folder
 for app config, such as `%APPDATA%\kaeru\config.toml` on Windows, or in the state folder when
 `KAERU_STATE_DIR` is set. When the options leave out every waiting tab, the notes are deleted,
-because those tabs would never come back.
+because those tabs would never come back. The same file holds `codex-no-daemon`, which
+`kaeru install` sets (see [Agent sessions](#agent-sessions)).
 
 ## Setting up
 
@@ -268,9 +275,13 @@ because those tabs would never come back.
   `config.toml` declares hooks itself, kaeru asks you to add the hook there instead, because
   Codex warns when one folder has hooks in both files. Codex also writes which hooks you trust
   into `config.toml`, under `[hooks.state]`, which declares no hooks.
+- Codex's mode: when Codex is set up, kaeru asks whether the tabs it tracks should start Codex
+  with `--no-daemon`, and keeps the answer as the `codex-no-daemon` option. The profile line
+  then loads the `codex` function too, so taking the line out takes the function out.
 
 `kaeru doctor` checks all of this: kaeru on the PATH, the profile lines, whether the tab it runs
-in is tracked, the hooks, and the last problems in the log. It also warns when Windows Terminal
+in is tracked, the hooks, how kaeru finds the tabs of Codex sessions, and the last problems in
+the log. It also warns when Windows Terminal
 reopens its own tabs, because those tabs would come back twice. It exits with 1 when something
 needs fixing.
 
@@ -294,6 +305,8 @@ These hold everywhere in the code. Breaking one is a bug.
 - Names stored in notes (adapter ids, note kinds and field names) never change after a release.
   New fields are optional, so that older versions can still read newer notes.
 - kaeru puts one command on the PATH, `kaeru`, and everything else is a subcommand, to avoid
-  clashing with commands that other tools install.
+  clashing with commands that other tools install. The one exception is the `codex` function,
+  which you opt into in `kaeru install`. It only runs Codex itself, with `--no-daemon` added for
+  Codex's interactive screen.
 - kaeru runs whenever a shell or an agent session starts, so it has to be fast. It reads process
   information from each OS's native process APIs, not from slower layers such as WMI.
