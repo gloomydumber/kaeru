@@ -84,7 +84,8 @@ The snippets that `kaeru init <shell>` prints, one per shell.
 ### `src/agents/`
 
 One module per agent, such as `claude.rs` for Claude Code: what its hook sends, how to recognize
-its process, and how to resume a conversation.
+its process, and how to resume a conversation. `codex.rs` also decides which window shows a
+session that Codex's shared server runs.
 
 ### `src/tui/`
 
@@ -137,6 +138,31 @@ that the terminal started, which the agent runs in, possibly through other shell
 agent note, which replaces any earlier note of the same conversation. Runs that aren't
 interactive sessions, such as `claude -p` or `codex exec`, are ignored, and so are sessions
 outside a tab of a known terminal.
+
+Since Codex 0.157, Codex runs the sessions of its windows in one shared background server,
+`codex app-server --managed-daemon`, unless a window starts with `--no-daemon`. The server runs
+the hooks, so the hook's process tree leads to the server, not to the window's tab, and the
+hook's environment is the server's own. kaeru then looks for the window that shows the session
+(`codex::window_of`), with the clues that Codex leaves, in this order:
+
+1. A window that was started with the session's id, as `codex resume <id>` is, shows it. That
+   is how kaeru itself reopens Codex tabs.
+2. A new session belongs to the window in its folder that started up to 10 seconds before Codex
+   created the session. Codex's session ids are version 7 UUIDs, which hold the time they were
+   made, and Codex creates a window's first session as the window starts, although the hook only
+   runs at the session's first message.
+3. Otherwise, such as after `/new` or `/resume` in a running window, only a window that is alone
+   in the session's folder is sure.
+
+When more than one window fits, kaeru links none and says why in the log, and a guess never
+moves a session that it placed before. Rules 2 and 3 skip a session whose file names a client
+other than a Codex window, such as Codex's remote control. The session's tab is the one whose
+shell note names a process in the window's lineage.
+
+Started with `--no-daemon`, a session runs in its window again, so the hook finds the tab
+exactly, after `/new` and `/resume` too. An open request to Codex, [openai/codex#44902](https://github.com/openai/codex/issues/44902), asks
+it to pass chosen variables of a window to the hooks of its sessions. Once Codex does that,
+kaeru can use them instead of these clues.
 
 When the agent isn't in the hook's process tree, the Claude Code integration looks the session
 up in Claude Code's own list of running sessions, the `sessions` folder in its config folder.

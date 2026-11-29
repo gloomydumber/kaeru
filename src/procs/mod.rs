@@ -35,6 +35,12 @@ pub struct ProcInfo {
     /// The command line, with its arguments joined by spaces, if it can be
     /// read.
     pub command_line: Option<String>,
+    /// The command line's arguments, the program first, as the OS keeps
+    /// them, so that an argument with spaces in it stays one argument. Empty
+    /// when they can't be read.
+    pub arguments: Vec<String>,
+    /// The folder the process works in, if it can be read.
+    pub cwd: Option<PathBuf>,
 }
 
 impl ProcInfo {
@@ -45,6 +51,15 @@ impl ProcInfo {
             pid: self.pid,
             started_ms: self.started_ms?,
         })
+    }
+
+    /// Returns whether this is the process that a note names: the same id,
+    /// started at the same time, give or take how start times are rounded.
+    pub fn is(&self, process: &ProcessRef) -> bool {
+        self.pid == process.pid
+            && self
+                .started_ms
+                .is_some_and(|started| started.abs_diff(process.started_ms) <= START_TOLERANCE_MS)
     }
 }
 
@@ -118,6 +133,8 @@ pub(crate) mod fake {
                             exe: None,
                             started_ms,
                             command_line: None,
+                            arguments: Vec::new(),
+                            cwd: None,
                         };
                         (pid, info)
                     })
@@ -125,12 +142,40 @@ pub(crate) mod fake {
             )
         }
 
-        /// Returns the table with a command line for one of its processes.
+        /// Returns the table with a command line for one of its processes,
+        /// whose arguments are the command line's words.
         pub(crate) fn with_command_line(mut self, pid: u32, command_line: &str) -> Self {
             if let Some(info) = self.0.get_mut(&pid) {
                 info.command_line = Some(command_line.into());
+                info.arguments = command_line.split_whitespace().map(String::from).collect();
             }
             self
+        }
+
+        /// Returns the table with the arguments of one of its processes,
+        /// which may have spaces in them.
+        pub(crate) fn with_arguments(mut self, pid: u32, arguments: &[&str]) -> Self {
+            if let Some(info) = self.0.get_mut(&pid) {
+                info.command_line = Some(arguments.join(" "));
+                info.arguments = arguments.iter().map(|&argument| argument.into()).collect();
+            }
+            self
+        }
+
+        /// Returns the table with the folder that one of its processes works
+        /// in.
+        pub(crate) fn with_cwd(mut self, pid: u32, cwd: &str) -> Self {
+            if let Some(info) = self.0.get_mut(&pid) {
+                info.cwd = Some(cwd.into());
+            }
+            self
+        }
+
+        /// Returns the processes in the table.
+        pub(crate) fn processes(&self) -> Vec<ProcInfo> {
+            let mut processes: Vec<ProcInfo> = self.0.values().cloned().collect();
+            processes.sort_by_key(|process| process.pid);
+            processes
         }
 
         /// Returns the table with an executable path for one of its
@@ -212,5 +257,27 @@ mod tests {
         );
         assert_eq!(at(9, 10_000), Liveness::Gone, "no such process");
         assert_eq!(at(8, 10_000), Liveness::Unknown, "can't be inspected");
+    }
+
+    #[test]
+    fn a_process_is_the_one_a_note_names() {
+        let table = FakeTable::new(&[(7, None, "zsh", Some(10_000)), (8, None, "x", None)]);
+        let zsh = table.get(7).unwrap();
+        assert!(zsh.is(&ProcessRef {
+            pid: 7,
+            started_ms: 11_000
+        }));
+        assert!(!zsh.is(&ProcessRef {
+            pid: 7,
+            started_ms: 50_000
+        }));
+        assert!(!zsh.is(&ProcessRef {
+            pid: 9,
+            started_ms: 10_000
+        }));
+        assert!(!table.get(8).unwrap().is(&ProcessRef {
+            pid: 8,
+            started_ms: 0
+        }));
     }
 }

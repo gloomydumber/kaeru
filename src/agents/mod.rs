@@ -5,17 +5,17 @@
 pub mod claude;
 pub mod codex;
 
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use crate::engine::note::{AgentNote, Note};
-use crate::engine::rules::SingleWindowClose;
+use crate::engine::note::{AgentNote, Note, ShellNote};
+use crate::engine::rules::{Liveness, SingleWindowClose};
 use crate::os;
-use crate::procs::ProcInfo;
 use crate::procs::system::SystemTable;
+use crate::procs::{self, ProcInfo, ProcessTable};
 use crate::shells::shell_name;
 use crate::store::{self, Store};
 use crate::terminals::{self, Env};
@@ -52,6 +52,9 @@ pub struct SessionStart {
     pub cwd: String,
     /// Where the agent keeps the conversation, if the hook says.
     pub transcript_path: Option<String>,
+    /// Why the session started, such as `startup` or `resume`, if the hook
+    /// says.
+    pub source: Option<String>,
 }
 
 impl Agent {
@@ -122,6 +125,7 @@ impl Agent {
             session_id: input.session_id,
             cwd: input.cwd,
             transcript_path: input.transcript_path,
+            source: input.source,
         })
     }
 
@@ -134,12 +138,14 @@ impl Agent {
         }
     }
 
-    /// Returns whether a command line starts an interactive session, which
-    /// runs in a tab, rather than a one-off run.
-    fn is_interactive(self, command_line: &str) -> bool {
+    /// Returns whether the agent's process runs an interactive session,
+    /// which runs in a tab, rather than a one-off run.
+    fn is_interactive(self, process: &ProcInfo) -> bool {
         match self {
-            Agent::Claude => claude::is_interactive(command_line),
-            Agent::Codex => codex::is_interactive(command_line),
+            Agent::Claude => {
+                claude::is_interactive(process.command_line.as_deref().unwrap_or_default())
+            }
+            Agent::Codex => codex::is_interactive(&process.arguments),
         }
     }
 
@@ -203,13 +209,16 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
         }
     };
     let from_agent = &lineage[index..];
-    let command_line = from_agent[0].command_line.as_deref().unwrap_or_default();
-    if !agent.is_interactive(command_line) {
-        return Ok(());
-    }
-    let env: Env = std::env::vars().collect();
     let session = os::session_id()?;
-    let Some(new) = agent_note(agent, start, from_agent, &env, &session)? else {
+    let new = if agent == Agent::Codex && codex::is_shared_server(&from_agent[0].arguments) {
+        server_session_note(store, start, &mut table, &session)
+    } else if agent.is_interactive(&from_agent[0]) {
+        let env: Env = std::env::vars().collect();
+        agent_note(agent, start, from_agent, &env, &session)?
+    } else {
+        None
+    };
+    let Some(new) = new else {
         return Ok(());
     };
     let path = store.save(&Note::Agent(new.clone()))?;
@@ -267,6 +276,141 @@ fn agent_note(
     }))
 }
 
+/// Returns the note for a Codex session that Codex's shared server runs, or
+/// `None` when kaeru can't tell which tab shows it. The server runs the hook,
+/// so the hook's process tree doesn't lead to the tab. kaeru looks for the
+/// Codex window that shows the session instead, as [`codex::window_of`]
+/// decides, and then for the tab that the window runs in. When it can't be
+/// sure, it says why in the log, unless it placed the session before.
+fn server_session_note(
+    store: &Store,
+    start: SessionStart,
+    table: &mut SystemTable,
+    session: &str,
+) -> Option<AgentNote> {
+    let found = table.find(codex::may_be_codex);
+    let windows = codex_windows(table, &found);
+    let from_window = start
+        .transcript_path
+        .as_deref()
+        .and_then(first_line)
+        .is_none_or(|line| codex::created_by_a_window(&line));
+    let server_session = codex::ServerSession {
+        id: &start.session_id,
+        cwd: &start.cwd,
+        source: start.source.as_deref(),
+        from_window,
+    };
+    let listed: Vec<codex::Window> = windows
+        .iter()
+        .map(|(window, _)| as_window(window))
+        .collect();
+    let (index, exact) = match codex::window_of(&server_session, &listed) {
+        codex::Shown::In { window, exact } => (window, exact),
+        codex::Shown::Unsure(reason) => {
+            if !is_placed(store, table, &start.session_id) {
+                store.log(&format!(
+                    "hook codex: kaeru can't tell which tab shows session {}, because \
+                     {reason}. Starting Codex with --no-daemon makes this exact.",
+                    start.session_id
+                ));
+            }
+            return None;
+        }
+        codex::Shown::Nowhere => return None,
+    };
+    // A guess never moves a session that kaeru placed before.
+    if !exact && is_placed(store, table, &start.session_id) {
+        return None;
+    }
+    let (window, lineage) = &windows[index];
+    let shells: Vec<ShellNote> = store
+        .notes()
+        .into_iter()
+        .filter_map(|stored| match stored.note {
+            Note::Shell(shell) => Some(shell),
+            Note::Agent(_) => None,
+        })
+        .collect();
+    let shell = tab_shell(lineage, &shells)?;
+    Some(AgentNote {
+        process: window.to_ref()?,
+        agent: Agent::Codex.id().into(),
+        conversation: start.session_id,
+        cwd: start.cwd,
+        shell: Some(shell.process),
+        shell_name: Some(shell.shell.clone()),
+        terminal: shell.terminal.clone(),
+        transcript: start.transcript_path,
+        session: session.into(),
+        offered: false,
+    })
+}
+
+/// Returns the Codex windows that run on this computer, each with its
+/// lineage, from the processes that may be Codex. Codex's npm launcher and
+/// the native executable that it starts are one window, so a window that is
+/// an ancestor of another one is left out.
+fn codex_windows(table: &dyn ProcessTable, found: &[ProcInfo]) -> Vec<(ProcInfo, Vec<ProcInfo>)> {
+    let windows: Vec<(ProcInfo, Vec<ProcInfo>)> = found
+        .iter()
+        .filter(|process| {
+            codex::is_codex_process(
+                &process.name,
+                process.command_line.as_deref().unwrap_or_default(),
+            ) && codex::is_interactive(&process.arguments)
+                && !codex::is_shared_server(&process.arguments)
+        })
+        .map(|process| (process.clone(), procs::lineage(table, process.pid)))
+        .collect();
+    windows
+        .iter()
+        .filter(|(window, _)| {
+            !windows.iter().any(|(other, lineage)| {
+                other.pid != window.pid && lineage.iter().any(|process| process.pid == window.pid)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+/// Returns what [`codex::window_of`] needs to know about a Codex window.
+fn as_window(window: &ProcInfo) -> codex::Window {
+    codex::Window {
+        started_ms: window.started_ms.unwrap_or(0),
+        arguments: window.arguments.clone(),
+        folder: codex::window_folder(&window.arguments, window.cwd.as_deref())
+            .map(|folder| folder.display().to_string()),
+    }
+}
+
+/// Returns the note of the tab that a lineage runs in: the first process in
+/// it that a shell note names.
+fn tab_shell<'a>(lineage: &[ProcInfo], shells: &'a [ShellNote]) -> Option<&'a ShellNote> {
+    lineage
+        .iter()
+        .find_map(|process| shells.iter().find(|shell| process.is(&shell.process)))
+}
+
+/// Returns whether a note places this Codex session in a window that still
+/// runs.
+fn is_placed(store: &Store, table: &dyn ProcessTable, conversation: &str) -> bool {
+    store.notes().iter().any(|stored| match &stored.note {
+        Note::Agent(note) => {
+            note.agent == Agent::Codex.id()
+                && note.conversation == conversation
+                && procs::liveness(table, &note.process) == Liveness::Running
+        }
+        Note::Shell(_) => false,
+    })
+}
+
+/// Returns the first line of a file, or `None` when it can't be read.
+fn first_line(path: &str) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    BufReader::new(file).lines().next()?.ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,7 +423,67 @@ mod tests {
             session_id: ID.into(),
             cwd: r"C:\Users\demo\code\mobile-app".into(),
             transcript_path: None,
+            source: Some("startup".into()),
         }
+    }
+
+    /// Codex in a tab of Windows Terminal (10): the tab's shell (20), Codex's
+    /// npm launcher (30) and the window it starts (40). Codex's shared server
+    /// (50) has no parent, and a one-off run (60) runs in the same tab.
+    fn codex_table() -> FakeTable {
+        FakeTable::new(&[
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+            (20, Some(10), "powershell.exe", Some(2_000)),
+            (30, Some(20), "node.exe", Some(3_000)),
+            (40, Some(30), "codex.exe", Some(3_000)),
+            (50, None, "codex.exe", Some(500)),
+            (60, Some(20), "codex.exe", Some(4_000)),
+        ])
+        .with_command_line(30, r"node C:\npm\node_modules\@openai\codex\bin\codex.js")
+        .with_arguments(40, &["codex.exe"])
+        .with_arguments(
+            50,
+            &[
+                "codex.exe",
+                "app-server",
+                "--listen",
+                "unix://",
+                "--managed-daemon",
+            ],
+        )
+        .with_arguments(60, &["codex.exe", "exec", "fix the tests"])
+        .with_cwd(40, r"C:\Users\demo\code\mobile-app")
+    }
+
+    #[test]
+    fn a_codex_window_is_found_once_and_the_server_is_not_one() {
+        let table = codex_table();
+        let windows = codex_windows(&table, &table.processes());
+        let pids: Vec<u32> = windows.iter().map(|(window, _)| window.pid).collect();
+        assert_eq!(pids, [40]);
+        let window = as_window(&windows[0].0);
+        assert_eq!(
+            window.folder.as_deref(),
+            Some(r"C:\Users\demo\code\mobile-app")
+        );
+    }
+
+    #[test]
+    fn a_window_is_in_the_tab_whose_shell_it_runs_under() {
+        let table = codex_table();
+        let windows = codex_windows(&table, &table.processes());
+        let shell = |pid, started_ms| ShellNote {
+            process: crate::engine::note::ProcessRef { pid, started_ms },
+            shell: "powershell".into(),
+            cwd: r"C:\Users\demo".into(),
+            terminal: None,
+            session: "win-1".into(),
+            offered: false,
+        };
+        let shells = [shell(70, 7_000), shell(20, 2_000)];
+        let found = tab_shell(&windows[0].1, &shells).unwrap();
+        assert_eq!(found.process.pid, 20);
+        assert!(tab_shell(&windows[0].1, &shells[..1]).is_none());
     }
 
     fn tab_env() -> Env {
@@ -369,6 +573,7 @@ mod tests {
             let start = agent.parse(&json).unwrap();
             assert_eq!(start.session_id, ID);
             assert_eq!(start.cwd, "/home/demo/code/mobile-app");
+            assert_eq!(start.source.as_deref(), Some("startup"));
             assert!(start.transcript_path.unwrap().ends_with(".jsonl"));
         }
     }

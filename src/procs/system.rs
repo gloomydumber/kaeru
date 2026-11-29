@@ -10,9 +10,9 @@ use super::{ProcInfo, ProcessTable, lineage};
 /// A snapshot of the processes that run on this computer.
 ///
 /// The snapshot reads every process's id, parent, name and start time at
-/// once, which is fast. The slower details, the executable path and the
-/// command line, are read only for the processes that
-/// [`SystemTable::lineage`] walks.
+/// once, which is fast. The slower details, the executable path, the command
+/// line and the working folder, are read only for the processes that
+/// [`SystemTable::lineage`] walks or [`SystemTable::find`] finds.
 pub struct SystemTable {
     system: System,
 }
@@ -45,6 +45,29 @@ impl SystemTable {
         );
         lineage(self, pid)
     }
+
+    /// Returns the processes whose executable name `wanted` accepts, with
+    /// their executable paths, command lines and working folders.
+    pub fn find(&mut self, wanted: impl Fn(&str) -> bool) -> Vec<ProcInfo> {
+        let pids: Vec<Pid> = self
+            .system
+            .processes()
+            .iter()
+            .filter(|(_, process)| wanted(&process.name().to_string_lossy()))
+            .map(|(&pid, _)| pid)
+            .collect();
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            false,
+            ProcessRefreshKind::nothing()
+                .with_exe(UpdateKind::Always)
+                .with_cmd(UpdateKind::Always)
+                .with_cwd(UpdateKind::Always),
+        );
+        pids.iter()
+            .filter_map(|pid| self.get(pid.as_u32()))
+            .collect()
+    }
 }
 
 impl ProcessTable for SystemTable {
@@ -66,6 +89,8 @@ impl ProcessTable for SystemTable {
                 .filter(|&seconds| seconds > 0)
                 .map(|seconds| seconds * 1000),
             command_line: (!arguments.is_empty()).then(|| arguments.join(" ")),
+            arguments,
+            cwd: process.cwd().map(Path::to_path_buf),
         })
     }
 }
@@ -88,5 +113,18 @@ mod tests {
         assert_eq!(me.pid, std::process::id());
         assert!(me.exe.is_some());
         assert!(me.command_line.is_some());
+        assert!(!me.arguments.is_empty());
+    }
+
+    #[test]
+    fn found_processes_have_their_working_folder() {
+        let mut table = SystemTable::snapshot();
+        let me = table.get(std::process::id()).unwrap();
+        let found = table.find(|name| name == me.name);
+        let me = found
+            .iter()
+            .find(|process| process.pid == std::process::id())
+            .unwrap();
+        assert_eq!(me.cwd, Some(std::env::current_dir().unwrap()));
     }
 }
