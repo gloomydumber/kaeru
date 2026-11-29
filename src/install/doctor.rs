@@ -159,7 +159,10 @@ fn check_hooks(report: &mut Report) {
         if has_hook {
             report.ok(&format!("{} runs kaeru's hook.", file.agent));
             if file.command == CODEX_HOOK {
-                report.note("Codex runs the hook only after you trust it in /hooks, which kaeru can't check.");
+                report.note(
+                    "Codex runs the hook only after you trust it: Codex asks when it starts, \
+                     and /hooks lists it.",
+                );
             }
         } else {
             report.problem(&format!(

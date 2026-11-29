@@ -127,9 +127,10 @@ Each agent integration tells kaeru which conversation runs in which tab, and how
 Agents that can run a command when a session starts or resumes call `kaeru hook <agent>` from
 that hook, with details about the session, such as its id and folder, as JSON on standard input.
 Claude Code and Codex both have such a hook, `SessionStart`, and both send the same fields.
-Codex runs a hook only after you trust it in its `/hooks` screen. On Windows, Codex's npm launcher
-runs in Node and starts the native `codex.exe`, which runs the hook, so the hook finds
-`codex.exe` first.
+Codex runs a hook only after you trust it: it asks about a new hook when it starts, showing the
+hook's `statusMessage` as its name, and its `/hooks` screen lists them all. On Windows, Codex's
+npm launcher runs in Node and starts the native `codex.exe`, which runs the hook through
+`cmd.exe /C` (verify), so the hook finds `codex.exe` first.
 
 The hook walks up the process tree to find the agent's process, and above it the tab: the shell
 that the terminal started, which the agent runs in, possibly through other shells. It writes an
@@ -239,7 +240,8 @@ because those tabs would never come back.
   rest of the file and its key order, and keeps a copy of the file as it was next to it. An
   agent whose folder doesn't exist isn't set up on the computer, so it gets no hook. When Codex's
   `config.toml` declares hooks itself, kaeru asks you to add the hook there instead, because
-  Codex warns when one folder has hooks in both files.
+  Codex warns when one folder has hooks in both files. Codex also writes which hooks you trust
+  into `config.toml`, under `[hooks.state]`, which declares no hooks.
 
 `kaeru doctor` checks all of this: kaeru on the PATH, the profile lines, whether the tab it runs
 in is tracked, the hooks, and the last problems in the log. It also warns when Windows Terminal

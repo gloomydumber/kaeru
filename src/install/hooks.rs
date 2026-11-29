@@ -2,6 +2,8 @@
 //! `hooks.json`: adding kaeru's `SessionStart` hook, and taking it out again,
 //! without touching anything else in the file. Both files use the same shape:
 //! `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", ...}]}]}}`.
+//! Codex shows a hook's `statusMessage` as its name when it asks you to trust
+//! the hook, so kaeru's Codex hook has one.
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -26,14 +28,15 @@ fn is(hook: &Value, command: &str) -> bool {
     hook.get("command").and_then(Value::as_str) == Some(command)
 }
 
-/// Adds a `SessionStart` hook that runs `command`, unless the JSON has one.
-/// Returns whether it changed anything.
+/// Adds a `SessionStart` hook that runs `command`, unless the JSON has one,
+/// with `name` as its `statusMessage` when there is one. Returns whether it
+/// changed anything.
 ///
 /// # Errors
 ///
 /// Fails when the JSON, its `hooks` or its `SessionStart` has another shape,
 /// which kaeru leaves alone.
-pub fn add_hook(root: &mut Value, command: &str) -> Result<bool> {
+pub fn add_hook(root: &mut Value, command: &str, name: Option<&str>) -> Result<bool> {
     if has_hook(root, command) {
         return Ok(false);
     }
@@ -50,7 +53,11 @@ pub fn add_hook(root: &mut Value, command: &str) -> Result<bool> {
         .or_insert_with(|| json!([]))
         .as_array_mut()
         .context("its \"hooks.SessionStart\" isn't a list")?;
-    start.push(json!({ "hooks": [{ "type": "command", "command": command }] }));
+    let mut hook = json!({ "type": "command", "command": command });
+    if let Some(name) = name {
+        hook["statusMessage"] = json!(name);
+    }
+    start.push(json!({ "hooks": [hook] }));
     Ok(true)
 }
 
@@ -107,7 +114,7 @@ mod tests {
                 "Stop": [{ "hooks": [{ "type": "command", "command": "notify" }] }]
             }
         });
-        assert!(add_hook(&mut root, COMMAND).unwrap());
+        assert!(add_hook(&mut root, COMMAND, None).unwrap());
         assert!(has_hook(&root, COMMAND));
         assert!(has_hook(&root, "other"));
         assert_eq!(root["model"], "some-model");
@@ -117,10 +124,26 @@ mod tests {
     #[test]
     fn adding_twice_changes_nothing() {
         let mut root = json!({});
-        assert!(add_hook(&mut root, COMMAND).unwrap());
+        assert!(add_hook(&mut root, COMMAND, None).unwrap());
         let once = root.clone();
-        assert!(!add_hook(&mut root, COMMAND).unwrap());
+        assert!(!add_hook(&mut root, COMMAND, None).unwrap());
         assert_eq!(root, once);
+    }
+
+    #[test]
+    fn a_hook_can_have_a_name() {
+        let mut root = json!({});
+        add_hook(&mut root, "kaeru hook codex", Some("kaeru: test")).unwrap();
+        assert_eq!(
+            root,
+            json!({ "hooks": { "SessionStart": [{ "hooks": [{
+                "type": "command",
+                "command": "kaeru hook codex",
+                "statusMessage": "kaeru: test"
+            }] }] } })
+        );
+        assert!(remove_hook(&mut root, "kaeru hook codex"));
+        assert_eq!(root, json!({}));
     }
 
     #[test]
@@ -130,7 +153,7 @@ mod tests {
             "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "notify" }] }] }
         });
         let mut root = original.clone();
-        add_hook(&mut root, COMMAND).unwrap();
+        add_hook(&mut root, COMMAND, None).unwrap();
         assert!(remove_hook(&mut root, COMMAND));
         assert_eq!(root, original);
         assert!(!remove_hook(&mut root, COMMAND));
@@ -139,7 +162,7 @@ mod tests {
     #[test]
     fn removing_from_a_file_with_only_kaeru_s_hook_empties_it() {
         let mut root = json!({});
-        add_hook(&mut root, COMMAND).unwrap();
+        add_hook(&mut root, COMMAND, None).unwrap();
         remove_hook(&mut root, COMMAND);
         assert_eq!(root, json!({}));
     }
@@ -147,15 +170,15 @@ mod tests {
     #[test]
     fn a_file_of_another_shape_is_left_alone() {
         let mut root = json!({ "hooks": "not an object" });
-        assert!(add_hook(&mut root, COMMAND).is_err());
+        assert!(add_hook(&mut root, COMMAND, None).is_err());
         assert_eq!(root, json!({ "hooks": "not an object" }));
-        assert!(add_hook(&mut json!([1, 2]), COMMAND).is_err());
+        assert!(add_hook(&mut json!([1, 2]), COMMAND, None).is_err());
     }
 
     #[test]
     fn the_key_order_of_the_file_is_kept() {
         let mut root: Value = serde_json::from_str(r#"{"zeta":1,"alpha":2}"#).unwrap();
-        add_hook(&mut root, COMMAND).unwrap();
+        add_hook(&mut root, COMMAND, None).unwrap();
         let text = serde_json::to_string(&root).unwrap();
         assert!(text.starts_with(r#"{"zeta":1,"alpha":2,"hooks""#));
     }

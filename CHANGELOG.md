@@ -16,7 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 - Claude Code sessions are linked to their tabs, through a `SessionStart` hook in Claude Code's
   settings that runs `kaeru hook claude`.
 - Codex sessions are linked to their tabs the same way, through a `SessionStart` hook in Codex's
-  `hooks.json` that runs `kaeru hook codex`. Codex runs it once you trust it in `/hooks`.
+  `hooks.json` that runs `kaeru hook codex`. The next time Codex starts, it asks you to trust
+  the hook, and it runs the hook once you do.
 - The picker. When Windows Terminal closed with tabs open, the first new tab lists them, and
   `kaeru` lists them at any time. Enter reopens the selected tabs in Windows Terminal, each in
   its folder, and resumes their Claude Code or Codex sessions. Its options say which kinds of

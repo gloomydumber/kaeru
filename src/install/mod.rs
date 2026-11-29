@@ -27,6 +27,10 @@ const CLAUDE_HOOK: &str = "kaeru hook claude";
 /// The command that Codex's hook runs.
 const CODEX_HOOK: &str = "kaeru hook codex";
 
+/// The name of Codex's hook, which Codex shows when it asks you to trust the
+/// hook.
+const CODEX_HOOK_NAME: &str = "kaeru: remember this session's tab";
+
 /// An agent's hook file.
 struct HookFile {
     /// The agent, as kaeru names it to you.
@@ -35,6 +39,8 @@ struct HookFile {
     path: PathBuf,
     /// The command that kaeru's hook runs.
     command: &'static str,
+    /// The name of kaeru's hook, for an agent that shows hooks by name.
+    name: Option<&'static str>,
 }
 
 impl HookFile {
@@ -54,6 +60,7 @@ fn hook_files() -> Vec<HookFile> {
             agent: "Claude Code",
             path: dir.join("settings.json"),
             command: CLAUDE_HOOK,
+            name: None,
         });
     }
     if let Some(home) = codex::home_dir() {
@@ -61,6 +68,7 @@ fn hook_files() -> Vec<HookFile> {
             agent: "Codex",
             path: home.join("hooks.json"),
             command: CODEX_HOOK,
+            name: Some(CODEX_HOOK_NAME),
         });
     }
     files
@@ -100,8 +108,8 @@ pub fn install() -> Result<()> {
         }
         if install_hook(&file)? && file.command == CODEX_HOOK {
             println!(
-                "Codex runs a new hook only after you trust it: open Codex, type /hooks, and \
-                 trust the kaeru hook."
+                "Codex runs a new hook only after you trust it. The next time you start Codex, \
+                 it asks about this one, {CODEX_HOOK_NAME:?}: trust it."
             );
         }
     }
@@ -204,7 +212,7 @@ fn install_hook(file: &HookFile) -> Result<bool> {
     if !ask("Add it?")? {
         return Ok(false);
     }
-    hooks::add_hook(&mut root, file.command)
+    hooks::add_hook(&mut root, file.command, file.name)
         .with_context(|| format!("can't add the hook to {}", file.path.display()))?;
     if file.path.exists() {
         fs::copy(&file.path, backup_of(&file.path))?;
@@ -224,10 +232,26 @@ fn install_hook(file: &HookFile) -> Result<bool> {
 fn codex_config_with_hooks() -> Option<PathBuf> {
     let config = codex::home_dir()?.join("config.toml");
     let text = fs::read_to_string(&config).ok()?;
-    text.lines()
-        .map(str::trim_start)
-        .any(|line| line.starts_with("[hooks") || line.starts_with("[[hooks"))
-        .then_some(config)
+    declares_hooks(&text).then_some(config)
+}
+
+/// Returns whether the text of a Codex `config.toml` declares hooks: whether
+/// its `hooks` table lists hooks for an event, as `[[hooks.SessionStart]]`
+/// does. Codex also keeps which hooks you trust in that table, under
+/// `[hooks.state]`, which declares none. A file that isn't valid TOML declares
+/// none either, since Codex can't read it.
+fn declares_hooks(config: &str) -> bool {
+    let Ok(config) = config.parse::<toml::Table>() else {
+        return false;
+    };
+    config
+        .get("hooks")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|hooks| {
+            hooks.iter().any(|(key, value)| {
+                key != "state" && value.as_array().is_some_and(|groups| !groups.is_empty())
+            })
+        })
 }
 
 /// Tells you how to add kaeru's hook to a Codex `config.toml` that declares
@@ -242,9 +266,9 @@ fn explain_codex_config(config: &Path) {
     }
     println!(
         "\nCodex declares hooks in {} already, and it warns when hooks.json has hooks too. \
-         Add this to it yourself, then trust the hook in Codex's /hooks:\n\n\
+         Add this to it yourself, and trust the hook when Codex asks about it:\n\n\
          [[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\n\
-         command = {CODEX_HOOK:?}\n",
+         command = {CODEX_HOOK:?}\nstatusMessage = {CODEX_HOOK_NAME:?}\n",
         config.display()
     );
 }
@@ -348,6 +372,29 @@ fn on_path(program: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_s_trust_records_declare_no_hooks() {
+        let trust = r#"
+[hooks.state]
+
+[hooks.state.'C:\Users\demo\.codex\hooks.json:session_start:0:0']
+trusted_hash = "sha256:0000"
+enabled = true
+"#;
+        let inline = r#"
+[[hooks.SessionStart]]
+
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "kaeru hook codex"
+"#;
+        assert!(!declares_hooks(trust));
+        assert!(declares_hooks(inline));
+        assert!(declares_hooks(&format!("{trust}{inline}")));
+        assert!(!declares_hooks("model = \"some-model\"\n"));
+        assert!(!declares_hooks("[hooks\n"));
+    }
 
     #[test]
     fn a_file_that_doesn_t_exist_reads_as_empty() {
