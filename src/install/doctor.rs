@@ -117,13 +117,13 @@ fn check_this_tab(report: &mut Report, store: &Store) {
                 ));
             }
             if terminal.adapter == "windows-terminal"
-                && let Some(settings) =
+                && let Some((settings, value)) =
                     restores_its_own_tabs(terminal.exe.as_deref().map(Path::new))
             {
                 report.problem(&format!(
                     "Windows Terminal reopens its own tabs (\"firstWindowPreference\" is \
-                     \"persistedWindowLayout\" in {}), so tabs could come back twice. Turn off \
-                     \"Open windows from a previous session\" in its settings.",
+                     \"{value}\" in {}), so tabs could come back twice. Turn off \"Open windows \
+                     from a previous session\" in its settings.",
                     settings.display()
                 ));
             }
@@ -170,11 +170,12 @@ fn check_hooks(report: &mut Report) {
     }
 }
 
-/// Returns Windows Terminal's settings file when the terminal is set to reopen
-/// its own tabs ("Open windows from a previous session"). For the Microsoft
-/// Store copy, the settings are in its package's folder; for a portable copy,
-/// next to it (verify); and otherwise in the user's local app data.
-fn restores_its_own_tabs(exe: Option<&Path>) -> Option<PathBuf> {
+/// Returns Windows Terminal's settings file, and the value it found, when the
+/// terminal is set to reopen its own tabs ("Open windows from a previous
+/// session"). For the Microsoft Store copy, the settings are in its package's
+/// folder; for a portable copy, in the `settings` folder next to it; and
+/// otherwise in the user's local app data.
+fn restores_its_own_tabs(exe: Option<&Path>) -> Option<(PathBuf, String)> {
     let local = dirs::data_local_dir()?;
     let exe_text = exe.map(|exe| exe.to_string_lossy().to_ascii_lowercase());
     let folder = exe.and_then(Path::parent);
@@ -199,13 +200,19 @@ fn restores_its_own_tabs(exe: Option<&Path>) -> Option<PathBuf> {
             .join("Windows Terminal")
             .join("settings.json"),
     };
-    persists_windows(&fs::read_to_string(&settings).ok()?).then_some(settings)
+    let value = persisted_layout(&fs::read_to_string(&settings).ok()?)?;
+    Some((settings, value))
 }
 
-/// Returns whether Windows Terminal's settings make it reopen its own tabs.
-fn persists_windows(settings: &str) -> bool {
-    settings.lines().any(|line| {
-        line.contains("\"firstWindowPreference\"") && line.contains("\"persistedWindowLayout\"")
+/// Returns the value of `firstWindowPreference` in Windows Terminal's settings
+/// when it makes the terminal reopen its own tabs. Every such value starts with
+/// `persisted`: newer versions turn `persistedWindowLayout` into
+/// `persistedLayoutAndContent`.
+fn persisted_layout(settings: &str) -> Option<String> {
+    settings.lines().find_map(|line| {
+        let (_, rest) = line.split_once("\"firstWindowPreference\"")?;
+        let value = rest.split('"').nth(1)?;
+        value.starts_with("persisted").then(|| value.to_string())
     })
 }
 
@@ -215,12 +222,12 @@ mod tests {
 
     #[test]
     fn windows_terminal_s_own_restore_is_noticed() {
-        assert!(persists_windows(
-            "{\n    \"firstWindowPreference\": \"persistedWindowLayout\",\n}"
-        ));
-        assert!(!persists_windows(
-            "{\n    \"firstWindowPreference\": \"defaultProfile\",\n}"
-        ));
-        assert!(!persists_windows("{}"));
+        for value in ["persistedWindowLayout", "persistedLayoutAndContent"] {
+            let settings = format!("{{\n    \"firstWindowPreference\": \"{value}\",\n}}");
+            assert_eq!(persisted_layout(&settings).as_deref(), Some(value));
+        }
+        let off = "{\n    \"firstWindowPreference\": \"defaultProfile\",\n}";
+        assert_eq!(persisted_layout(off), None);
+        assert_eq!(persisted_layout("{}"), None);
     }
 }
