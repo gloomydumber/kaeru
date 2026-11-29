@@ -1,16 +1,17 @@
-//! Tabs to offer: the waiting notes, grouped into the tabs they belong to. An
-//! agent session joins the note of the shell it ran in, so that the tab comes
+//! Tabs: notes grouped into the tabs they belong to. An agent session joins
+//! the note of the shell it ran in, so that the tab is listed once and comes
 //! back once, with the session resumed.
 
 use crate::engine::config::Config;
 use crate::engine::note::{AgentNote, Note, ProcessRef, TerminalRef};
 
-/// A tab that went away together with its terminal.
+/// A tab: the note of its shell, and the notes of the agent sessions that
+/// ran in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tab {
-    /// The indexes of the tab's notes in the list that [`to_offer`] got.
+    /// The indexes of the tab's notes in the list that [`group`] got.
     pub notes: Vec<usize>,
-    /// The folder the tab comes back in.
+    /// The folder the tab is in, which is also the one it comes back in.
     pub cwd: String,
     /// The tab's shell, such as `powershell`, or `None` when no note says.
     pub shell: Option<String>,
@@ -23,12 +24,11 @@ pub struct Tab {
     pub started_ms: u64,
 }
 
-/// Returns the tabs that waiting notes belong to, in the order the picker
-/// shows them: tabs with an agent session first, then the others, each
-/// oldest first. Each note comes with the folder its tab was last in. Tabs
-/// that the options leave out are dropped, and so are notes without a
-/// terminal, because they can't come back.
-pub fn to_offer(notes: &[(Note, String)], config: &Config) -> Vec<Tab> {
+/// Returns the tabs that notes belong to, in the order the picker shows them:
+/// tabs with an agent session first, then the others, each oldest first.
+/// Each note comes with the folder its tab was last in. Notes without a
+/// terminal are left out, because their tabs can't come back.
+pub fn group(notes: &[(Note, String)]) -> Vec<Tab> {
     let mut tabs = Vec::new();
     let mut shells: Vec<ProcessRef> = Vec::new();
     for (index, (note, cwd)) in notes.iter().enumerate() {
@@ -78,6 +78,14 @@ pub fn to_offer(notes: &[(Note, String)], config: &Config) -> Vec<Tab> {
             }),
         }
     }
+    tabs.sort_by_key(|tab| (tab.agent.is_none(), tab.started_ms));
+    tabs
+}
+
+/// Returns the waiting tabs that the picker offers: the tabs that [`group`]
+/// returns, without the kinds of tabs that the options leave out.
+pub fn to_offer(waiting: &[(Note, String)], config: &Config) -> Vec<Tab> {
+    let mut tabs = group(waiting);
     tabs.retain(|tab| {
         if tab.agent.is_some() {
             config.offer_agents
@@ -85,7 +93,6 @@ pub fn to_offer(notes: &[(Note, String)], config: &Config) -> Vec<Tab> {
             config.offer_shells
         }
     });
-    tabs.sort_by_key(|tab| (tab.agent.is_none(), tab.started_ms));
     tabs
 }
 
@@ -140,7 +147,7 @@ mod tests {
     #[test]
     fn an_agent_joins_the_tab_of_its_shell() {
         let notes = [shell(10, 1_000), agent(20, 2_000, Some((10, 1_000)))];
-        let tabs = to_offer(&notes, &Config::default());
+        let tabs = group(&notes);
         assert_eq!(tabs.len(), 1);
         assert_eq!(tabs[0].notes, [0, 1]);
         assert_eq!(tabs[0].shell.as_deref(), Some("powershell"));
@@ -150,7 +157,7 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_shell_note_is_a_tab_of_its_own() {
-        let tabs = to_offer(&[agent(20, 2_000, None)], &Config::default());
+        let tabs = group(&[agent(20, 2_000, None)]);
         assert_eq!(tabs.len(), 1);
         assert_eq!(tabs[0].shell.as_deref(), Some("pwsh"));
     }
@@ -163,7 +170,7 @@ mod tests {
             shell(12, 2_000),
             agent(20, 4_000, Some((12, 2_000))),
         ];
-        let tabs = to_offer(&notes, &Config::default());
+        let tabs = group(&notes);
         let first: Vec<usize> = tabs.iter().map(|tab| tab.notes[0]).collect();
         assert_eq!(first, [2, 1, 0]);
     }
@@ -187,6 +194,7 @@ mod tests {
         assert!(to_offer(&notes, &no_shells)[0].agent.is_some());
         assert_eq!(to_offer(&notes, &no_agents).len(), 1);
         assert!(to_offer(&notes, &no_agents)[0].agent.is_none());
+        assert_eq!(group(&notes).len(), 2, "every kind is listed");
     }
 
     #[test]
@@ -195,6 +203,6 @@ mod tests {
         if let Note::Shell(shell) = &mut note {
             shell.terminal = None;
         }
-        assert!(to_offer(&[(note, cwd)], &Config::default()).is_empty());
+        assert!(group(&[(note, cwd)]).is_empty());
     }
 }

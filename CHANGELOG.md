@@ -12,7 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - PowerShell tabs in Windows Terminal are tracked. Add
   `Invoke-Expression (& kaeru init powershell | Out-String)` to your PowerShell profile, and
-  `kaeru list` shows the tabs.
+  `kaeru list` shows the open tabs and the ones waiting to come back, one line per tab.
 - Claude Code sessions are linked to their tabs, through a `SessionStart` hook in Claude Code's
   settings that runs `kaeru hook claude`.
 - Codex sessions are linked to their tabs the same way, through a `SessionStart` hook in Codex's

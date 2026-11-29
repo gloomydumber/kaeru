@@ -16,7 +16,7 @@ use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Tab};
 use crate::os;
 use crate::procs::system::SystemTable;
-use crate::store::{self, Reviewed, Store, StoredNote};
+use crate::store::{self, Store, StoredNote};
 use crate::terminals::{self, TabToOpen};
 use picker::{Choice, Entry, Picker};
 
@@ -54,8 +54,8 @@ pub fn pick() -> Result<()> {
     }
     let entries: Vec<Entry> = tabs.iter().map(entry).collect();
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        for entry in &entries {
-            println!("{}   {}   {}", entry.name, entry.what, entry.folder);
+        for line in picker::columns(&entries) {
+            println!("{line}");
         }
         println!("Run kaeru in a terminal to choose which tabs to reopen.");
         return Ok(());
@@ -164,30 +164,45 @@ fn entry(tab: &Tab) -> Entry {
     }
 }
 
-/// Prints the tabs that kaeru tracks and the ones waiting to come back, for
-/// `kaeru list`. Like every run, it first deletes the notes of closed tabs.
+/// Prints the tabs that kaeru tracks, one line each, for `kaeru list`: the
+/// open ones, and the ones waiting to come back, which are the tabs that
+/// `kaeru` offers. Like every run, it first deletes the notes of closed tabs.
 ///
 /// # Errors
 ///
 /// Fails when the state folder or the session id can't be read.
 pub fn list() -> Result<()> {
     let store = Store::open()?;
+    let config = store.config();
     let table = SystemTable::snapshot();
     let session = os::session_id()?;
-    let reviewed = store::review(&store, &table, &session, store.config().single_window_close);
-    if reviewed.is_empty() {
+    let reviewed = store::review(&store, &table, &session, config.single_window_close);
+    let notes_in = |state: TabState| -> Vec<(Note, String)> {
+        reviewed
+            .iter()
+            .filter(|reviewed| reviewed.state == state)
+            .map(|reviewed| {
+                (
+                    reviewed.stored.note.clone(),
+                    store::last_cwd(&reviewed.stored),
+                )
+            })
+            .collect()
+    };
+    let open = tabs::group(&notes_in(TabState::Open));
+    let waiting = tabs::to_offer(&notes_in(TabState::Waiting), &config);
+    if open.is_empty() && waiting.is_empty() {
         println!("No tabs are tracked yet.");
         return Ok(());
     }
-    for (title, state) in [
-        ("Open", TabState::Open),
-        ("Waiting to come back", TabState::Waiting),
+    // One set of columns for both lists, so that they line up.
+    let entries: Vec<Entry> = open.iter().chain(&waiting).map(entry).collect();
+    let lines = picker::columns(&entries);
+    let (open_lines, waiting_lines) = lines.split_at(open.len());
+    for (title, lines) in [
+        ("Open", open_lines),
+        ("Waiting to come back", waiting_lines),
     ] {
-        let lines: Vec<String> = reviewed
-            .iter()
-            .filter(|reviewed| reviewed.state == state)
-            .map(describe)
-            .collect();
         if !lines.is_empty() {
             println!("{title}:");
             for line in lines {
@@ -196,23 +211,6 @@ pub fn list() -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// Returns one line about a note: what runs in the tab, its folder and its
-/// terminal.
-fn describe(reviewed: &Reviewed) -> String {
-    let what = match &reviewed.stored.note {
-        Note::Shell(note) => &note.shell,
-        Note::Agent(note) => &note.agent,
-    };
-    let terminal = reviewed.stored.note.terminal().map_or_else(
-        || "unknown terminal".to_string(),
-        |terminal| terminals::name_of(&terminal.adapter),
-    );
-    format!(
-        "{what:<12} {}   ({terminal})",
-        store::last_cwd(&reviewed.stored)
-    )
 }
 
 /// Returns a shell's name as the picker shows it, such as `PowerShell`.

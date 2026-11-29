@@ -46,8 +46,8 @@ The command line, built with clap. Each command calls into the modules below.
 
 ### `src/engine/`
 
-Notes (`note.rs`), the rule (`rules.rs`), the grouping of waiting notes into tabs (`tabs.rs`)
-and the user's options (`config.rs`). A `Note` is either a `ShellNote` or an `AgentNote`. This
+Notes (`note.rs`), the rule (`rules.rs`), the grouping of notes into tabs (`tabs.rs`) and the
+user's options (`config.rs`). A `Note` is either a `ShellNote` or an `AgentNote`. This
 is where kaeru makes its decisions, and it never calls the OS, so that every decision can be
 tested with made-up input.
 

@@ -186,19 +186,7 @@ impl Picker {
             Line::from(format!(" 🐸 kaeru: {were_open} when your terminal closed")),
             Line::default(),
         ];
-        let width = |column: fn(&Entry) -> &str| {
-            self.entries
-                .iter()
-                .map(|entry| column(entry).width())
-                .max()
-                .unwrap_or(0)
-        };
-        let widths = [
-            width(|entry| &entry.name),
-            width(|entry| &entry.what),
-            width(|entry| &entry.when),
-            width(|entry| &entry.folder),
-        ];
+        let texts = columns(&self.entries);
         for (title, agent) in [("Agent sessions", true), ("Shells", false)] {
             if !self.entries.iter().any(|entry| entry.agent == agent) {
                 continue;
@@ -209,14 +197,7 @@ impl Picker {
                     continue;
                 }
                 let mark = if self.selected[index] { "[x]" } else { "[ ]" };
-                let text = format!(
-                    "   {mark} {}   {}   {}   {}   {}",
-                    pad(&entry.name, widths[0]),
-                    pad(&entry.what, widths[1]),
-                    pad(&entry.when, widths[2]),
-                    pad(&entry.folder, widths[3]),
-                    entry.terminal
-                );
+                let text = format!("   {mark} {}", texts[index]);
                 lines.push(Line::styled(text, self.style(index == self.cursor)));
             }
         }
@@ -254,6 +235,42 @@ impl Picker {
             Style::new()
         }
     }
+}
+
+/// Returns each tab as one line of text, in columns that line up: its name,
+/// what ran in it, when, its folder and its terminal. The picker and
+/// `kaeru list` both show tabs this way. A column that is empty for every
+/// tab is left out.
+pub fn columns(entries: &[Entry]) -> Vec<String> {
+    let mut widths = [0; 5];
+    for entry in entries {
+        for (width, cell) in widths.iter_mut().zip(cells(entry)) {
+            *width = (*width).max(cell.width());
+        }
+    }
+    entries
+        .iter()
+        .map(|entry| {
+            let shown: Vec<String> = cells(entry)
+                .into_iter()
+                .zip(widths)
+                .filter(|&(_, width)| width > 0)
+                .map(|(cell, width)| pad(cell, width))
+                .collect();
+            shown.join("   ").trim_end().to_string()
+        })
+        .collect()
+}
+
+/// Returns the text of a tab's columns, in the order they are shown.
+fn cells(entry: &Entry) -> [&str; 5] {
+    [
+        entry.name.as_str(),
+        entry.what.as_str(),
+        entry.when.as_str(),
+        entry.folder.as_str(),
+        entry.terminal.as_str(),
+    ]
 }
 
 /// Returns `text` padded with spaces to `width` columns. Wide characters,
@@ -415,5 +432,30 @@ mod tests {
     fn wide_characters_are_padded_by_their_width() {
         assert_eq!(pad("프로", 6), "프로  ");
         assert_eq!(pad("web", 6), "web   ");
+    }
+
+    #[test]
+    fn columns_line_up_and_leave_out_what_no_tab_has() {
+        let mut agent = entry("api-server", true);
+        agent.when = "40 minutes ago".into();
+        let shell = entry("web-ui", false);
+        let gap = |spaces: usize| " ".repeat(spaces);
+        assert_eq!(
+            columns(&[agent, shell.clone()]),
+            [
+                r"api-server   Claude Code   40 minutes ago   ~\code\api-server   Windows Terminal"
+                    .to_string(),
+                format!(
+                    r"web-ui{}PowerShell{}~\code\web-ui{}Windows Terminal",
+                    gap(7),
+                    gap(21),
+                    gap(7)
+                ),
+            ]
+        );
+        assert_eq!(
+            columns(&[shell]),
+            [r"web-ui   PowerShell   ~\code\web-ui   Windows Terminal"]
+        );
     }
 }
