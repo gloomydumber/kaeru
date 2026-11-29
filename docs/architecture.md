@@ -138,37 +138,8 @@ The hook walks up the process tree to find the agent's process, and above it the
 that the terminal started, which the agent runs in, possibly through other shells. It writes an
 agent note, which replaces any earlier note of the same conversation. Runs that aren't
 interactive sessions, such as `claude -p` or `codex exec`, are ignored, and so are sessions
-outside a tab of a known terminal.
-
-Since Codex 0.157, Codex runs the sessions of its windows in one shared background server,
-`codex app-server --managed-daemon`, unless a window starts with `--no-daemon`. The server runs
-the hooks, so the hook's process tree leads to the server, not to the window's tab, and the
-hook's environment is the server's own. kaeru then looks for the window that shows the session
-(`codex::window_of`), with the clues that Codex leaves, in this order:
-
-1. A window that was started with the session's id, as `codex resume <id>` is, shows it. That
-   is how kaeru itself reopens Codex tabs.
-2. A new session belongs to the window in its folder that started up to 10 seconds before Codex
-   created the session. Codex's session ids are version 7 UUIDs, which hold the time they were
-   made, and Codex creates a window's first session as the window starts, although the hook only
-   runs at the session's first message.
-3. Otherwise, such as after `/new` or `/resume` in a running window, only a window that is alone
-   in the session's folder is sure.
-
-When more than one window fits, kaeru links none and says why in the log, and a guess never
-moves a session that it placed before. Rules 2 and 3 skip a session whose file names a client
-other than a Codex window, such as Codex's remote control. The session's tab is the one whose
-shell note names a process in the window's lineage.
-
-Started with `--no-daemon`, a session runs in its window again, so the hook finds the tab
-exactly, after `/new` and `/resume` too. When the `codex-no-daemon` option is on, the PowerShell
-snippet adds a `codex` function to the tabs that kaeru tracks. It adds `--no-daemon` when Codex
-opens its interactive screen, that is, with no subcommand or with `resume`, `fork` or `agents`,
-and runs other Codex commands as they are, because `codex remote-control` reads the flag
-differently. Codex's remote control needs the shared server, so those sessions can't use it. An
-open request to Codex, [openai/codex#44902](https://github.com/openai/codex/issues/44902), asks
-it to pass chosen variables of a window to the hooks of its sessions. Once Codex does that,
-kaeru can use them instead of these clues.
+outside a tab of a known terminal. A Codex session that Codex's shared server runs is found
+another way, which [Codex's shared server](#codexs-shared-server) describes.
 
 When the agent isn't in the hook's process tree, the Claude Code integration looks the session
 up in Claude Code's own list of running sessions, the `sessions` folder in its config folder.
@@ -180,6 +151,57 @@ the folder and runs the agent's resume command, such as `claude --resume <id>` o
 `codex resume <id>`. When there is nothing to resume (a Claude Code session that never got a
 message has no conversation file), the agent starts fresh. If the agent ended but the tab stayed
 open, the tab comes back as a plain shell.
+
+### Codex's shared server
+
+Codex changes often, so these facts name the version they were checked against, Codex 0.172.
+Check them again when Codex changes how its windows, sessions or hooks work.
+
+- Plain `codex` runs the sessions of its windows in one shared background server,
+  `codex app-server --managed-daemon`. This is the default since Codex 0.157
+  ([openai/codex#47179](https://github.com/openai/codex/pull/47179)). A window runs its session
+  itself when it starts with `--no-daemon`, `--profile` or most `-c` settings, or as
+  administrator.
+- The server runs the hooks of the sessions, with the environment that it got from the window
+  that started it. So a hook's process tree leads to the server and not to the window's tab, and
+  its environment can be another tab's.
+- The `SessionStart` hook gets the session's id, folder, transcript path, model, permission mode
+  and why it runs (`startup`, `resume`, `clear`, `compact` or `fork`), and nothing about the
+  window. It runs at the session's first message.
+- Codex keeps no record of which window shows which session, and no setting in `config.toml`
+  turns the server off. Its hooks know nothing about its windows by design
+  ([openai/codex#48500](https://github.com/openai/codex/issues/48500)).
+- Session ids are version 7 UUIDs, which hold the time the session was created, and the server
+  creates a window's first session as the window starts.
+- The first line of a session's file names the program that created it: `codex-tui` for a Codex
+  window.
+- Codex's remote control needs the shared server.
+
+So kaeru recommends `--no-daemon`. A session then runs in its window, and the hook finds the tab
+exactly, after `/new` and `/resume` too. When the `codex-no-daemon` option is on, the PowerShell
+snippet adds a `codex` function to the tabs that kaeru tracks. It adds `--no-daemon` when Codex
+opens its interactive screen, that is, with no subcommand or with `resume`, `fork` or `agents`,
+and runs other Codex commands as they are, because `codex remote-control` reads the flag
+differently.
+
+For a session that the server runs, kaeru looks for the window that shows it
+(`codex::window_of`), with these clues, in this order:
+
+1. A window that was started with the session's id, as `codex resume <id>` is, shows it. That
+   is how kaeru itself reopens Codex tabs.
+2. A new session belongs to the window in its folder that started up to 10 seconds before Codex
+   created the session.
+3. Otherwise, such as after `/new` or `/resume` in a running window, only a window that is alone
+   in the session's folder is sure.
+
+When more than one window fits, kaeru links none and says why in the log, and a guess never
+moves a session that it placed before. Rules 2 and 3 skip a session whose file names a program
+other than a Codex window. The session's tab is the one whose shell note names a process in the
+window's lineage.
+
+[openai/codex#44902](https://github.com/openai/codex/issues/44902) asks Codex to pass chosen
+variables of a window to the hooks of its sessions. Once Codex does that, kaeru can read the tab
+from them and drop these clues.
 
 ## Terminals
 
@@ -254,7 +276,7 @@ what closing a single-window terminal means. They are kept in `config.toml`, in 
 for app config, such as `%APPDATA%\kaeru\config.toml` on Windows, or in the state folder when
 `KAERU_STATE_DIR` is set. When the options leave out every waiting tab, the notes are deleted,
 because those tabs would never come back. The same file holds `codex-no-daemon`, which
-`kaeru install` sets (see [Agent sessions](#agent-sessions)).
+`kaeru install` sets (see [Codex's shared server](#codexs-shared-server)).
 
 ## Setting up
 
