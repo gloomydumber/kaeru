@@ -55,8 +55,19 @@ kaeru works on Windows, in Windows Terminal with PowerShell, so far.
    only after you trust it.
 4. Open a new tab and run `kaeru doctor`. It checks the setup and says what to fix.
 
-`kaeru uninstall` takes out everything that `kaeru install` added, and it can also delete
-kaeru's notes.
+## Commands
+
+| Command | What it does |
+|---|---|
+| `kaeru` | Shows the tabs that are waiting to come back, and reopens the ones you pick. |
+| `kaeru list` | Prints the tabs that kaeru tracks, one line each: the open ones, and the ones waiting to come back. |
+| `kaeru install` | Sets kaeru up, as [Install](#install) describes. |
+| `kaeru doctor` | Checks the setup, and says what to fix. |
+| `kaeru uninstall` | Takes out everything that `kaeru install` added, asking before each change. It can also delete kaeru's notes and options. |
+
+`kaeru --help` lists them too. The line in your profile and the agents' hooks run three more
+commands for you, so you never need to type them: `kaeru init`, `kaeru shell start` and
+`kaeru hook`.
 
 ## Roadmap
 
