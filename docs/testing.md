@@ -84,8 +84,11 @@ tab, `claude` is the real Claude Code.
 1. Run `kaeru install` if the profile line isn't there yet. Open a Warp tab: `kaeru doctor`
    says that the tab of Warp is tracked.
 2. In a Warp tab, start Claude Code and send one message. In a second tab, go to some folder.
-3. Quit Warp by ending its process, as a crash would, such as with
-   `Stop-Process -Name warp -Force` from a Windows Terminal tab.
+3. Wait a minute or two, because Warp saves its tabs a while after they change. Then end Warp
+   and everything it started, as a crash or restart would, from a Windows Terminal tab:
+   `taskkill /F /T /IM warp.exe`. Ending only `warp.exe`, as `Stop-Process -Name warp` does,
+   leaves the tabs' shells and agents running without a window, and kaeru then rightly sees the
+   session as still running.
 4. Start Warp. It brings back both tabs in their folders. The first tab says that it had a
    Claude Code session and that `kaeru resume` resumes it. The second says nothing, and no tab
    shows the list for these tabs.
