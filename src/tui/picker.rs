@@ -2,12 +2,15 @@
 //! the options. Its state changes only through [`Picker::press`], so that the
 //! keys can be tested without a terminal.
 
+use std::io;
+
 use anyhow::Result;
+use ratatui::Terminal;
+use ratatui::backend::Backend;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
-use ratatui::{TerminalOptions, Viewport};
 use unicode_width::UnicodeWidthStr;
 
 use crate::engine::config::Config;
@@ -279,43 +282,50 @@ fn pad(text: &str, width: usize) -> String {
     format!("{text}{}", " ".repeat(width.saturating_sub(text.width())))
 }
 
-/// Shows the picker below the prompt until the user chooses, and returns the
-/// choice.
+/// Shows the picker until the user chooses, and returns the choice.
+///
+/// The picker shows on the terminal's alternate screen, as full-screen
+/// programs do, so that the terminal brings back what the screen showed
+/// before once the picker closes. Nothing of the picker stays behind then,
+/// even when the window was resized while it showed.
 ///
 /// # Errors
 ///
 /// Fails when the terminal can't be drawn on or read from.
 pub fn run(picker: &mut Picker) -> Result<Choice> {
-    let height = picker.tab_lines().len().max(picker.option_lines().len());
-    let viewport = Viewport::Inline(u16::try_from(height).unwrap_or(u16::MAX));
-    let mut terminal = ratatui::try_init_with_options(TerminalOptions { viewport })?;
-    let choice = loop {
-        let lines = picker.lines();
-        if let Err(error) =
-            terminal.draw(|frame| frame.render_widget(Paragraph::new(lines), frame.area()))
-        {
-            ratatui::restore();
-            return Err(error.into());
-        }
-        match event::read() {
-            Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
-                if let Some(choice) = picker.press(key) {
-                    break choice;
-                }
-            }
-            Ok(_) => {}
-            Err(error) => {
-                ratatui::restore();
-                return Err(error.into());
-            }
-        }
-    };
+    // A failed start may have set up part of the terminal already.
+    let mut terminal = ratatui::try_init().inspect_err(|_| ratatui::restore())?;
+    let choice = choose(&mut terminal, picker, event::read);
     ratatui::restore();
-    Ok(choice)
+    choice
+}
+
+/// Draws the picker and reads events until the user chooses.
+fn choose<B: Backend>(
+    terminal: &mut Terminal<B>,
+    picker: &mut Picker,
+    mut read: impl FnMut() -> io::Result<Event>,
+) -> Result<Choice>
+where
+    B::Error: Send + Sync + 'static,
+{
+    loop {
+        let lines = picker.lines();
+        terminal.draw(|frame| frame.render_widget(Paragraph::new(lines), frame.area()))?;
+        if let Event::Key(key) = read()?
+            && key.kind == KeyEventKind::Press
+            && let Some(choice) = picker.press(key)
+        {
+            return Ok(choice);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use ratatui::backend::TestBackend;
+    use ratatui::buffer::Cell;
+
     use super::*;
 
     fn entry(name: &str, agent: bool) -> Entry {
@@ -426,6 +436,35 @@ mod tests {
             .collect();
         assert!(text[0].contains("1 tab was open"));
         assert!(!text.iter().any(|line| line == "  Agent sessions"));
+    }
+
+    #[test]
+    fn the_picker_shows_and_reads_key_presses_until_one_chooses() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        let mut picker = picker();
+        let release =
+            KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, KeyEventKind::Release);
+        let mut events = [
+            Event::FocusGained,
+            Event::Key(key(KeyCode::Down)),
+            // Windows also reports when a key is let go, which changes nothing.
+            Event::Key(release),
+            Event::Key(key(KeyCode::Char(' '))),
+            Event::Key(key(KeyCode::Char('x'))),
+        ]
+        .into_iter();
+        let read = || Ok(events.next().expect("x chooses"));
+        let choice = choose(&mut terminal, &mut picker, read).unwrap();
+        assert_eq!(choice, Choice::Forget);
+        assert_eq!(picker.selected, [true, false, true]);
+        let shown: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(Cell::symbol)
+            .collect();
+        assert!(shown.contains("3 tabs were open"));
     }
 
     #[test]

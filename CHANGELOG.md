@@ -21,9 +21,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   hook, kaeru finds the session's window from the session's id, when it was created and its
   folder, and links nothing when it can't be sure.
 - The picker. When Windows Terminal closed with tabs open, the first new tab lists them, and
-  `kaeru` lists them at any time. Enter reopens the selected tabs in Windows Terminal, each in
-  its folder, and resumes their Claude Code or Codex sessions. Its options say which kinds of
-  tabs are offered and whether the first new tab asks.
+  `kaeru` lists them at any time. The list shows on a screen of its own, and your terminal's
+  screen comes back as it was once you choose. Enter reopens the selected tabs in Windows
+  Terminal, each in its folder, and resumes their Claude Code or Codex sessions. Its options say
+  which kinds of tabs are offered and whether the first new tab asks.
 - `kaeru install` sets kaeru up: the line in your PowerShell profiles, and a hook for Claude
   Code and Codex. It asks before each change and keeps a copy of each agent's file. It also
   offers to start Codex with `--no-daemon` in the tabs that kaeru tracks, so that kaeru knows

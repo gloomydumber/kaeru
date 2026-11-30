@@ -40,8 +40,9 @@ the one you work in.
 3. Close tab D, then open a new tab. `kaeru list` no longer shows D.
 4. Close the whole test terminal window.
 5. Open the test terminal again. The picker lists A, B and C, but not D.
-6. Press Enter. A comes back in its folder, B comes back with `claude --resume`, and C comes
-   back with `codex resume`, all in the test terminal and not in your main one.
+6. Press Enter. The picker goes away, and the tab shows `Reopened 3 tabs.` above its prompt. A
+   comes back in its folder, B comes back with `claude --resume`, and C comes back with
+   `codex resume`, all in the test terminal and not in your main one.
 7. Close the test terminal, and press `x` the next time you're asked, to forget the test tabs.
 
 Run the checklist twice for Codex: once with the `codex-no-daemon` option on, which you turn on

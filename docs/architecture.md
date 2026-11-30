@@ -264,7 +264,9 @@ When tabs are waiting, the first new tab shows the picker. `kaeru shell start` t
 the state folder and marks the waiting notes as offered, to avoid two tabs that open at the same
 moment both asking. It then exits with code 3, which makes the snippet run `kaeru`, the picker.
 A shell that was started to run a command, as a reopened agent tab is, never asks, and other new
-tabs print a one-line reminder instead. Running `kaeru` shows the picker at any time.
+tabs print a one-line reminder instead. Running `kaeru` shows the picker at any time. The picker
+shows on the terminal's alternate screen, as full-screen programs do, so that when it closes, the
+terminal brings back what the screen showed before, and nothing of the picker stays behind.
 
 In the picker, Enter reopens the selected tabs and forgets the others. Before the tabs start,
 kaeru deletes the waiting notes, so that the new tabs don't ask about them again, and it writes
