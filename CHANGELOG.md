@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-30
+
 ### Added
 
 - PowerShell tabs in Windows Terminal are tracked. Add
@@ -41,4 +43,5 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - Building kaeru needs Rust 1.89 or newer.
 
-[Unreleased]: https://github.com/gloomydumber/kaeru/commits/master
+[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/gloomydumber/kaeru/releases/tag/v0.1.0
