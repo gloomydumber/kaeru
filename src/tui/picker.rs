@@ -409,7 +409,11 @@ where
 {
     loop {
         let lines = picker.lines();
-        terminal.draw(|frame| frame.render_widget(Paragraph::new(lines), frame.area()))?;
+        terminal.draw(|frame| {
+            let area = frame.area();
+            let scroll = scroll_for(&lines, area.height);
+            frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), area);
+        })?;
         if let Event::Key(key) = read()?
             && key.kind == KeyEventKind::Press
             && let Some(choice) = picker.press(key)
@@ -417,6 +421,26 @@ where
             return Ok(choice);
         }
     }
+}
+
+/// How many lines below the cursor's line stay in view, so that the keys
+/// under the Done line show with it.
+const LINES_BELOW_CURSOR: usize = 2;
+
+/// Returns how many lines to scroll the picker by, so that the line the
+/// cursor is on, which is the reversed one, and a little below it fit on a
+/// screen `height` lines tall. A list that fits doesn't scroll.
+fn scroll_for(lines: &[Line], height: u16) -> u16 {
+    let height = usize::from(height);
+    if lines.len() <= height || height == 0 {
+        return 0;
+    }
+    let cursor = lines
+        .iter()
+        .position(|line| line.style.add_modifier.contains(Modifier::REVERSED))
+        .unwrap_or(0);
+    let bottom = (cursor + LINES_BELOW_CURSOR).min(lines.len() - 1);
+    u16::try_from((bottom + 1).saturating_sub(height)).unwrap_or(u16::MAX)
 }
 
 #[cfg(test)]
@@ -650,6 +674,48 @@ mod tests {
             .map(Cell::symbol)
             .collect();
         assert!(shown.contains("3 tabs were open"));
+    }
+
+    #[test]
+    fn a_long_list_scrolls_to_keep_the_cursor_in_view() {
+        let entries: Vec<Entry> = (0..30).map(|i| entry(&format!("tab-{i}"), false)).collect();
+        let mut picker = Picker::new(entries, Config::default());
+        let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+        let shown = |terminal: &Terminal<TestBackend>| -> String {
+            terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(Cell::symbol)
+                .collect()
+        };
+        // The cursor starts on Done, at the end of the list.
+        let mut keys = [KeyCode::Char('d')].into_iter();
+        choose(&mut terminal, &mut picker, || {
+            Ok(Event::Key(key(keys.next().unwrap())))
+        })
+        .unwrap();
+        assert!(shown(&terminal).contains("Done: reopen 30"));
+        assert!(shown(&terminal).contains("<d> done"));
+        // Up to the first tab, and the top of the list comes back.
+        let mut picker = Picker::new(
+            (0..30).map(|i| entry(&format!("tab-{i}"), false)).collect(),
+            Config::default(),
+        );
+        let mut keys = std::iter::repeat_n(KeyCode::Up, 30).chain([KeyCode::Char('d')]);
+        choose(&mut terminal, &mut picker, || {
+            Ok(Event::Key(key(keys.next().unwrap())))
+        })
+        .unwrap();
+        assert!(shown(&terminal).contains("tab-0 "));
+        assert!(!shown(&terminal).contains("Done:"));
+    }
+
+    #[test]
+    fn a_list_that_fits_doesnt_scroll() {
+        let lines = picker().tab_lines();
+        assert_eq!(scroll_for(&lines, 40), 0);
     }
 
     #[test]

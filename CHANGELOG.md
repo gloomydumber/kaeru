@@ -19,6 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   symbolic link, as in many dotfiles setups, instead of replacing the link with a plain file.
 - A tab that couldn't be reopened keeps waiting with the folder it was last in, not the one
   it started in.
+- A list with more tabs than the window has rows scrolls, so that the line the cursor is on, and
+  the Done line with the keys below it, stay in view.
 
 ## [0.1.0] - 2026-11-30
 
