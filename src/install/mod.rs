@@ -373,8 +373,19 @@ fn write_json(path: &Path, value: &Value) -> Result<()> {
 }
 
 /// Writes a file, creating its folder when needed. The bytes go to a
-/// temporary file that is then renamed, to avoid a half-written file.
+/// temporary file that is then renamed, to avoid a half-written file. When
+/// the path is a symbolic link, as in many dotfiles setups, the file it
+/// points to is written, so that the link stays a link.
 fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let linked;
+    let path = if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        linked = fs::canonicalize(path)
+            .with_context(|| format!("can't follow the link {}", path.display()))?;
+        linked.as_path()
+    } else {
+        path
+    };
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).with_context(|| format!("can't create {}", folder.display()))?;
     }
@@ -451,6 +462,31 @@ command = "kaeru hook codex"
         fs::write(&path, "{ not json").unwrap();
         assert!(read_json(&path).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn writing_through_a_link_keeps_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("dotfiles-profile.ps1");
+        let link = dir.path().join("profile.ps1");
+        fs::write(&target, "old").unwrap();
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&target, &link);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&target, &link);
+        if made.is_err() {
+            // Windows lets only some users make links, such as in developer
+            // mode, so the check can't run everywhere.
+            return;
+        }
+        write_file(&link, b"new").unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
     }
 
     #[test]

@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   last showed, which tells kaeru the session ended.
 - Two lists open at once, such as the one a new tab shows and one you run with `kaeru`, could
   reopen the same tabs twice. Now the second says the list is already open in another tab.
+- `kaeru install` and `kaeru uninstall` write through a profile or settings file that is a
+  symbolic link, as in many dotfiles setups, instead of replacing the link with a plain file.
 
 ## [0.1.0] - 2026-11-30
 
