@@ -342,7 +342,9 @@ direct child of it, and sets `TERM_PROGRAM=WarpTerminal` in the tab. It also set
 with the tab's folder, and which stays the same when Warp restores the tab after it closed or
 crashed. Warp restores its tabs by itself, so kaeru resumes their agent sessions in them, as
 [Terminals that restore their own tabs](#terminals-that-restore-their-own-tabs) describes, and
-never reopens them. The adapter's `reopen` fails for that reason.
+never reopens them. The adapter's `reopen` fails for that reason. Warp saves its tabs, and their
+ids, a while after they change, so a tab opened just before a crash can come back as a new tab,
+with a new id, and without its session.
 
 Warp starts PowerShell with `-NoProfile` and a `-Command` of its own, and then sends the shell
 the rest of its setup as input, which also loads your profile, and with it kaeru's line. Warp
