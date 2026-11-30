@@ -36,3 +36,8 @@ tempfile = "3"
 lto = true
 codegen-units = 1
 strip = true
+
+# The profile that dist builds the release binaries with: the release
+# profile, unchanged, so that they are built the way kaeru is tested.
+[profile.dist]
+inherits = "release"
