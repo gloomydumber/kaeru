@@ -129,7 +129,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 |---|---|---|
 | M0 | Foundation: project layout, docs and CI | done |
 | M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | done |
-| M2 | Git Bash (mintty) and bash | planned |
+| M2 | Git Bash (mintty) and bash | in progress |
 | M3 | Warp | planned |
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | planned |
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | planned |
