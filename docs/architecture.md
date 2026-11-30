@@ -147,8 +147,11 @@ That list isn't a documented interface, so it is only a fallback.
 
 An agent note points to the `ProcessRef` of its shell, and that link makes an agent session and
 its tab one entry in the picker, in any terminal. When the tab comes back, its shell starts in
-the folder and runs the agent's resume command, such as `claude --resume <id>` or
-`codex resume <id>`. When there is nothing to resume (a Claude Code session that never got a
+the folder the session started in and runs the agent's resume command, such as
+`claude --resume <id>` or `codex resume <id>`. An agent can change folders while it runs, as
+Claude Code does when it changes directory, and it reports the new folder at its next
+`SessionStart`, such as after it compacts the conversation, so a later note of the same agent
+process keeps the folder of the first. When there is nothing to resume (a Claude Code session that never got a
 message has no conversation file), the agent starts fresh. If the agent ended but the tab stayed
 open, the tab comes back as a plain shell.
 

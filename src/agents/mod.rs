@@ -221,7 +221,7 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
     let Some(new) = new else {
         return Ok(());
     };
-    let path = store.save(&Note::Agent(new.clone()))?;
+    let (path, new) = save_agent_note(store, new)?;
     // A conversation runs in one place at a time, so an earlier note of it,
     // for example from before it was resumed, is done.
     for stored in store.notes() {
@@ -235,6 +235,24 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
     }
     store::review(store, &table, &session, SingleWindowClose::default());
     Ok(())
+}
+
+/// Saves an agent's note, and returns where it went and the note as saved.
+/// A later note of the same agent process keeps the folder of the first one.
+/// An agent can change folders while it runs, as Claude Code does when it
+/// changes directory, and it reports the new folder at its next
+/// `SessionStart`, such as after it compacts the conversation. Its tab still
+/// comes back in the folder the session started in.
+///
+/// # Errors
+///
+/// Fails when the note can't be written.
+fn save_agent_note(store: &Store, mut note: AgentNote) -> Result<(PathBuf, AgentNote)> {
+    if let Ok(Note::Agent(earlier)) = store.read(&store.path_of(&Note::Agent(note.clone()))) {
+        note.cwd = earlier.cwd;
+    }
+    let path = store.save(&Note::Agent(note.clone()))?;
+    Ok((path, note))
 }
 
 /// Returns the note for an agent session, from the lineage that starts at the
@@ -488,6 +506,42 @@ mod tests {
 
     fn tab_env() -> Env {
         Env::from([("WT_SESSION".to_string(), "x".to_string())])
+    }
+
+    #[test]
+    fn a_later_note_of_an_agent_keeps_the_folder_it_started_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        let note = |pid, cwd: &str| AgentNote {
+            process: crate::engine::note::ProcessRef {
+                pid,
+                started_ms: 3_000,
+            },
+            agent: Agent::Claude.id().into(),
+            conversation: ID.into(),
+            cwd: cwd.into(),
+            shell: None,
+            shell_name: None,
+            terminal: None,
+            transcript: None,
+            session: "win-1".into(),
+            offered: false,
+        };
+        let started_in = r"C:\Users\demo\code";
+        save_agent_note(&store, note(30, started_in)).unwrap();
+        // Claude Code moved to a subfolder, then compacted the conversation.
+        let (path, saved) =
+            save_agent_note(&store, note(30, r"C:\Users\demo\code\web-ui")).unwrap();
+        assert_eq!(saved.cwd, started_in);
+        let Ok(Note::Agent(on_disk)) = store.read(&path) else {
+            panic!("the agent's note is on disk");
+        };
+        assert_eq!(on_disk.cwd, started_in);
+        // Another process, such as the conversation resumed in another tab,
+        // starts in its own folder.
+        let elsewhere = r"C:\Users\demo\code\api-server";
+        let (_, resumed) = save_agent_note(&store, note(31, elsewhere)).unwrap();
+        assert_eq!(resumed.cwd, elsewhere);
     }
 
     #[test]

@@ -117,7 +117,7 @@ pub struct AgentNote {
     pub agent: String,
     /// The agent's own id for the conversation, used to resume it.
     pub conversation: String,
-    /// The folder the session runs in.
+    /// The folder the session started in, which its tab comes back in.
     pub cwd: String,
     /// The tab's shell, which the agent runs in. It links this note to that
     /// tab's [`ShellNote`].

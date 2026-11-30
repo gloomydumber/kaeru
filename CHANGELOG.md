@@ -14,7 +14,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   `Invoke-Expression (& kaeru init powershell | Out-String)` to your PowerShell profile, and
   `kaeru list` shows the open tabs and the ones waiting to come back, one line per tab.
 - Claude Code sessions are linked to their tabs, through a `SessionStart` hook in Claude Code's
-  settings that runs `kaeru hook claude`.
+  settings that runs `kaeru hook claude`. A session comes back in the folder it started in,
+  even when Claude Code changed folders while it ran.
 - Codex sessions are linked to their tabs the same way, through a `SessionStart` hook in Codex's
   `hooks.json` that runs `kaeru hook codex`. The next time Codex starts, it asks you to trust
   the hook, and it runs the hook once you do. When Codex's shared background server runs the
