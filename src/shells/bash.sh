@@ -14,15 +14,26 @@ __kaeru_init() {
     __kaeru_cwd_file=
     __kaeru_ask=
     __kaeru_last_cwd=
-    local pid=$$ output
+    __kaeru_pid=$$
+    local parent= output
     # In Git Bash and other MSYS shells, $$ is not the process id that Windows
-    # knows, which /proc/$$/winpid holds.
+    # knows, which /proc/$$/winpid holds. mintty starts bash through an MSYS
+    # fork, so Windows doesn't know bash's parent, and kaeru gets it from
+    # here. A bash that a Windows program started has no MSYS parent.
     if [ -r "/proc/$$/winpid" ]; then
-        read -r pid <"/proc/$$/winpid"
+        read -r __kaeru_pid <"/proc/$$/winpid"
+        if [ -r "/proc/$PPID/winpid" ]; then
+            read -r parent <"/proc/$PPID/winpid"
+        fi
     fi
-    output=$(command kaeru shell start --pid "$pid")
-    # Exit code 3: tabs are waiting, and this tab is the one that asks.
-    [ $? -eq 3 ] && __kaeru_ask=1
+    output=$(command kaeru shell start --pid "$__kaeru_pid" ${parent:+--parent "$parent"})
+    # Exit code 3: tabs are waiting, and this tab is the one that asks. 5: the
+    # same, in a terminal that gives Windows programs no console, as mintty,
+    # where kaeru draws through winpty, which Git for Windows ships.
+    case $? in
+    3) __kaeru_ask=kaeru ;;
+    5) __kaeru_ask=winpty ;;
+    esac
     # The path is a Windows path on Windows, which MSYS shells also take with
     # forward slashes.
     __kaeru_cwd_file=${output//\\//}
@@ -46,9 +57,15 @@ __kaeru_prompt() {
     local status=$?
     if [ -n "$__kaeru_ask" ]; then
         # The picker waits for the user, so it shows at the first prompt and
-        # not while ~/.bashrc runs.
-        __kaeru_ask=
-        KAERU_NEW_TAB=1 command kaeru
+        # not while ~/.bashrc runs. It learns which shell asks from
+        # KAERU_SHELL_PID, because through winpty, Windows doesn't know.
+        if [ "$__kaeru_ask" = winpty ] && command -v winpty >/dev/null 2>&1; then
+            __kaeru_ask=
+            KAERU_NEW_TAB=1 KAERU_SHELL_PID=$__kaeru_pid winpty "$(command -v kaeru)"
+        else
+            __kaeru_ask=
+            KAERU_NEW_TAB=1 KAERU_SHELL_PID=$__kaeru_pid command kaeru
+        fi
         # Exit code 4: every tab came back in this window, so this new tab,
         # which only showed the picker, is one too many.
         [ $? -eq 4 ] && exit 0

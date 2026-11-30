@@ -5,7 +5,7 @@
 mod windows;
 
 #[cfg(windows)]
-pub use windows::session_id;
+pub use windows::{has_console_input, session_id};
 
 /// Returns an id for the current boot, which stays the same until the
 /// computer restarts.

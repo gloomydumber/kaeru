@@ -1,13 +1,15 @@
 //! Windows: the session id lives in a volatile registry key. Windows deletes
 //! volatile keys when the user signs out or the computer restarts, which also
-//! covers Fast Startup, where the boot time stays the same.
+//! covers Fast Startup, where the boot time stays the same. This module also
+//! tells whether kaeru reads from a console.
 
 use std::ptr;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Console::{GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_CREATED_NEW_KEY,
     REG_OPTION_VOLATILE, REG_QWORD, RegCloseKey, RegCreateKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -138,6 +140,23 @@ impl Drop for Key {
         // here, once.
         unsafe { RegCloseKey(self.0) };
     }
+}
+
+/// Returns whether kaeru's standard input is a Windows console, which the
+/// picker needs. In mintty, a Windows program reads from a pipe, which Rust's
+/// `is_terminal` counts as a terminal, because MSYS programs can use it as
+/// one.
+pub fn has_console_input() -> bool {
+    // SAFETY: GetStdHandle takes no pointers, and returns a handle, a null
+    // handle or INVALID_HANDLE_VALUE.
+    let input = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    if input.is_null() || input == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    let mut mode = 0;
+    // SAFETY: `input` is this process's standard input handle, and `mode`
+    // is a valid place for the call to write the console's mode to.
+    unsafe { GetConsoleMode(input, &mut mode) != 0 }
 }
 
 /// Returns `text` as a null-terminated UTF-16 string, as the Windows API

@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod example;
+pub mod mintty;
 pub mod windows_terminal;
 
 use std::collections::BTreeMap;
@@ -10,7 +11,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::engine::note::TerminalRef;
+use crate::engine::note::{ShellNote, TerminalRef};
 use crate::engine::rules::TerminalShape;
 use crate::procs::ProcInfo;
 
@@ -65,6 +66,13 @@ pub trait TerminalAdapter {
         None
     }
 
+    /// Returns whether a Windows program that runs in the terminal's tabs
+    /// gets a console, which kaeru's picker needs to draw. mintty gives it
+    /// pipes instead.
+    fn gives_a_console(&self) -> bool {
+        true
+    }
+
     /// Opens these tabs, in one window when the terminal supports it. `exe`
     /// is the terminal's executable from the notes, if they recorded it, so
     /// that the tabs open in the same copy of the terminal.
@@ -74,7 +82,10 @@ pub trait TerminalAdapter {
 /// Returns every adapter kaeru knows. Terminals are added one at a time, and
 /// the README roadmap lists them.
 pub fn all() -> Vec<Box<dyn TerminalAdapter>> {
-    vec![Box::new(windows_terminal::WindowsTerminal)]
+    vec![
+        Box::new(windows_terminal::WindowsTerminal),
+        Box::new(mintty::Mintty),
+    ]
 }
 
 /// Returns the name of the terminal whose adapter has the id `adapter`, or
@@ -84,6 +95,16 @@ pub fn name_of(adapter: &str) -> String {
         .iter()
         .find(|known| known.id() == adapter)
         .map_or_else(|| adapter.to_string(), |known| known.name().to_string())
+}
+
+/// Returns whether the terminal whose adapter has the id `adapter` gives the
+/// programs in its tabs a console. A terminal that this version of kaeru
+/// doesn't know is taken to give one.
+pub fn gives_a_console(adapter: &str) -> bool {
+    all()
+        .iter()
+        .find(|known| known.id() == adapter)
+        .is_none_or(|known| known.gives_a_console())
 }
 
 /// Returns the terminal a shell runs in: the adapter whose process is nearest
@@ -134,6 +155,30 @@ pub fn tab_of(
 ) -> Option<(usize, TerminalRef)> {
     (0..lineage.len())
         .find_map(|index| Some((index, terminal_ref(adapters, env, &lineage[index..])?)))
+}
+
+/// Returns where the tab is in a lineage, as [`tab_of`] does, or else the
+/// nearest process after the first that has a note in `shells`, with that
+/// note's terminal. The lineage doesn't always reach the terminal: Windows
+/// doesn't know the parent of a shell that mintty started, so the lineage of
+/// a program started in that shell ends at the shell.
+pub fn tab_or_noted(
+    adapters: &[Box<dyn TerminalAdapter>],
+    env: &Env,
+    lineage: &[ProcInfo],
+    shells: &[ShellNote],
+) -> Option<(usize, TerminalRef)> {
+    tab_of(adapters, env, lineage).or_else(|| {
+        lineage
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(index, process)| {
+                let process = process.to_ref()?;
+                let shell = shells.iter().find(|shell| shell.process == process)?;
+                Some((index, shell.terminal.clone()?))
+            })
+    })
 }
 
 #[cfg(test)]

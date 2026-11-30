@@ -93,6 +93,25 @@ pub fn lineage(table: &dyn ProcessTable, pid: u32) -> Vec<ProcInfo> {
     chain
 }
 
+/// Returns a shell's lineage with its parent's lineage after the shell, for
+/// a shell whose real parent the OS doesn't record, as in Git Bash, where
+/// mintty starts bash through an MSYS fork. When the parent started after
+/// the shell, it is an unrelated process that reused the id, and the
+/// shell's own lineage comes back.
+pub fn with_parent(shell: Vec<ProcInfo>, parent: Vec<ProcInfo>) -> Vec<ProcInfo> {
+    let (Some(first), Some(above)) = (shell.first(), parent.first()) else {
+        return shell;
+    };
+    if let (Some(child), Some(started)) = (first.started_ms, above.started_ms)
+        && started > child.saturating_add(START_TOLERANCE_MS)
+    {
+        return shell;
+    }
+    let mut chain = vec![first.clone()];
+    chain.extend(parent.into_iter().take(MAX_DEPTH - 1));
+    chain
+}
+
 /// Returns whether the process in a note is still the same running process.
 pub fn liveness(table: &dyn ProcessTable, process: &ProcessRef) -> Liveness {
     match table.get(process.pid) {
@@ -199,6 +218,29 @@ pub(crate) mod fake {
 mod tests {
     use super::fake::FakeTable;
     use super::*;
+
+    #[test]
+    fn a_shell_s_lineage_continues_with_the_parent_it_was_given() {
+        // Windows recorded a parent that is gone; the real one is 10.
+        let table = FakeTable::new(&[
+            (20, Some(15), "bash.exe", Some(2_000)),
+            (10, Some(5), "mintty.exe", Some(1_000)),
+            (5, None, "explorer.exe", Some(500)),
+        ]);
+        let chain = with_parent(lineage(&table, 20), lineage(&table, 10));
+        let pids: Vec<u32> = chain.iter().map(|process| process.pid).collect();
+        assert_eq!(pids, [20, 10, 5]);
+    }
+
+    #[test]
+    fn a_parent_that_started_after_the_shell_is_ignored() {
+        let table = FakeTable::new(&[
+            (20, None, "bash.exe", Some(2_000)),
+            (10, None, "mintty.exe", Some(9_000)),
+        ]);
+        let chain = with_parent(lineage(&table, 20), lineage(&table, 10));
+        assert_eq!(chain.len(), 1);
+    }
 
     fn names(chain: &[ProcInfo]) -> Vec<&str> {
         chain.iter().map(|p| p.name.as_str()).collect()

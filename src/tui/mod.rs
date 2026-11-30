@@ -14,7 +14,7 @@ use ratatui::crossterm::queue;
 use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 
 use crate::agents::Agent;
-use crate::engine::note::{Note, TerminalRef};
+use crate::engine::note::{Note, ShellNote, TerminalRef};
 use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Seen, Tab};
 use crate::os;
@@ -31,6 +31,11 @@ pub const CLOSE_THIS_TAB: u8 = 4;
 /// The variable that the snippet sets for `kaeru` when it shows the picker by
 /// itself, in a new tab.
 const NEW_TAB_VAR: &str = "KAERU_NEW_TAB";
+
+/// The variable in which the bash snippet tells `kaeru` the process id of
+/// the shell that shows the picker. Through `winpty`, kaeru's own lineage
+/// doesn't lead back to that shell.
+const SHELL_PID_VAR: &str = "KAERU_SHELL_PID";
 
 /// How long kaeru waits between two tabs that it reopens. Each tab starts a
 /// shell, and maybe an agent, so opening them all at once can load a slow
@@ -71,11 +76,15 @@ pub fn pick() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let entries: Vec<Entry> = tabs.iter().map(entry).collect();
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+    if !can_draw() {
         for line in picker::columns(&entries) {
             println!("{line}");
         }
-        println!("Run kaeru in a terminal to choose which tabs to reopen.");
+        if std::env::var_os("MSYSTEM").is_some() && std::io::stdin().is_terminal() {
+            println!("To choose which tabs to reopen, run winpty kaeru in this window.");
+        } else {
+            println!("Run kaeru in a terminal to choose which tabs to reopen.");
+        }
         return Ok(ExitCode::SUCCESS);
     }
     // Held until the tabs are reopened, so that two pickers never reopen the
@@ -95,8 +104,31 @@ pub fn pick() -> Result<ExitCode> {
     }
     let to_open = in_opening_order(&tabs, &picker.checked);
     let env: Env = std::env::vars().collect();
-    let here = terminals::tab_of(&terminals::all(), &env, &table.lineage(std::process::id()))
-        .map(|(_, terminal)| terminal);
+    let shells: Vec<ShellNote> = store
+        .notes()
+        .into_iter()
+        .filter_map(|stored| match stored.note {
+            Note::Shell(shell) => Some(shell),
+            Note::Agent(_) => None,
+        })
+        .collect();
+    // The shell that shows the picker, and its tab's terminal.
+    let lineage = table.lineage(std::process::id());
+    let found = terminals::tab_or_noted(&terminals::all(), &env, &lineage, &shells);
+    let asking = env
+        .get(SHELL_PID_VAR)
+        .and_then(|pid| pid.parse::<u32>().ok())
+        .or_else(|| {
+            let (index, _) = found.as_ref()?;
+            Some(lineage.get(*index)?.pid)
+        });
+    let here = found.map(|(_, terminal)| terminal).or_else(|| {
+        shells
+            .iter()
+            .find(|shell| Some(shell.process.pid) == asking)?
+            .terminal
+            .clone()
+    });
     // The tab closes only when it was new and every tab came back next to it.
     let close = env.contains_key(NEW_TAB_VAR)
         && !to_open.is_empty()
@@ -110,6 +142,15 @@ pub fn pick() -> Result<ExitCode> {
         println!("Forgot {}.", count(forgotten));
     }
     if close && reopened == to_open.len() {
+        // The tab goes away on purpose, so its note goes too, so that it
+        // isn't offered when kaeru offers closed single windows.
+        for stored in store.notes() {
+            if let Note::Shell(shell) = &stored.note
+                && Some(shell.process.pid) == asking
+            {
+                store.remove(&stored);
+            }
+        }
         Ok(ExitCode::from(CLOSE_THIS_TAB))
     } else {
         Ok(ExitCode::SUCCESS)
@@ -348,6 +389,27 @@ pub fn greet() -> io::Result<()> {
     }
     queue!(out, Print("\n"))?;
     out.flush()
+}
+
+/// Returns whether kaeru can draw the picker: its input and output are a
+/// terminal, and on Windows, its input is a console. In mintty, a Windows
+/// program reads from a pipe that Rust counts as a terminal, but the picker
+/// can't draw there without `winpty`.
+fn can_draw() -> bool {
+    let console = cfg!(not(windows)) || console_input();
+    io::stdin().is_terminal() && io::stdout().is_terminal() && console
+}
+
+/// Returns whether kaeru's input is a Windows console.
+#[cfg(windows)]
+fn console_input() -> bool {
+    os::has_console_input()
+}
+
+/// Returns true: only Windows has consoles.
+#[cfg(not(windows))]
+fn console_input() -> bool {
+    true
 }
 
 /// Returns whether kaeru may use colors, which it may unless `NO_COLOR` is

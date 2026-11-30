@@ -16,8 +16,8 @@ use crate::engine::note::{Note, ShellNote};
 use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Seen};
 use crate::os;
-use crate::procs::ProcInfo;
 use crate::procs::system::SystemTable;
+use crate::procs::{self, ProcInfo};
 use crate::store::{self, Reviewed, Store, StoredNote};
 use crate::terminals::{self, Env};
 
@@ -42,12 +42,19 @@ const BASH_CODEX: &str = include_str!("bash-codex.sh");
 /// picker.
 const ASK: u8 = 3;
 
+/// The exit code of `kaeru shell start` that tells the snippet to show the
+/// picker through `winpty`, because the terminal gives Windows programs no
+/// console, as mintty does.
+const ASK_THROUGH_WINPTY: u8 = 5;
+
 /// What `kaeru shell start` tells the snippet.
 struct Started {
     /// The tab's `.cwd` file, or `None` when the shell isn't a tab.
     cwd_file: Option<PathBuf>,
     /// Whether this tab shows the picker.
     ask: bool,
+    /// Whether the tab's terminal gives Windows programs a console.
+    console: bool,
 }
 
 /// A shell that `kaeru init` can print a snippet for.
@@ -130,18 +137,23 @@ fn bash_snippet(config: &Config) -> String {
 /// Records a shell that started in a tab, for `kaeru shell start`. It prints
 /// the path of the tab's `.cwd` file for the snippet, or nothing when the
 /// shell isn't a tab, and exits with code 3 when the tab should show the
-/// picker. It never fails the shell: problems go to the log.
-pub fn start(pid: u32) -> ExitCode {
+/// picker. `parent` is the shell's parent, for a shell whose parent the OS
+/// doesn't record. It never fails the shell: problems go to the log.
+pub fn start(pid: u32, parent: Option<u32>) -> ExitCode {
     let Ok(store) = Store::open() else {
         return ExitCode::SUCCESS;
     };
-    match record(&store, pid) {
+    match record(&store, pid, parent) {
         Ok(started) => {
             if let Some(cwd_file) = started.cwd_file {
                 println!("{}", cwd_file.display());
             }
             if started.ask {
-                return ExitCode::from(ASK);
+                return ExitCode::from(if started.console {
+                    ASK
+                } else {
+                    ASK_THROUGH_WINPTY
+                });
             }
         }
         Err(error) => store.log(&format!("shell start: {error:#}")),
@@ -151,14 +163,22 @@ pub fn start(pid: u32) -> ExitCode {
 
 /// Writes the note of the shell with the id `pid`, unless it has one,
 /// deletes the notes of closed tabs, and tells the tab about waiting tabs.
-fn record(store: &Store, pid: u32) -> Result<Started> {
+fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
     let mut table = SystemTable::snapshot();
-    let lineage = table.lineage(pid);
+    let mut lineage = table.lineage(pid);
+    if let Some(parent) = parent {
+        lineage = procs::with_parent(lineage, table.lineage(parent));
+    }
     let env: Env = std::env::vars().collect();
     let session = os::session_id()?;
     let config = store.config();
     let cwd = std::env::current_dir()?.display().to_string();
-    let path = match shell_note(pid, &lineage, &env, &session, cwd)? {
+    let note = shell_note(pid, &lineage, &env, &session, cwd)?;
+    let console = note
+        .as_ref()
+        .and_then(Note::terminal)
+        .is_none_or(|terminal| terminals::gives_a_console(&terminal.adapter));
+    let path = match note {
         // A shell that loads its profile again keeps its note, and with it
         // what kaeru already knows about the tab.
         Some(note) if store.path_of(&note).exists() => Some(store.path_of(&note)),
@@ -180,6 +200,7 @@ fn record(store: &Store, pid: u32) -> Result<Started> {
     Ok(Started {
         cwd_file: path.map(|path| store::cwd_file(&path)),
         ask,
+        console,
     })
 }
 
@@ -384,7 +405,7 @@ mod tests {
     #[test]
     fn the_bash_snippet_is_ascii_and_starts_the_tab() {
         assert!(BASH.is_ascii());
-        assert!(BASH.contains("kaeru shell start --pid \"$pid\""));
+        assert!(BASH.contains("kaeru shell start --pid \"$__kaeru_pid\""));
         let with_codex = bash_snippet(&Config {
             codex_no_daemon: true,
             ..Config::default()

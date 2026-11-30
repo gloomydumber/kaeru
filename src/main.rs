@@ -64,6 +64,9 @@ enum ShellEvent {
         /// The shell's process id
         #[arg(long)]
         pid: u32,
+        /// The shell's parent, when the OS doesn't record it
+        #[arg(long)]
+        parent: Option<u32>,
     },
 }
 
@@ -89,8 +92,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Doctor) => install::doctor(),
         Some(Command::Init { shell }) => shells::print_init(shell).map(|()| ExitCode::SUCCESS),
         Some(Command::Shell {
-            event: ShellEvent::Start { pid },
-        }) => Ok(shells::start(pid)),
+            event: ShellEvent::Start { pid, parent },
+        }) => Ok(shells::start(pid, parent)),
         Some(Command::Hook { agent }) => agents::run_hook(agent).map(|()| ExitCode::SUCCESS),
     }
 }

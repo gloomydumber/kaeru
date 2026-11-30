@@ -12,6 +12,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - bash: `kaeru init bash` prints the snippet for `~/.bashrc`, so that bash tabs in Windows
   Terminal, such as Git Bash's, are tracked and come back like PowerShell tabs.
+- Git Bash windows (mintty): kaeru tracks them, and brings them back as windows in their
+  folders. mintty windows are single windows, so by default a window you close is forgotten,
+  and windows come back after a restart or sign-out. In mintty, the picker draws through
+  `winpty`, which Git for Windows ships.
 
 ## [0.1.1] - 2026-11-30
 

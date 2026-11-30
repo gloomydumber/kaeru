@@ -214,7 +214,15 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
         server_session_note(store, start, &mut table, &session)
     } else if agent.is_interactive(&from_agent[0]) {
         let env: Env = std::env::vars().collect();
-        agent_note(agent, start, from_agent, &env, &session)?
+        let shells: Vec<ShellNote> = store
+            .notes()
+            .into_iter()
+            .filter_map(|stored| match stored.note {
+                Note::Shell(shell) => Some(shell),
+                Note::Agent(_) => None,
+            })
+            .collect();
+        agent_note(agent, start, from_agent, &env, &session, &shells)?
     } else {
         None
     };
@@ -257,7 +265,9 @@ fn save_agent_note(store: &Store, mut note: AgentNote) -> Result<(PathBuf, Agent
 
 /// Returns the note for an agent session, from the lineage that starts at the
 /// agent's process, or `None` when the agent doesn't run in a tab of a known
-/// terminal.
+/// terminal. When the lineage doesn't reach the terminal, the tab is the one
+/// of the nearest process above the agent that has a note in `shells`, as
+/// [`terminals::tab_or_noted`] decides.
 ///
 /// # Errors
 ///
@@ -268,13 +278,16 @@ fn agent_note(
     from_agent: &[ProcInfo],
     env: &Env,
     session: &str,
+    shells: &[ShellNote],
 ) -> Result<Option<AgentNote>> {
     let process = from_agent
         .first()
         .context("there is no agent process")?
         .to_ref()
         .context("the agent's start time can't be read")?;
-    let Some((index, terminal)) = terminals::tab_of(&terminals::all(), env, from_agent) else {
+    let Some((index, terminal)) =
+        terminals::tab_or_noted(&terminals::all(), env, from_agent, shells)
+    else {
         return Ok(None);
     };
     // The tab's shell is the process that the terminal started, unless that
@@ -432,6 +445,8 @@ fn first_line(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::note::{ProcessRef, TerminalRef};
+    use crate::engine::rules::TerminalShape;
     use crate::procs::{fake::FakeTable, lineage};
 
     const ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -558,13 +573,67 @@ mod tests {
             .iter()
             .position(|p| Agent::Claude.is_process(p))
             .unwrap();
-        let note = agent_note(Agent::Claude, start(), &chain[index..], &tab_env(), "win-1");
+        let note = agent_note(
+            Agent::Claude,
+            start(),
+            &chain[index..],
+            &tab_env(),
+            "win-1",
+            &[],
+        );
         let note = note.unwrap().unwrap();
         assert_eq!(note.process.pid, 30);
         assert_eq!(note.shell.map(|shell| shell.pid), Some(20));
         assert_eq!(note.shell_name.as_deref(), Some("powershell"));
         assert_eq!(note.terminal.unwrap().process.pid, 10);
         assert_eq!(note.conversation, ID);
+    }
+
+    #[test]
+    fn an_agent_in_a_mintty_window_is_linked_through_its_shell_s_note() {
+        // Windows doesn't know the parent of mintty's bash, so the lineage
+        // ends there, after the bash that bash forked to start the agent.
+        let table = FakeTable::new(&[
+            (30, Some(25), "claude.exe", Some(3_000)),
+            (25, Some(20), "bash.exe", Some(2_500)),
+            (20, None, "bash.exe", Some(2_000)),
+        ]);
+        let shell = ShellNote {
+            process: ProcessRef {
+                pid: 20,
+                started_ms: 2_000,
+            },
+            shell: "bash".into(),
+            cwd: r"C:\Users\demo\code\api-server".into(),
+            terminal: Some(TerminalRef {
+                adapter: "mintty".into(),
+                process: ProcessRef {
+                    pid: 10,
+                    started_ms: 1_000,
+                },
+                shape: TerminalShape::SingleWindow,
+                tab_id: None,
+                profile: None,
+                exe: None,
+            }),
+            session: "win-1".into(),
+            offered: false,
+        };
+        let chain = lineage(&table, 30);
+        let note = agent_note(Agent::Claude, start(), &chain, &Env::new(), "win-1", &[]);
+        assert!(note.unwrap().is_none(), "no terminal without the note");
+        let note = agent_note(
+            Agent::Claude,
+            start(),
+            &chain,
+            &Env::new(),
+            "win-1",
+            std::slice::from_ref(&shell),
+        );
+        let note = note.unwrap().unwrap();
+        assert_eq!(note.shell.map(|shell| shell.pid), Some(20));
+        assert_eq!(note.shell_name.as_deref(), Some("bash"));
+        assert_eq!(note.terminal.unwrap().adapter, "mintty");
     }
 
     #[test]
@@ -579,6 +648,7 @@ mod tests {
             &lineage(&table, 30),
             &tab_env(),
             "win-1",
+            &[],
         );
         let note = note.unwrap().unwrap();
         assert_eq!(note.shell, None);
@@ -597,6 +667,7 @@ mod tests {
             &lineage(&table, 30),
             &tab_env(),
             "win-1",
+            &[],
         );
         assert!(note.unwrap().is_none());
     }
@@ -668,7 +739,14 @@ mod tests {
             .iter()
             .position(|p| Agent::Codex.is_process(p))
             .unwrap();
-        let note = agent_note(Agent::Codex, start(), &chain[index..], &tab_env(), "win-1");
+        let note = agent_note(
+            Agent::Codex,
+            start(),
+            &chain[index..],
+            &tab_env(),
+            "win-1",
+            &[],
+        );
         let note = note.unwrap().unwrap();
         assert_eq!(note.agent, "codex");
         assert_eq!(note.process.pid, 40);

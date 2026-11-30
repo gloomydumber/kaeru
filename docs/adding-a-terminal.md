@@ -2,7 +2,7 @@
 
 A terminal adapter teaches kaeru about one terminal app. The `TerminalAdapter` trait in
 [src/terminals/mod.rs](../src/terminals/mod.rs) defines it, and its doc comments are the exact
-contract. In short, an adapter answers five questions:
+contract. In short, an adapter answers six questions:
 
 1. Is this shell running in me? `find` gets the shell's environment variables and its process
    lineage (the shell first, then its parent, and so on), and returns the terminal's process if
@@ -18,6 +18,8 @@ contract. In short, an adapter answers five questions:
    optional.
 5. Which of my profiles does this tab use? `profile` returns it, for terminals that have
    profiles. It is optional too.
+6. Does a Windows program in my tabs get a console? `gives_a_console` says no for mintty, so
+   that the picker draws through `winpty` there. It is optional, and yes by default.
 
 `id` is the adapter's name in notes, and `name` is what the picker shows.
 
@@ -64,7 +66,7 @@ A row marked (verify) comes from documentation and hasn't been checked on a real
 | Terminal | OS | Shape | Process to look for | Hints in the shell | Opening tabs | Tab positions |
 |---|---|---|---|---|---|---|
 | Windows Terminal | Windows | tabs; all windows in one process | `WindowsTerminal.exe`, the parent of each tab's shell | `WT_SESSION`, `WT_PROFILE_ID` | `wt.exe -w 0 new-tab -p <profile> -d <dir> <command>`. A portable copy has its own `wt.exe` next to `WindowsTerminal.exe` | not readable by other programs, so tabs come back in the order they were opened |
-| Git Bash (mintty) (verify) | Windows | single window | `mintty.exe` | `MSYSTEM` | start `mintty.exe` with bash and a command | no tabs; each window stands alone |
+| Git Bash (mintty) | Windows | single window | `mintty.exe`, the shell's MSYS parent, which Windows doesn't record | `TERM_PROGRAM=mintty` (inherited by programs started from it), `MSYSTEM` | `mintty.exe --dir <dir> -`, or `-e <program> <arguments>` to run a program | no tabs; each window stands alone |
 | Warp (verify) | Windows, macOS, Linux | tabs | `warp.exe` or `Warp` | `TERM_PROGRAM=WarpTerminal` | launch configurations (YAML) opened through a `warp://` URI | no public interface found |
 | Terminal (verify) | macOS | tabs; keeps running after the last window closes | `Terminal`; shells start through `login` | `TERM_PROGRAM=Apple_Terminal`, `TERM_SESSION_ID` | AppleScript `do script` | likely readable through AppleScript |
 | iTerm2 (verify) | macOS | tabs; may keep shells in a separate server process | `iTerm2`, `iTermServer-*` | `TERM_PROGRAM=iTerm.app`, `ITERM_SESSION_ID` | AppleScript `create tab with default profile`, then `write text` | likely readable through AppleScript |

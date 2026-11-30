@@ -65,7 +65,8 @@ whether a process in a note still runs. Both work on the `ProcessTable` trait, w
 
 The thin layer that calls the OS directly, and the only place with `unsafe` code. It holds the
 session id that tells whether the computer restarted or you signed out (see
-[Restarts and sign-outs](#restarts-and-sign-outs)).
+[Restarts and sign-outs](#restarts-and-sign-outs)), and on Windows, whether kaeru's input is a
+console, which the picker needs.
 
 ### `src/store/`
 
@@ -76,7 +77,8 @@ and deletes the notes of closed tabs.
 ### `src/terminals/`
 
 One adapter per terminal app, behind the `TerminalAdapter` trait, and `detect`, which finds the
-terminal a shell runs in. `windows_terminal.rs` is the adapter for Windows Terminal.
+terminal a shell runs in. `windows_terminal.rs` is the adapter for Windows Terminal, and
+`mintty.rs` the one for mintty, the terminal of Git Bash.
 `example.rs` is a complete adapter for a made-up terminal. It is compiled with the tests, and you
 copy it when [adding a terminal](adding-a-terminal.md).
 
@@ -112,6 +114,14 @@ Operating systems reuse process ids. kaeru identifies a process by its id and it
 (`ProcessRef`), to avoid mistaking a new process that got an old id for the one in a note.
 Parent ids can be stale in the same way. When a process's recorded parent started after the
 process itself, the real parent has ended and its id was reused, so `lineage` stops there.
+
+In Git Bash and other MSYS programs, Windows often doesn't know a process's real parent. MSYS
+starts a program with a fork and an exec, which in Windows are two processes, and the first one
+ends, so the program's recorded parent is gone. mintty starts its bash that way, and bash starts
+`winpty` that way. MSYS keeps the real parent itself, and the Windows id of an MSYS process in
+`/proc/<pid>/winpid`. So the bash snippet passes its parent to `kaeru shell start --parent`, and
+kaeru follows the parent's lineage after the shell (`procs::with_parent`). A Windows program
+that bash starts, such as an agent, keeps an intact lineage up to that bash.
 
 ## Tracking a tab
 
@@ -154,6 +164,10 @@ agent note, which replaces any earlier note of the same conversation. Runs that 
 interactive sessions, such as `claude -p` or `codex exec`, are ignored, and so are sessions
 outside a tab of a known terminal. A Codex session that Codex's shared server runs is found
 another way, which [Codex's shared server](#codexs-shared-server) describes.
+
+When the lineage doesn't reach a terminal, as for an agent in mintty, whose lineage ends at the
+window's bash, the tab is the one of the nearest process above the agent that has a shell note
+(`terminals::tab_or_noted`).
 
 When the agent isn't in the hook's process tree, the Claude Code integration looks the session
 up in Claude Code's own list of running sessions, the `sessions` folder in its config folder.
@@ -245,6 +259,23 @@ folder and runs the agent's resume command, so that no path needs quoting twice.
 the terminal, such as a portable one. The Microsoft Store copy is in a folder that can't be run
 from, so for it kaeru runs the `wt.exe` command that Windows provides.
 
+mintty, the terminal of Git Bash, MSYS2 and Cygwin, runs each window as its own `mintty.exe`
+process with one shell, so it is a single-window terminal. A window's shell is its child, which
+kaeru knows from the `--parent` that the bash snippet passes (see
+[Process identity](#process-identity)). mintty sets `TERM_PROGRAM=mintty`, but programs started
+from a mintty window inherit that, so the adapter goes by the process tree. kaeru reopens a
+window with `mintty.exe --dir <folder> -`, which starts the user's login shell in the folder,
+using the `mintty.exe` from the note. For Git Bash, it also passes Git Bash's icon and taskbar
+group, as Git Bash's own shortcut does, so that the window looks like Git Bash (verify).
+
+A Windows program in mintty gets pipes instead of a console, so the picker can't draw there by
+itself. Rust's `is_terminal` counts those pipes as a terminal, because MSYS programs can use them
+as one, so kaeru asks Windows whether its input is a console. `winpty`, which Git for Windows
+ships, gives a Windows program a console in mintty, so when the tab that asks is a mintty window,
+`kaeru shell start` exits with code 5 instead of 3, and the snippet runs the picker through
+`winpty`. A `kaeru` that you run in mintty yourself, and that can't draw, lists the waiting tabs
+and says to run it through `winpty`.
+
 Some terminals reopen their own tabs after a restart: macOS Terminal and iTerm2, and Windows
 Terminal when "Open windows from a previous session" is on. A restored tab can keep an id that
 the adapter reports, such as `TERM_SESSION_ID` in macOS Terminal (verify). When a new shell
@@ -323,7 +354,10 @@ that can report its tabs' places could restore them exactly, which is why
 When the snippet shows the picker by itself, in a new tab, it sets `KAERU_NEW_TAB` for `kaeru`.
 If every chosen tab then comes back in the same copy of the terminal as that tab, `kaeru` exits
 with code 4, and the snippet closes the tab, which would otherwise be one tab more than there
-were. A tab where the user ran `kaeru` stays open.
+were. kaeru deletes that tab's note first, so that the tab isn't offered later, as a closed
+single window could be. A tab where the user ran `kaeru` stays open. The bash snippet also sets
+`KAERU_SHELL_PID` to its shell's id, because through `winpty`, kaeru's lineage doesn't lead back
+to the shell that asks.
 
 The picker's options say which kinds of tabs are offered, whether the first new tab asks, and
 what closing a single-window terminal means. They are kept in `config.toml`, in the OS's folder
