@@ -222,8 +222,8 @@ Windows Terminal starts each tab's shell as a direct child of `WindowsTerminal.e
 hold, so that a shell inside another program in the tab, such as a nested shell or an editor,
 isn't a tab of its own. A tab reopens with the profile in `WT_PROFILE_ID`.
 
-Windows Terminal reopens tabs with one command, `wt.exe -w 0 new-tab ... ; new-tab ...`, in the
-window used last. A plain tab opens with its profile and folder, so that its profile starts its
+Windows Terminal reopens each tab with its own command, `wt.exe -w 0 new-tab ...`, in the window
+used last, so that the tabs open one at a time, as [Asking once](#asking-once) describes. A plain tab opens with its profile and folder, so that its profile starts its
 shell. A tab that ran an agent starts PowerShell with `-EncodedCommand`, which goes to the
 folder and runs the agent's resume command, so that no path needs quoting twice. kaeru runs the
 `wt.exe` next to the note's `WindowsTerminal.exe`, so that tabs come back in the same copy of
@@ -233,8 +233,10 @@ from, so for it kaeru runs the `wt.exe` command that Windows provides.
 Some terminals reopen their own tabs after a restart: macOS Terminal and iTerm2, and Windows
 Terminal when "Open windows from a previous session" is on. A restored tab can keep an id that
 the adapter reports, such as `TERM_SESSION_ID` in macOS Terminal (verify). When a new shell
-starts with the tab id of a waiting note, kaeru resumes the agent in that tab instead of opening
-a duplicate. Adapters add this one terminal at a time.
+starts with the tab id of a waiting note, kaeru is meant to resume the agent in that tab instead
+of opening a duplicate. That isn't built yet: notes record the tab id, but nothing matches it,
+and the Windows Terminal adapter reports none. Until then, `kaeru doctor` warns when Windows
+Terminal reopens its own tabs.
 
 ## Notes on disk
 

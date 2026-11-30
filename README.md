@@ -39,11 +39,11 @@ When you open your terminal again, the first new tab lists the tabs that were op
  🐸 kaeru: 4 tabs were open when your terminal closed
 
   Agent sessions (2)
-   [x] api-server   Claude Code   40 minutes ago   ~/code/api-server   Windows Terminal
-   [x] mobile-app   Codex         2 hours ago      ~/code/mobile-app   Windows Terminal
+   [x] api-server   Claude Code   40 minutes ago   ~\code\api-server   Windows Terminal
+   [x] mobile-app   Codex         2 hours ago      ~\code\mobile-app   Windows Terminal
   Shells (2)
-   [x] web-ui       PowerShell                     ~/code/web-ui       Windows Terminal
-   [ ] ~            bash                           ~                   Git Bash
+   [x] web-ui       PowerShell                     ~\code\web-ui       Windows Terminal
+   [ ] ~            PowerShell                     ~                   Windows Terminal
 
    Done: reopen 3, forget 1
 

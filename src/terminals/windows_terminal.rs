@@ -89,8 +89,8 @@ fn wt_exe(terminal: Option<&Path>) -> PathBuf {
         .filter(|wt| wt.is_file())
         .unwrap_or_else(|| PathBuf::from("wt.exe"))
 }
-
-/// Returns the command line for `wt.exe` that opens all the tabs at once, in
+/// Returns the command line for `wt.exe` that opens the given tabs, in the
+/// most recently used window (`-w 0`). kaeru passes one tab at a time.
 /// the most recently used window (`-w 0`).
 fn wt_arguments(tabs: &[TabToOpen]) -> String {
     let commands: Vec<String> = tabs.iter().map(new_tab).collect();
