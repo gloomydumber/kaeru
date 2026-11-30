@@ -86,6 +86,10 @@ Run `kaeru resume` in that tab to continue the session there. kaeru doesn't ask 
 when the tab opens, because Warp is still setting the tab up then, and could answer the
 question by accident.
 
+When Warp crashes on Windows, the programs in its tabs keep running without a window. Then the
+tab says that its session still runs without a window, and `kaeru resume` ends that hidden
+session first and resumes it in the tab.
+
 The details are in [docs/architecture.md](docs/architecture.md).
 
 ## Install

@@ -94,3 +94,6 @@ tab, `claude` is the real Claude Code.
    shows the list for these tabs.
 5. Run `kaeru resume` in the first tab: the session comes back, with `claude --resume`. Run it
    in the second tab: it says that no session waits there.
+6. Repeat with a crash that leaves the tabs' programs running: end only Warp's process, with
+   `Stop-Process -Name warp -Force`. The first tab says that its session still runs without a
+   window. `kaeru resume` ends the hidden Claude Code and resumes the session in the tab.

@@ -5,7 +5,9 @@ use std::path::Path;
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-use super::{ProcInfo, ProcessTable, lineage};
+use super::{ProcInfo, ProcessTable, lineage, liveness};
+use crate::engine::note::ProcessRef;
+use crate::engine::rules::Liveness;
 
 /// A snapshot of the processes that run on this computer.
 ///
@@ -67,6 +69,19 @@ impl SystemTable {
         pids.iter()
             .filter_map(|pid| self.get(pid.as_u32()))
             .collect()
+    }
+}
+
+impl SystemTable {
+    /// Ends a process, when it is still the process that `process` names,
+    /// and returns whether it did. A process whose start time doesn't match
+    /// is another one that got the same id, and is left alone.
+    pub fn end(&self, process: &ProcessRef) -> bool {
+        liveness(self, process) == Liveness::Running
+            && self
+                .system
+                .process(Pid::from_u32(process.pid))
+                .is_some_and(sysinfo::Process::kill)
     }
 }
 

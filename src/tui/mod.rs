@@ -15,10 +15,11 @@ use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 
 use crate::agents::Agent;
 use crate::engine::note::{Note, ShellNote, TerminalRef};
+use crate::engine::rules::Liveness;
 use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Seen, Tab};
 use crate::os;
-use crate::procs::system::SystemTable;
+use crate::procs::{self, system::SystemTable};
 use crate::shells;
 use crate::store::{self, Store, StoredNote};
 use crate::terminals::{self, Env, TabToOpen};
@@ -430,36 +431,52 @@ pub fn resume() -> Result<ExitCode> {
     let session = os::session_id()?;
     let env: Env = std::env::vars().collect();
     let lineage = table.lineage(std::process::id());
-    let Some(tab_id) = terminals::tab_of(&terminals::all(), &env, &lineage)
-        .and_then(|(_, terminal)| terminal.tab_id)
+    let Some(here) = terminals::tab_of(&terminals::all(), &env, &lineage)
+        .map(|(_, terminal)| terminal)
+        .filter(|terminal| terminal.tab_id.is_some())
     else {
         println!("This isn't a tab that its terminal restored, so no session waits in it.");
         return Ok(ExitCode::SUCCESS);
     };
     let reviewed = store::review(&store, &table, &session, config.single_window_close);
-    let Some(stored) = reviewed
-        .into_iter()
-        .filter(|reviewed| reviewed.state == TabState::Waiting)
-        .map(|reviewed| reviewed.stored)
-        .find(|stored| {
-            matches!(stored.note, Note::Agent(_))
-                && stored
-                    .note
-                    .terminal()
-                    .and_then(|terminal| terminal.tab_id.as_deref())
-                    == Some(tab_id.as_str())
-        })
-    else {
+    // The session ran in this tab in the terminal's run before: the same tab
+    // id, from a terminal process that is gone. It waits, or it still runs
+    // without a window, because that terminal ended without ending it.
+    let found = reviewed.into_iter().find_map(|reviewed| {
+        let Note::Agent(note) = &reviewed.stored.note else {
+            return None;
+        };
+        let old = note.terminal.as_ref()?;
+        let from_before = old.adapter == here.adapter
+            && old.tab_id == here.tab_id
+            && old.process != here.process
+            && procs::liveness(&table, &old.process) != Liveness::Running;
+        let orphan = procs::liveness(&table, &note.process) == Liveness::Running;
+        (from_before && (reviewed.state == TabState::Waiting || orphan))
+            .then(|| (reviewed.stored.clone(), note.clone(), orphan))
+    });
+    let Some((stored, note, orphan)) = found else {
         println!("No agent session waits to be resumed in this tab.");
         return Ok(ExitCode::SUCCESS);
     };
-    let Note::Agent(note) = &stored.note else {
-        return Ok(ExitCode::SUCCESS);
-    };
-    store.remove(&stored);
     let Some(agent) = Agent::from_id(&note.agent) else {
         return Ok(ExitCode::SUCCESS);
     };
+    if orphan {
+        // Two processes on one conversation would get in each other's way,
+        // so the one without a window ends first, and its shell with it.
+        table.end(&note.process);
+        if let Some(shell) = &note.shell {
+            table.end(shell);
+        }
+        std::thread::sleep(PAUSE);
+        println!(
+            "Ended the {} session that ran without a window.",
+            agent.name()
+        );
+    }
+    store.remove(&stored);
+    let note = &note;
     let words = agent.resume_command(note);
     println!("Resuming the {} session: {}", agent.name(), words.join(" "));
     let status = command_for(&words)?

@@ -13,7 +13,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 - Warp: kaeru tracks Warp's tabs, and when Warp brings a tab back by itself after it closed,
   crashed or the computer restarted, the tab says that it had an agent session, and the new
   `kaeru resume` continues the session there. Warp's tabs aren't listed, because Warp brings
-  them back itself.
+  them back itself. When Warp crashes on Windows, the session keeps running without a window;
+  the tab says so, and `kaeru resume` ends the hidden session before it resumes it.
 
 ## [0.1.2] - 2026-11-30
 

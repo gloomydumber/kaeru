@@ -14,11 +14,12 @@ use anyhow::{Context, Result, bail};
 use crate::agents::{Agent, codex};
 use crate::engine::config::Config;
 use crate::engine::note::{Note, ShellNote};
+use crate::engine::rules::Liveness;
 use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Seen};
 use crate::os;
 use crate::procs::system::SystemTable;
-use crate::procs::{self, ProcInfo};
+use crate::procs::{self, ProcInfo, ProcessTable};
 use crate::store::{self, Reviewed, Store, StoredNote};
 use crate::terminals::{self, Env};
 
@@ -61,9 +62,19 @@ struct Started {
     ask: bool,
     /// Whether the tab's terminal gives Windows programs a console.
     console: bool,
-    /// The name of the agent, such as Claude Code, whose session ran in this
-    /// tab before its terminal restored the tab, and waits to be resumed.
-    resume: Option<String>,
+    /// The agent session that ran in this tab before its terminal restored
+    /// the tab, and waits to be resumed.
+    resume: Option<ToResume>,
+}
+
+/// An agent session that ran in a tab before its terminal restored the tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToResume {
+    /// The agent's name, such as Claude Code.
+    pub agent: String,
+    /// Whether the session still runs without a window, because its terminal
+    /// ended without ending it, as Warp does on Windows when it crashes.
+    pub orphan: bool,
 }
 
 /// A shell that `kaeru init` can print a snippet for.
@@ -160,10 +171,21 @@ pub fn start(pid: u32, parent: Option<u32>) -> ExitCode {
             // The terminal is still setting the tab up and sends it input,
             // so kaeru doesn't ask here, which would read that input as the
             // answer. You resume the session when the tab is ready.
-            if let Some(agent) = started.resume {
-                eprintln!(
+            match started.resume {
+                Some(ToResume {
+                    agent,
+                    orphan: false,
+                }) => eprintln!(
                     "kaeru: this tab had a {agent} session. To resume it here, run kaeru resume."
-                );
+                ),
+                Some(ToResume {
+                    agent,
+                    orphan: true,
+                }) => eprintln!(
+                    "kaeru: this tab had a {agent} session, which still runs without a window \
+                     since the terminal closed. To end it and resume it here, run kaeru resume."
+                ),
+                None => {}
             }
             if started.ask {
                 return ExitCode::from(if started.console {
@@ -206,7 +228,7 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
     let resume = path
         .as_ref()
         .and_then(|path| store.read(path).ok())
-        .and_then(|note| claim(store, &reviewed, &note, now_ms()));
+        .and_then(|note| claim(store, &reviewed, &note, now_ms(), &table));
     // Only a tab's own shell says anything, so a shell nested in it doesn't.
     let ask = match &path {
         Some(_) => {
@@ -226,15 +248,22 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
     })
 }
 
-/// Takes over the waiting notes of a tab that its terminal restored by
-/// itself, for the shell note `note` of the restored tab, and returns the
-/// name of the agent whose session ran in the tab and waits to be resumed,
-/// if one did. The
-/// restored tab has the same tab id as before. Its old shell note is done,
-/// and its agent note stays for `kaeru resume`. Waiting notes of the same
-/// terminal whose tabs didn't come back, once the terminal has had time to
-/// restore them, are forgotten.
-fn claim(store: &Store, reviewed: &[Reviewed], note: &Note, now_ms: u64) -> Option<String> {
+/// Takes over the notes of a tab that its terminal restored by itself, for
+/// the shell note `note` of the restored tab, and returns the agent session
+/// that ran in the tab and waits to be resumed, if one did. The restored tab
+/// has the same tab id as before, and a note from the terminal's run before
+/// with that id is the tab's: its old shell note is done, and its agent note
+/// stays for `kaeru resume`. That agent note may belong to a session that
+/// still runs, without a window, because its terminal ended without ending
+/// it. Waiting notes of the same terminal whose tabs didn't come back, once
+/// the terminal has had time to restore them, are forgotten.
+fn claim(
+    store: &Store,
+    reviewed: &[Reviewed],
+    note: &Note,
+    now_ms: u64,
+    table: &dyn ProcessTable,
+) -> Option<ToResume> {
     let terminal = note.terminal()?;
     let tab_id = terminal.tab_id.as_deref()?;
     if !terminals::restores_its_own_tabs(&terminal.adapter) {
@@ -246,20 +275,29 @@ fn claim(store: &Store, reviewed: &[Reviewed], note: &Note, now_ms: u64) -> Opti
         let Some(old) = reviewed.stored.note.terminal() else {
             continue;
         };
-        if reviewed.state != TabState::Waiting || old.adapter != terminal.adapter {
+        let from_before = old.adapter == terminal.adapter
+            && old.process != terminal.process
+            && procs::liveness(table, &old.process) != Liveness::Running;
+        if !from_before {
             continue;
         }
         if old.tab_id.as_deref() == Some(tab_id) {
             match &reviewed.stored.note {
                 Note::Shell(_) => store.remove(&reviewed.stored),
                 Note::Agent(agent) => {
-                    resume = Some(
-                        Agent::from_id(&agent.agent)
-                            .map_or_else(|| agent.agent.clone(), |known| known.name().to_string()),
-                    );
+                    let orphan = procs::liveness(table, &agent.process) == Liveness::Running;
+                    if reviewed.state == TabState::Waiting || orphan {
+                        resume = Some(ToResume {
+                            agent: Agent::from_id(&agent.agent).map_or_else(
+                                || agent.agent.clone(),
+                                |known| known.name().to_string(),
+                            ),
+                            orphan,
+                        });
+                    }
                 }
             }
-        } else if restored {
+        } else if restored && reviewed.state == TabState::Waiting {
             store.remove(&reviewed.stored);
         }
     }
@@ -984,8 +1022,17 @@ mod tests {
         // Tab a comes back, as Warp restores its tabs: its agent can resume.
         let now = 50_000;
         assert_eq!(
-            claim(&store, &reviewed, &restored_tab("tab-a", 40_000), now).as_deref(),
-            Some("Claude Code")
+            claim(
+                &store,
+                &reviewed,
+                &restored_tab("tab-a", 40_000),
+                now,
+                &FakeTable::new(&[])
+            ),
+            Some(ToResume {
+                agent: "Claude Code".into(),
+                orphan: false
+            })
         );
         let left: Vec<String> = store
             .notes()
@@ -1010,11 +1057,45 @@ mod tests {
                 &store,
                 &reviewed,
                 &restored_tab("tab-c", 40_000),
-                40_000 + RESTORE_WAIT_MS + 1
+                40_000 + RESTORE_WAIT_MS + 1,
+                &FakeTable::new(&[])
             )
             .is_none()
         );
         assert!(store.notes().is_empty());
+    }
+
+    #[test]
+    fn a_session_that_outlived_its_crashed_warp_can_be_resumed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        save_warp_tab(&store, 20, "tab-a", true);
+        // Warp is gone, but its tab's shell and agent still run.
+        let table = FakeTable::new(&[
+            (21, Some(20), "claude.exe", Some(3_000)),
+            (20, None, "powershell.exe", Some(2_000)),
+        ]);
+        let reviewed = store::review(
+            &store,
+            &table,
+            "win-1",
+            Config::default().single_window_close,
+        );
+        assert_eq!(
+            claim(
+                &store,
+                &reviewed,
+                &restored_tab("tab-a", 40_000),
+                50_000,
+                &table
+            ),
+            Some(ToResume {
+                agent: "Claude Code".into(),
+                orphan: true
+            })
+        );
+        // The restored tab is the tab now, so the old shell note is done.
+        assert_eq!(store.notes().len(), 1);
     }
 
     #[test]

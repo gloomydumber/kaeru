@@ -270,13 +270,26 @@ and the adapter reports it (`tab_id`) and says that the terminal restores its ta
 
 1. kaeru leaves the terminal's waiting tabs out of the picker, because the terminal brings them
    back itself.
-2. When a restored tab's shell starts, `kaeru shell start` finds the waiting notes with the
-   tab's id. The old shell note is done. When an agent session ran in the tab, its note stays,
-   and the tab prints one line: that it had a session, and that `kaeru resume` resumes it.
+2. When a restored tab's shell starts, `kaeru shell start` finds the notes with the tab's id
+   from the terminal's run before, whose terminal process is gone. The old shell note is done.
+   When an agent session ran in the tab, its note stays, and the tab prints one line: that it
+   had a session, and that `kaeru resume` resumes it.
 3. `kaeru resume`, which you run in the tab, starts the agent's resume command in the tab, as a
    process of its own with the tab's console, and deletes the note.
 4. Waiting notes whose tabs didn't come back two minutes after the terminal started never
    will, so the next tab that starts forgets them.
+
+A terminal can end without ending the programs in its tabs. On Windows, a program in a tab is
+attached to a console, and when the terminal crashes, its console host ends, but Windows doesn't
+end the programs attached to it: they run on without a window. Then the agent session still
+runs, so it isn't waiting, but its terminal is gone, and no window can show it again. kaeru
+calls such a session an orphan. The restored tab says that its session still runs without a
+window, and `kaeru resume` ends that session's process and its shell first, because two
+processes on one conversation would get in each other's way, and then resumes it in the tab.
+kaeru ends a process only when its id and start time still match the note, so that it never
+ends another process that got the same id. On macOS and Linux, a terminal that ends hangs up
+its tabs, and their programs normally exit, so orphans should be rare there (verify). The rule
+is the same on every system, so no part of it depends on the OS.
 
 kaeru prints a line instead of asking "resume it?", because while a terminal restores a tab, it
 sends the tab input of its own to set the shell up. Warp does, for one. A question at that
@@ -350,6 +363,15 @@ Warp starts PowerShell with `-NoProfile` and a `-Command` of its own, and then s
 the rest of its setup as input, which also loads your profile, and with it kaeru's line. Warp
 builds the shell's `PATH` from the one Windows keeps for the user, not from the program that
 started Warp. These facts are checked on Windows; on macOS and Linux they are (verify).
+
+How Warp ends decides whether its tabs' programs end with it, checked on Windows:
+
+| How Warp ends | The tabs' shells and agents |
+|---|---|
+| You close its window, or Windows asks it to close, as at shutdown | end |
+| `taskkill /F /T`, which ends Warp and everything it started | end |
+| Warp crashes, or only its process is ended, as `Stop-Process` does | run on without a window, as orphans |
+| The computer restarts, or you sign out | end, as every process does |
 
 ## Notes on disk
 
