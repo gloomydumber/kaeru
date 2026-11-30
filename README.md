@@ -1,5 +1,12 @@
 # kaeru 🐸
 
+```
+   (o)____(o)
+  /          \
+ |  \______/  |
+  \__________/
+```
+
 kaeru reopens your terminal tabs after the terminal closes or the computer restarts. Each tab
 comes back in the folder it was in, and a tab that was running a coding agent, such as Claude
 Code or Codex, comes back with the same conversation.
