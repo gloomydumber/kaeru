@@ -78,6 +78,12 @@ pub fn pick() -> Result<ExitCode> {
         println!("Run kaeru in a terminal to choose which tabs to reopen.");
         return Ok(ExitCode::SUCCESS);
     }
+    // Held until the tabs are reopened, so that two pickers never reopen the
+    // same tabs, and so that a new tab doesn't ask while this one does.
+    let Some(_lock) = store.try_lock()? else {
+        println!("kaeru's list is already open in another tab. Choose there, or close it first.");
+        return Ok(ExitCode::SUCCESS);
+    };
     let mut picker = Picker::new(entries, config);
     picker.color = colors_wanted();
     let choice = picker::run(&mut picker)?;

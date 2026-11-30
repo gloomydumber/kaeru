@@ -183,10 +183,12 @@ fn offer(
         }
         return Ok(false);
     }
-    if config.ask_on_start
-        && !runs_a_command
-        && let Some(_lock) = store.try_lock()?
-    {
+    // Another tab holds the lock while it asks or reopens these tabs, and a
+    // tab that it reopens would only repeat what that tab is showing.
+    let Some(_lock) = store.try_lock()? else {
+        return Ok(false);
+    };
+    if config.ask_on_start && !runs_a_command {
         let mut new = false;
         for stored in &waiting {
             // Another tab may have asked since the review, so the file on
@@ -552,6 +554,19 @@ mod tests {
         let reviewed = review_with_nothing_running(&store);
         assert!(!offer(&store, &reviewed, &config, false).unwrap());
         assert_eq!(store.notes().len(), 1, "the tab still waits");
+    }
+
+    #[test]
+    fn a_new_tab_waits_quietly_while_another_tab_holds_the_list() {
+        let (_dir, store) = store_with_a_waiting_tab();
+        // Another tab's picker holds the lock while it asks or reopens.
+        let held = store.try_lock().unwrap().unwrap();
+        let reviewed = review_with_nothing_running(&store);
+        assert!(!offer(&store, &reviewed, &Config::default(), false).unwrap());
+        assert!(!store.notes()[0].note.offered(), "it asks later, not now");
+        drop(held);
+        let reviewed = review_with_nothing_running(&store);
+        assert!(offer(&store, &reviewed, &Config::default(), false).unwrap());
     }
 
     #[test]

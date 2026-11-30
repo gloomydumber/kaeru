@@ -281,7 +281,10 @@ that is long, and that time would otherwise include the wait for the user. From 
 function, kaeru runs as a process of its own with the console as its input and output, because
 what a command in that function prints becomes the prompt. A shell that was started to run a
 command, as a reopened agent tab is, never asks, and other new tabs print a one-line reminder
-instead. Running `kaeru` shows the picker at any time. The picker shows on the terminal's
+instead. The picker holds the same lock until it has reopened the tabs, so that a second
+`kaeru` says that the list is already open elsewhere instead of reopening the same tabs, and a
+new tab that opens meanwhile, such as one the picker reopens, says nothing. Running `kaeru`
+shows the picker at any time. The picker shows on the terminal's
 alternate screen, as full-screen programs do, so that when it closes, the terminal brings back
 what the screen showed before, and nothing of the picker stays behind. Its colors are the
 terminal's basic ones, which follow the user's color theme, and it uses none when `NO_COLOR` is
