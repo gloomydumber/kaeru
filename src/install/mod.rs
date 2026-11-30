@@ -75,7 +75,8 @@ fn hook_files() -> Vec<HookFile> {
 }
 
 /// Sets kaeru up, for `kaeru install`: the line in each PowerShell profile,
-/// and a hook for each agent. It asks before each change.
+/// and a hook for each agent. It starts with kaeru's frog, and asks before
+/// each change.
 ///
 /// # Errors
 ///
@@ -83,6 +84,7 @@ fn hook_files() -> Vec<HookFile> {
 /// file can't be read or written.
 pub fn install() -> Result<()> {
     require_terminal("kaeru install")?;
+    crate::tui::greet()?;
     let profiles = profile::profiles();
     if profiles.is_empty() {
         println!(

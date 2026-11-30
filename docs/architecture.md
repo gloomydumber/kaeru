@@ -90,8 +90,8 @@ session that Codex's shared server runs.
 
 ### `src/tui/`
 
-The picker and its options screen (`picker.rs`), reopening the tabs that the user picks, and
-what `kaeru list` prints.
+The picker and its options screen (`picker.rs`), reopening the tabs that the user picks, what
+`kaeru list` prints, and the frog that `kaeru install` starts with.
 
 ### `src/install/`
 

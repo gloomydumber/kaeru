@@ -1,14 +1,17 @@
 //! What kaeru shows you: the picker, which `kaeru` and the first new tab after
-//! the terminal closed show, and what `kaeru list` prints.
+//! the terminal closed show, what `kaeru list` prints, and the frog that
+//! `kaeru install` starts with.
 
 mod picker;
 
 use std::collections::BTreeMap;
-use std::io::IsTerminal;
+use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::time::SystemTime;
 
 use anyhow::Result;
+use ratatui::crossterm::queue;
+use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 
 use crate::agents::Agent;
 use crate::engine::note::Note;
@@ -61,7 +64,7 @@ pub fn pick() -> Result<()> {
         return Ok(());
     }
     let mut picker = Picker::new(entries, config);
-    picker.color = picker::colors_allowed(std::env::var_os("NO_COLOR").as_deref());
+    picker.color = colors_wanted();
     let choice = picker::run(&mut picker)?;
     if picker.config != config {
         store.save_config(&picker.config)?;
@@ -211,6 +214,56 @@ pub fn list() -> Result<()> {
     Ok(())
 }
 
+/// kaeru's frog, line by line, with the text to its right: kaeru's name and
+/// what it does. The frog's lines have one width, so that the text lines up.
+const GREETING: [(&str, &str); 4] = [
+    ("   (o)____(o)  ", " kaeru"),
+    (
+        "  /          \\ ",
+        " Your tabs come back after the terminal closes.",
+    ),
+    (" |  \\______/  |", ""),
+    ("  \\__________/ ", ""),
+];
+
+/// Prints kaeru's frog, with kaeru's name and what it does to its right,
+/// which `kaeru install` shows first. The frog is in the terminal's green,
+/// unless colors are off or the output isn't a terminal.
+///
+/// # Errors
+///
+/// Fails when standard output can't be written to.
+pub fn greet() -> io::Result<()> {
+    let color = colors_wanted() && io::stdout().is_terminal();
+    let mut out = io::stdout().lock();
+    for (frog, text) in GREETING {
+        let frog = if text.is_empty() {
+            frog.trim_end()
+        } else {
+            frog
+        };
+        if color {
+            queue!(
+                out,
+                SetForegroundColor(Color::DarkGreen),
+                Print(frog),
+                ResetColor
+            )?;
+        } else {
+            queue!(out, Print(frog))?;
+        }
+        queue!(out, Print(text), Print("\n"))?;
+    }
+    queue!(out, Print("\n"))?;
+    out.flush()
+}
+
+/// Returns whether kaeru may use colors, which it may unless `NO_COLOR` is
+/// set to something.
+fn colors_wanted() -> bool {
+    picker::colors_allowed(std::env::var_os("NO_COLOR").as_deref())
+}
+
 /// Returns a shell's name as the picker shows it, such as `PowerShell`.
 fn shell_name(shell: Option<&str>) -> String {
     match shell {
@@ -308,6 +361,12 @@ mod tests {
         assert_eq!(shell_name(Some("pwsh")), "PowerShell");
         assert_eq!(shell_name(Some("powershell")), "PowerShell");
         assert_eq!(shell_name(Some("bash")), "bash");
+    }
+
+    #[test]
+    fn the_frog_lines_have_one_width_so_that_the_text_lines_up() {
+        let width = GREETING[0].0.len();
+        assert!(GREETING.iter().all(|(frog, _)| frog.len() == width));
     }
 
     #[test]
