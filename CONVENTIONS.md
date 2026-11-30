@@ -227,8 +227,9 @@ A maintainer makes a release in four steps:
 3. CI builds the release binaries from the tag and publishes them as a GitHub release. Release
    binaries are never built on a personal machine, so that each one comes from the tagged
    source and no personal paths end up in it.
-4. The crate is published to crates.io with `cargo publish`, after `cargo package --list` has
-   shown that it holds only files meant to be public.
+4. Once the GitHub release is out, CI publishes the crate to crates.io through crates.io's
+   trusted publishing, so that no crates.io token is kept on any machine. Before the tag is
+   pushed, `cargo package --list` shows that the crate holds only files meant to be public.
 
 ## What the checks cover
 
