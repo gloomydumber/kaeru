@@ -17,3 +17,5 @@ install-path = "CARGO_HOME"
 hosting = "github"
 # Whether to install an updater program
 install-updater = false
+# Build the release files on pull requests too, without publishing them
+pr-run-mode = "upload"
