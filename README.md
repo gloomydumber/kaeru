@@ -83,9 +83,14 @@ kaeru works on Windows, in Windows Terminal with PowerShell, so far.
 
    It downloads `kaeru.exe` from the latest
    [release](https://github.com/gloomydumber/kaeru/releases), puts it in `.cargo\bin` in your
-   home folder, and adds that folder to your PATH. You don't need Rust for this. If you have
-   Rust, `cargo install kaeru --locked` builds it instead. You can also download the zip from
-   the release page and put `kaeru.exe` in any folder on your PATH.
+   home folder, and adds that folder to your PATH. You don't need Rust for this.
+
+   Other ways:
+   - With [Scoop](https://scoop.sh):
+     `scoop bucket add gloomydumber https://github.com/gloomydumber/scoop-bucket`, then
+     `scoop install gloomydumber/kaeru`.
+   - With Rust: `cargo install kaeru --locked` builds it.
+   - Download the zip from the release page, and put `kaeru.exe` in any folder on your PATH.
 2. Run `kaeru install`. To learn about your tabs, kaeru needs two things, and it asks before it
    adds each one:
    - a line in your PowerShell profile, which tells kaeru about each new tab and keeps track of
@@ -130,7 +135,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | planned |
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a
-tab was running, split panes, and package managers (winget, Scoop and Homebrew).
+tab was running, split panes, and more package managers (winget, which is in review, and Homebrew).
 
 ## Contributing
 
