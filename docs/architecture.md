@@ -121,7 +121,8 @@ file loads it, the same way zoxide and starship are set up. The snippet does two
    tabs are waiting and nobody has been asked about them yet, the tab shows the picker at its
    first prompt.
 2. Whenever the folder changes, the shell writes it to the note's `.cwd` file itself, so that no
-   process starts on each prompt.
+   process starts on each prompt. At the other prompts it only updates the file's time, so the
+   file's time says when the prompt last showed.
 
 kaeru writes notes only for tabs of terminals that it has an adapter for, because only those can
 be reopened. A shell inside another program in a tab, such as a nested shell or an editor,
@@ -157,7 +158,10 @@ Claude Code does when it changes directory, and it reports the new folder at its
 `SessionStart`, such as after it compacts the conversation, so a later note of the same agent
 process keeps the folder of the first. When there is nothing to resume (a Claude Code session that never got a
 message has no conversation file), the agent starts fresh. If the agent ended but the tab stayed
-open, the tab comes back as a plain shell.
+open, the tab comes back as a plain shell. kaeru knows the agent ended when the tab's prompt
+showed again after the agent started, from the time of the tab's `.cwd` file, because the shell
+shows its prompt only once the agent no longer runs. Start times are whole seconds, so the
+prompt must have shown at least two seconds after the agent started.
 
 ### Codex's shared server
 

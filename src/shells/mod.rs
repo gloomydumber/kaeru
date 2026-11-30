@@ -14,7 +14,7 @@ use crate::agents::codex;
 use crate::engine::config::Config;
 use crate::engine::note::{Note, ShellNote};
 use crate::engine::rules::TabState;
-use crate::engine::tabs;
+use crate::engine::tabs::{self, Seen};
 use crate::os;
 use crate::procs::ProcInfo;
 use crate::procs::system::SystemTable;
@@ -172,9 +172,9 @@ fn offer(
         .filter(|reviewed| reviewed.state == TabState::Waiting)
         .map(|reviewed| &reviewed.stored)
         .collect();
-    let notes: Vec<(Note, String)> = waiting
+    let notes: Vec<(Note, Seen)> = waiting
         .iter()
-        .map(|stored| (stored.note.clone(), store::last_cwd(stored)))
+        .map(|stored| (stored.note.clone(), store::last_seen(stored)))
         .collect();
     let count = tabs::to_offer(&notes, config).len();
     if count == 0 {

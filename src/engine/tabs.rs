@@ -24,21 +24,39 @@ pub struct Tab {
     pub started_ms: u64,
 }
 
+/// How long after an agent started its tab's prompt must have shown, for
+/// kaeru to know that the agent ended. Start times are whole seconds, so a
+/// prompt that showed just before the agent started can look a little later.
+const PROMPT_AFTER_AGENT_MS: u64 = 2_000;
+
+/// What kaeru last saw of a note's tab.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// The folder the tab was last in.
+    pub cwd: String,
+    /// When the tab's shell last showed its prompt, in milliseconds since
+    /// the Unix epoch, if its snippet records that.
+    pub prompt_ms: Option<u64>,
+}
+
 /// Returns the tabs that notes belong to, in the order the picker shows them:
 /// tabs with an agent session first, then the others, each oldest first.
-/// Each note comes with the folder its tab was last in. Notes without a
-/// terminal are left out, because their tabs can't come back.
-pub fn group(notes: &[(Note, String)]) -> Vec<Tab> {
+/// Each note comes with what kaeru last saw of its tab. Notes without a
+/// terminal are left out, because their tabs can't come back. An agent whose
+/// tab showed its prompt after the agent started has ended, because the
+/// prompt shows only once the agent no longer runs, so its tab comes back as
+/// a plain shell.
+pub fn group(notes: &[(Note, Seen)]) -> Vec<Tab> {
     let mut tabs = Vec::new();
-    let mut shells: Vec<ProcessRef> = Vec::new();
-    for (index, (note, cwd)) in notes.iter().enumerate() {
+    let mut shells: Vec<(ProcessRef, Option<u64>)> = Vec::new();
+    for (index, (note, seen)) in notes.iter().enumerate() {
         if let Note::Shell(shell) = note
             && let Some(terminal) = &shell.terminal
         {
-            shells.push(shell.process);
+            shells.push((shell.process, seen.prompt_ms));
             tabs.push(Tab {
                 notes: vec![index],
-                cwd: cwd.clone(),
+                cwd: seen.cwd.clone(),
                 shell: Some(shell.shell.clone()),
                 agent: None,
                 terminal: terminal.clone(),
@@ -53,16 +71,20 @@ pub fn group(notes: &[(Note, String)]) -> Vec<Tab> {
         };
         let shell_tab = agent
             .shell
-            .and_then(|shell| shells.iter().position(|known| *known == shell));
+            .and_then(|shell| shells.iter().position(|(known, _)| *known == shell));
         match shell_tab {
             Some(position) => {
+                let ended = shells[position].1.is_some_and(|prompt_ms| {
+                    prompt_ms > agent.process.started_ms + PROMPT_AFTER_AGENT_MS
+                });
                 let tab = &mut tabs[position];
                 tab.notes.push(index);
                 // Of two sessions in one tab, the newer one comes back.
-                if tab
-                    .agent
-                    .as_ref()
-                    .is_none_or(|known| known.process.started_ms < agent.process.started_ms)
+                if !ended
+                    && tab
+                        .agent
+                        .as_ref()
+                        .is_none_or(|known| known.process.started_ms < agent.process.started_ms)
                 {
                     tab.cwd = agent.cwd.clone();
                     tab.agent = Some(agent.clone());
@@ -84,7 +106,7 @@ pub fn group(notes: &[(Note, String)]) -> Vec<Tab> {
 
 /// Returns the waiting tabs that the picker offers: the tabs that [`group`]
 /// returns, without the kinds of tabs that the options leave out.
-pub fn to_offer(waiting: &[(Note, String)], config: &Config) -> Vec<Tab> {
+pub fn to_offer(waiting: &[(Note, Seen)], config: &Config) -> Vec<Tab> {
     let mut tabs = group(waiting);
     tabs.retain(|tab| {
         if tab.agent.is_some() {
@@ -116,7 +138,7 @@ mod tests {
         }
     }
 
-    fn shell(pid: u32, started_ms: u64) -> (Note, String) {
+    fn shell(pid: u32, started_ms: u64) -> (Note, Seen) {
         let note = Note::Shell(ShellNote {
             process: ProcessRef { pid, started_ms },
             shell: "powershell".into(),
@@ -125,10 +147,14 @@ mod tests {
             session: "win-1".into(),
             offered: false,
         });
-        (note, format!(r"C:\Users\demo\code\tab-{pid}"))
+        let seen = Seen {
+            cwd: format!(r"C:\Users\demo\code\tab-{pid}"),
+            prompt_ms: None,
+        };
+        (note, seen)
     }
 
-    fn agent(pid: u32, started_ms: u64, shell: Option<(u32, u64)>) -> (Note, String) {
+    fn agent(pid: u32, started_ms: u64, shell: Option<(u32, u64)>) -> (Note, Seen) {
         let note = Note::Agent(AgentNote {
             process: ProcessRef { pid, started_ms },
             agent: "claude".into(),
@@ -141,7 +167,28 @@ mod tests {
             session: "win-1".into(),
             offered: false,
         });
-        (note, String::new())
+        (note, Seen::default())
+    }
+
+    #[test]
+    fn an_agent_that_ended_before_its_tab_showed_a_prompt_again_is_dropped() {
+        let (shell_note, mut seen) = shell(10, 1_000);
+        // The prompt showed again well after the agent started: it ended.
+        seen.prompt_ms = Some(60_000);
+        let notes = [(shell_note, seen), agent(20, 2_000, Some((10, 1_000)))];
+        let tabs = group(&notes);
+        assert_eq!(tabs[0].notes, [0, 1], "the agent's note still goes with it");
+        assert!(tabs[0].agent.is_none());
+        assert_eq!(tabs[0].cwd, r"C:\Users\demo\code\tab-10");
+    }
+
+    #[test]
+    fn an_agent_still_runs_when_the_last_prompt_came_before_it() {
+        let (shell_note, mut seen) = shell(10, 1_000);
+        // The prompt the user typed the agent's command at, rounded later.
+        seen.prompt_ms = Some(3_500);
+        let notes = [(shell_note, seen), agent(20, 2_000, Some((10, 1_000)))];
+        assert!(group(&notes)[0].agent.is_some());
     }
 
     #[test]
@@ -199,10 +246,10 @@ mod tests {
 
     #[test]
     fn a_note_without_a_terminal_is_left_out() {
-        let (mut note, cwd) = shell(10, 1_000);
+        let (mut note, seen) = shell(10, 1_000);
         if let Note::Shell(shell) = &mut note {
             shell.terminal = None;
         }
-        assert!(group(&[(note, cwd)]).is_empty());
+        assert!(group(&[(note, seen)]).is_empty());
     }
 }

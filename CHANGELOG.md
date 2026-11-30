@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Fixed
+
+- A tab whose agent session ended before the terminal closed comes back as a plain shell, in
+  its last folder, instead of resuming the session. The PowerShell prompt now marks when it
+  last showed, which tells kaeru the session ended.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

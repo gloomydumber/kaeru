@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use crate::engine::config::Config;
 use crate::engine::note::Note;
 use crate::engine::rules::{self, Facts, SingleWindowClose, TabState, TerminalShape};
+use crate::engine::tabs::Seen;
 use crate::procs::{self, ProcessTable};
 
 /// The environment variable that moves the state folder, and with it the
@@ -261,18 +262,27 @@ pub fn cwd_file(note_path: &Path) -> PathBuf {
     note_path.with_extension("cwd")
 }
 
-/// Returns the folder a tab was last in: what its shell wrote to the `.cwd`
-/// file, or else the folder the note records.
-pub fn last_cwd(stored: &StoredNote) -> String {
+/// Returns what kaeru last saw of a note's tab: the folder its shell wrote to
+/// the `.cwd` file, or else the folder the note records, and when the shell
+/// last showed its prompt, which is when the `.cwd` file last changed,
+/// because the snippet touches it at every prompt.
+pub fn last_seen(stored: &StoredNote) -> Seen {
     let recorded = match &stored.note {
         Note::Shell(note) => &note.cwd,
         Note::Agent(note) => &note.cwd,
     };
-    fs::read_to_string(cwd_file(&stored.path))
+    let file = cwd_file(&stored.path);
+    let cwd = fs::read_to_string(&file)
         .ok()
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| recorded.clone())
+        .unwrap_or_else(|| recorded.clone());
+    let prompt_ms = fs::metadata(&file)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .and_then(|since| u64::try_from(since.as_millis()).ok());
+    Seen { cwd, prompt_ms }
 }
 
 /// Returns what every note means now, and deletes the notes of closed tabs,
@@ -392,9 +402,9 @@ mod tests {
         let (_dir, store) = temp_store();
         let path = store.save(&shell(10, 1_000, None)).unwrap();
         let stored = store.notes().remove(0);
-        assert_eq!(last_cwd(&stored), r"C:\Users\demo\code\api-server");
+        assert_eq!(last_seen(&stored).cwd, r"C:\Users\demo\code\api-server");
         fs::write(cwd_file(&path), "D:\\work\\프로젝트\r\n").unwrap();
-        assert_eq!(last_cwd(&stored), "D:\\work\\프로젝트");
+        assert_eq!(last_seen(&stored).cwd, "D:\\work\\프로젝트");
     }
 
     #[test]

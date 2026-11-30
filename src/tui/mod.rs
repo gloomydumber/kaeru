@@ -16,7 +16,7 @@ use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use crate::agents::Agent;
 use crate::engine::note::{Note, TerminalRef};
 use crate::engine::rules::TabState;
-use crate::engine::tabs::{self, Tab};
+use crate::engine::tabs::{self, Seen, Tab};
 use crate::os;
 use crate::procs::system::SystemTable;
 use crate::store::{self, Store, StoredNote};
@@ -57,9 +57,9 @@ pub fn pick() -> Result<ExitCode> {
             .filter(|reviewed| reviewed.state == TabState::Waiting)
             .map(|reviewed| reviewed.stored)
             .collect();
-    let notes: Vec<(Note, String)> = waiting
+    let notes: Vec<(Note, Seen)> = waiting
         .iter()
-        .map(|stored| (stored.note.clone(), store::last_cwd(stored)))
+        .map(|stored| (stored.note.clone(), store::last_seen(stored)))
         .collect();
     let tabs = tabs::to_offer(&notes, &config);
     if tabs.is_empty() {
@@ -251,14 +251,14 @@ pub fn list() -> Result<()> {
     let table = SystemTable::snapshot();
     let session = os::session_id()?;
     let reviewed = store::review(&store, &table, &session, config.single_window_close);
-    let notes_in = |state: TabState| -> Vec<(Note, String)> {
+    let notes_in = |state: TabState| -> Vec<(Note, Seen)> {
         reviewed
             .iter()
             .filter(|reviewed| reviewed.state == state)
             .map(|reviewed| {
                 (
                     reviewed.stored.note.clone(),
-                    store::last_cwd(&reviewed.stored),
+                    store::last_seen(&reviewed.stored),
                 )
             })
             .collect()

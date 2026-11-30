@@ -20,7 +20,7 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and
     }
     if ($global:__kaeru_cwd_file) {
         # The prompt writes the folder to the tab's .cwd file when it changes,
-        # without starting a process.
+        # and touches the file at every prompt, without starting a process.
         $global:__kaeru_last_cwd = ''
         $global:__kaeru_prompt = $function:prompt
         function global:prompt {
@@ -56,6 +56,10 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and
                     $location.ProviderPath -ne $global:__kaeru_last_cwd) {
                     [System.IO.File]::WriteAllText($global:__kaeru_cwd_file, $location.ProviderPath)
                     $global:__kaeru_last_cwd = $location.ProviderPath
+                } else {
+                    # The file's time says when the prompt last showed, so
+                    # that kaeru knows an agent that ran in this tab ended.
+                    [System.IO.File]::SetLastWriteTimeUtc($global:__kaeru_cwd_file, [DateTime]::UtcNow)
                 }
             } catch {
             }
