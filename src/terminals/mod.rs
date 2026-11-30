@@ -20,7 +20,7 @@ use crate::procs::ProcInfo;
 pub type Env = BTreeMap<String, String>;
 
 /// One tab to bring back.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TabToOpen {
     /// The tab's title.
     pub title: String,
@@ -35,6 +35,13 @@ pub struct TabToOpen {
     /// What to run in the shell once it is in `cwd`, as separate arguments,
     /// such as `["claude", "--resume", "<id>"]`. Empty means just the shell.
     pub run: Vec<String>,
+    /// The shell's executable, if known, so that the tab starts the same
+    /// shell.
+    pub shell_exe: Option<String>,
+    /// For bash, a file that kaeru wrote, which goes to `cwd` and runs `run`,
+    /// for bash to read with `--rcfile` instead of `~/.bashrc`. The tab
+    /// then stays one bash process that you can type in afterwards.
+    pub rcfile: Option<String>,
 }
 
 /// What every terminal adapter provides.

@@ -19,6 +19,7 @@ use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Seen, Tab};
 use crate::os;
 use crate::procs::system::SystemTable;
+use crate::shells;
 use crate::store::{self, Store, StoredNote};
 use crate::terminals::{self, Env, TabToOpen};
 use picker::{Choice, Entry, Picker};
@@ -236,7 +237,13 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize>
         let result = match adapters.iter().find(|adapter| adapter.id() == id) {
             Some(adapter) => {
                 let exe = tab.terminal.exe.as_deref().map(Path::new);
-                adapter.reopen(exe, &[tab_to_open(tab)])
+                let mut open = tab_to_open(tab);
+                if runs_in_bash(&open, &tab.terminal) {
+                    shells::write_bash_run_file(store.dir(), &open.cwd, &open.run).map(|file| {
+                        open.rcfile = Some(file.display().to_string());
+                    })?;
+                }
+                adapter.reopen(exe, &[open])
             }
             None => Err(anyhow::anyhow!(
                 "this version of kaeru doesn't know the terminal {id}"
@@ -271,7 +278,21 @@ fn tab_to_open(tab: &Tab) -> TabToOpen {
         profile: tab.terminal.profile.clone(),
         shell: tab.shell.clone(),
         run,
+        shell_exe: tab.agent.as_ref().and_then(|note| note.shell_exe.clone()),
+        rcfile: None,
     }
+}
+
+/// Returns whether a tab that runs something comes back in bash, which then
+/// reads a file that kaeru writes: when its shell was bash, and in mintty,
+/// whose windows run bash.
+fn runs_in_bash(tab: &TabToOpen, terminal: &TerminalRef) -> bool {
+    !tab.run.is_empty()
+        && (tab
+            .shell
+            .as_deref()
+            .is_some_and(|shell| shell.eq_ignore_ascii_case("bash"))
+            || terminal.adapter == "mintty")
 }
 
 /// Returns a tab as the picker shows it.

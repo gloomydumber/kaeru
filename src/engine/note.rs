@@ -126,6 +126,10 @@ pub struct AgentNote {
     /// back in the same shell even when the shell has no note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_name: Option<String>,
+    /// The executable of that shell, if known, so that the tab can come back
+    /// with the same shell, such as Git Bash's bash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_exe: Option<String>,
     /// The terminal the tab runs in, if kaeru knows it.
     pub terminal: Option<TerminalRef>,
     /// Where the agent keeps the conversation, if known.
@@ -183,6 +187,7 @@ mod tests {
                     started_ms: 1_700_000_100_000,
                 }),
                 shell_name: Some("powershell".into()),
+                shell_exe: None,
                 terminal: Some(terminal()),
                 transcript: None,
                 session: "boot-1".into(),

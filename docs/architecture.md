@@ -254,7 +254,18 @@ the tab, such as a nested shell or an editor, isn't a tab of its own. A tab reop
 Windows Terminal reopens each tab with its own command, `wt.exe -w 0 new-tab ...`, in the window
 used last, so that the tabs open one at a time, as [Asking once](#asking-once) describes. A plain tab opens with its profile and folder, so that its profile starts its
 shell. A tab that ran an agent starts PowerShell with `-EncodedCommand`, which goes to the
-folder and runs the agent's resume command, so that no path needs quoting twice. kaeru runs the
+folder and runs the agent's resume command, so that no path needs quoting twice. When the tab's
+shell was bash, it starts bash instead, as below.
+
+A bash tab that ran an agent comes back as `bash --rcfile <file> -i`, where kaeru wrote `<file>`
+in the state folder's `run` folder. bash reads it instead of `~/.bashrc`: it reads the files
+that a login shell reads, as Git Bash starts bash, so that the tab is set up as usual and kaeru's
+line runs, then goes to the folder and runs the resume command. Once the agent ends, the tab is
+an interactive bash. The tab stays one bash process from the terminal down, so that kaeru can
+find it in the process tree, and its command line names kaeru's file, so that it doesn't ask
+about waiting tabs. In Windows Terminal, kaeru starts Git's launcher, `bin\bash.exe`, next to
+the `usr\bin\bash.exe` that the agent note records, so that Git Bash's environment is set up
+first. kaeru runs the
 `wt.exe` next to the note's `WindowsTerminal.exe`, so that tabs come back in the same copy of
 the terminal, such as a portable one. The Microsoft Store copy is in a folder that can't be run
 from, so for it kaeru runs the `wt.exe` command that Windows provides.
@@ -265,8 +276,11 @@ kaeru knows from the `--parent` that the bash snippet passes (see
 [Process identity](#process-identity)). mintty sets `TERM_PROGRAM=mintty`, but programs started
 from a mintty window inherit that, so the adapter goes by the process tree. kaeru reopens a
 window with `mintty.exe --dir <folder> -`, which starts the user's login shell in the folder,
-using the `mintty.exe` from the note. For Git Bash, it also passes Git Bash's icon and taskbar
-group, as Git Bash's own shortcut does, so that the window looks like Git Bash (verify).
+using the `mintty.exe` from the note, or with `-e /usr/bin/bash --rcfile <file> -i` for a window
+that ran an agent. For Git Bash, it also passes Git Bash's icon and taskbar group, as Git Bash's
+own shortcut does, so that the window looks like Git Bash (verify), and it sets `MSYSTEM` to
+`MINGW64` when it isn't set, as Git Bash's launchers do, because Git's login files need it to
+put Git's programs on the PATH.
 
 A Windows program in mintty gets pipes instead of a console, so the picker can't draw there by
 itself. Rust's `is_terminal` counts those pipes as a terminal, because MSYS programs can use them
@@ -298,7 +312,9 @@ its current folder. A note is written to a temporary file and then renamed, to a
 half-written notes after a crash. Unknown fields are ignored, so that an older kaeru can read
 notes from a newer one.
 
-The state folder also holds `lock`, which lets one tab ask about waiting tabs, and `kaeru.log`.
+The state folder also holds `lock`, which lets one tab ask about waiting tabs, `kaeru.log`, and
+the `run` folder, with the files that bash reads to bring back a tab with its agent session
+(see [Terminals](#terminals)). kaeru deletes those files after a day.
 The commands that a shell or an agent runs print nothing, so their problems go to the log.
 Setting `KAERU_STATE_DIR` moves the state folder, for tests and for trying kaeru without
 touching the real notes.

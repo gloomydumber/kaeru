@@ -162,6 +162,7 @@ mod tests {
             cwd: format!(r"C:\Users\demo\code\agent-{pid}"),
             shell: shell.map(|(pid, started_ms)| ProcessRef { pid, started_ms }),
             shell_name: Some("pwsh".into()),
+            shell_exe: None,
             terminal: Some(terminal()),
             transcript: None,
             session: "win-1".into(),

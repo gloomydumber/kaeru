@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 
@@ -263,11 +264,97 @@ fn offer(
     Ok(false)
 }
 
-/// Returns whether a PowerShell command line runs a command or a script, as
-/// kaeru's reopened agent tabs do, rather than starting a shell to type in.
-/// PowerShell takes any prefix of a parameter's name, such as `-c` for
-/// `-Command`, and `-ec` for `-EncodedCommand`.
+/// The start of the name of each file that kaeru writes for bash to bring
+/// back a tab with its agent session.
+const RUN_FILE_PREFIX: &str = "kaeru-run-";
+
+/// How long kaeru keeps the files it wrote for bash. bash reads a file once,
+/// when its tab starts, so an old one is done.
+const RUN_FILE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Returns the file for bash to read with `--rcfile` instead of `~/.bashrc`,
+/// so that a reopened tab runs an agent's resume command and then stays a
+/// bash to type in. It reads the files that a login shell reads, as Git Bash
+/// and terminals on macOS start bash, or `~/.bashrc` when there are none,
+/// then goes to the folder and runs the command.
+pub fn bash_run_script(cwd: &str, run: &[String]) -> String {
+    let words: Vec<String> = run.iter().map(|word| bash_word(word)).collect();
+    format!(
+        "# kaeru wrote this file, for bash to read instead of ~/.bashrc when it\n\
+         # brings back a tab with its agent session. kaeru deletes it later.\n\
+         [ -f /etc/profile ] && . /etc/profile\n\
+         __kaeru_login=\n\
+         for __kaeru_file in ~/.bash_profile ~/.bash_login ~/.profile; do\n\
+         \x20   if [ -f \"$__kaeru_file\" ]; then\n\
+         \x20       . \"$__kaeru_file\"\n\
+         \x20       __kaeru_login=1\n\
+         \x20       break\n\
+         \x20   fi\n\
+         done\n\
+         [ -z \"$__kaeru_login\" ] && [ -f ~/.bashrc ] && . ~/.bashrc\n\
+         unset __kaeru_login __kaeru_file\n\
+         cd -- {} && {}\n",
+        bash_word(cwd),
+        words.join(" ")
+    )
+}
+
+/// Returns one word of a bash command line: as it is when it holds only
+/// letters, digits and `-_./:=@%+,`, and in single quotes otherwise.
+fn bash_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+/// Writes the file that [`bash_run_script`] returns, in the `run` folder of
+/// the state folder, and returns its path. Files from earlier days are
+/// deleted first.
+///
+/// # Errors
+///
+/// Fails when the folder or the file can't be written.
+pub fn write_bash_run_file(state: &Path, cwd: &str, run: &[String]) -> Result<PathBuf> {
+    let folder = state.join("run");
+    std::fs::create_dir_all(&folder)
+        .with_context(|| format!("can't create {}", folder.display()))?;
+    if let Ok(entries) = std::fs::read_dir(&folder) {
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > RUN_FILE_AGE);
+            if old {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let file = folder.join(format!("{RUN_FILE_PREFIX}{now}.sh"));
+    std::fs::write(&file, bash_run_script(cwd, run))
+        .with_context(|| format!("can't write {}", file.display()))?;
+    Ok(file)
+}
+
+/// Returns whether a shell's command line runs a command or a script, as
+/// kaeru's reopened agent tabs do, rather than starting a shell to type in:
+/// PowerShell with a command, a bash with `-c`, or a bash that reads a file
+/// that kaeru wrote. PowerShell takes any prefix of a parameter's name, such
+/// as `-c` for `-Command`, and `-ec` for `-EncodedCommand`.
 pub fn runs_a_command(command_line: &str) -> bool {
+    if command_line.contains(RUN_FILE_PREFIX) {
+        return true;
+    }
     command_line.split_whitespace().skip(1).any(|argument| {
         let Some(name) = argument.strip_prefix(['-', '/']) else {
             return false;
@@ -456,6 +543,60 @@ mod tests {
             .output()
             .unwrap();
         String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn a_bash_run_file_goes_to_the_folder_and_runs_the_command() {
+        let script = bash_run_script(
+            r"C:\Users\demo\code\it's here",
+            &["claude".into(), "--resume".into(), "a b".into()],
+        );
+        assert!(
+            script.ends_with(
+                "cd -- 'C:\\Users\\demo\\code\\it'\\''s here' && claude --resume 'a b'\n"
+            )
+        );
+        assert!(script.contains(". /etc/profile"));
+        assert!(script.is_ascii());
+    }
+
+    #[test]
+    fn a_bash_tab_that_reads_kaeru_s_file_runs_a_command() {
+        assert!(runs_a_command(
+            r#""C:\Program Files\Git\usr\bin\bash.exe" --rcfile C:/state/run/kaeru-run-1.sh -i"#
+        ));
+        assert!(runs_a_command("bash -c ls"));
+        assert!(!runs_a_command("bash -i -l"));
+        assert!(!runs_a_command("bash --login -i"));
+    }
+
+    #[test]
+    fn the_bash_run_file_runs_in_bash() {
+        let Some(bash) = test_bash() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("it's a folder");
+        std::fs::create_dir(&folder).unwrap();
+        let file = write_bash_run_file(
+            dir.path(),
+            &folder.display().to_string(),
+            &["echo".into(), "resumed".into()],
+        )
+        .unwrap();
+        // A HOME without login files, so that only kaeru's file runs.
+        let output = std::process::Command::new(bash)
+            .env("HOME", dir.path())
+            .args(["-c", ". \"$1\"; pwd", "bash"])
+            .arg(file.display().to_string().replace('\\', "/"))
+            .output()
+            .unwrap();
+        let printed = String::from_utf8_lossy(&output.stdout);
+        let mut lines = printed.lines();
+        assert_eq!(lines.next(), Some("resumed"), "{output:?}");
+        assert!(
+            lines
+                .next()
+                .is_some_and(|pwd| pwd.ends_with("it's a folder"))
+        );
     }
 
     #[test]

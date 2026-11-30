@@ -47,10 +47,14 @@ impl TerminalAdapter for Mintty {
         let mintty = exe.map_or_else(|| PathBuf::from("mintty.exe"), Path::to_path_buf);
         let git_bash = git_bash_of(&mintty).filter(|git_bash| git_bash.is_file());
         for tab in tabs {
-            if !tab.run.is_empty() {
-                anyhow::bail!("reopening an agent session in mintty is not built yet");
+            if !tab.run.is_empty() && tab.rcfile.is_none() {
+                anyhow::bail!("mintty reopens an agent session only in bash");
             }
-            launch(&mintty, &mintty_arguments(git_bash.as_deref(), tab))?;
+            launch(
+                &mintty,
+                &mintty_arguments(git_bash.as_deref(), tab),
+                git_bash.is_some(),
+            )?;
         }
         Ok(())
     }
@@ -72,8 +76,10 @@ fn git_bash_of(mintty: &Path) -> Option<PathBuf> {
 }
 
 /// Returns the arguments for `mintty.exe` that open one tab as a window: in
-/// its folder, with the user's login shell. For Git Bash, the window gets Git
-/// Bash's icon and taskbar group, as when Git Bash's own shortcut opens it.
+/// its folder, with the user's login shell, or with bash and the file that
+/// kaeru wrote for the tab's agent session. For Git Bash, the window gets
+/// Git Bash's icon and taskbar group, as when Git Bash's own shortcut opens
+/// it.
 fn mintty_arguments(git_bash: Option<&Path>, tab: &TabToOpen) -> Vec<String> {
     let mut arguments = Vec::new();
     if let Some(git_bash) = git_bash {
@@ -89,17 +95,33 @@ fn mintty_arguments(git_bash: Option<&Path>, tab: &TabToOpen) -> Vec<String> {
             format!("AppLaunchCmd={git_bash}"),
         ]);
     }
-    arguments.extend(["--dir".into(), tab.cwd.clone(), "-".into()]);
+    arguments.extend(["--dir".into(), tab.cwd.clone()]);
+    match &tab.rcfile {
+        Some(rcfile) => arguments.extend([
+            "-e".into(),
+            "/usr/bin/bash".into(),
+            "--rcfile".into(),
+            rcfile.replace('\\', "/"),
+            "-i".into(),
+        ]),
+        None => arguments.push("-".into()),
+    }
     arguments
 }
 
-/// Starts mintty with these arguments.
+/// Starts mintty with these arguments. Git Bash's own launchers set
+/// `MSYSTEM`, which Git's login files need to put Git's programs on the
+/// PATH, so for Git Bash, kaeru sets it the same way when it isn't set.
 #[cfg(windows)]
-fn launch(mintty: &Path, arguments: &[String]) -> Result<()> {
+fn launch(mintty: &Path, arguments: &[String], git_bash: bool) -> Result<()> {
     use anyhow::Context;
 
-    std::process::Command::new(mintty)
-        .args(arguments)
+    let mut command = std::process::Command::new(mintty);
+    command.args(arguments);
+    if git_bash && std::env::var_os("MSYSTEM").is_none() {
+        command.env("MSYSTEM", "MINGW64");
+    }
+    command
         .spawn()
         .with_context(|| format!("can't start {}", mintty.display()))?;
     Ok(())
@@ -107,7 +129,7 @@ fn launch(mintty: &Path, arguments: &[String]) -> Result<()> {
 
 /// Fails, because kaeru supports mintty only on Windows.
 #[cfg(not(windows))]
-fn launch(_mintty: &Path, _arguments: &[String]) -> Result<()> {
+fn launch(_mintty: &Path, _arguments: &[String], _git_bash: bool) -> Result<()> {
     anyhow::bail!("kaeru supports mintty only on Windows")
 }
 
@@ -122,7 +144,7 @@ mod tests {
             cwd: cwd.into(),
             profile: None,
             shell: Some("bash".into()),
-            run: Vec::new(),
+            ..TabToOpen::default()
         }
     }
 
@@ -169,6 +191,25 @@ mod tests {
     fn a_window_opens_in_its_folder_with_the_login_shell() {
         let folder = r"C:\Users\demo\code\모바일 앱";
         assert_eq!(mintty_arguments(None, &tab(folder)), ["--dir", folder, "-"]);
+    }
+
+    #[test]
+    fn an_agent_window_starts_bash_with_kaeru_s_file() {
+        let mut agent = tab(r"C:\code");
+        agent.run = vec!["claude".into()];
+        agent.rcfile = Some(r"C:\Users\demo\kaeru\run\kaeru-run-1.sh".into());
+        assert_eq!(
+            mintty_arguments(None, &agent),
+            [
+                "--dir",
+                r"C:\code",
+                "-e",
+                "/usr/bin/bash",
+                "--rcfile",
+                "C:/Users/demo/kaeru/run/kaeru-run-1.sh",
+                "-i"
+            ]
+        );
     }
 
     #[test]

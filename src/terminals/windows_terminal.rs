@@ -121,20 +121,43 @@ fn wt_arguments(tabs: &[TabToOpen]) -> String {
 }
 
 /// Returns the `new-tab` command for one tab. A plain tab starts its
-/// profile's own shell. A tab that runs something starts PowerShell, which
-/// goes to the folder and runs it.
+/// profile's own shell. A tab that runs something starts bash with the file
+/// that kaeru wrote for it, or else PowerShell, which goes to the folder and
+/// runs it.
 fn new_tab(tab: &TabToOpen) -> String {
     let mut command = format!("new-tab --title {}", quote(&tab.title));
     if let Some(profile) = &tab.profile {
         command.push_str(&format!(" -p {}", quote(profile)));
     }
     command.push_str(&format!(" -d {}", quote(&tab.cwd)));
-    if !tab.run.is_empty() {
+    if let Some(rcfile) = &tab.rcfile {
+        let bash = bash(tab.shell_exe.as_deref());
+        command.push_str(&format!(
+            " {} --rcfile {} -i",
+            quote(&bash),
+            quote(&rcfile.replace('\\', "/"))
+        ));
+    } else if !tab.run.is_empty() {
         let script = base64(&utf16_le(&tab_script(&tab.cwd, &tab.run)));
         let powershell = powershell(tab.shell.as_deref());
         command.push_str(&format!(" {powershell} -NoExit -EncodedCommand {script}"));
     }
     command
+}
+
+/// Returns the bash to start for a tab whose bash was `shell_exe`. For Git
+/// Bash's real bash, `usr\bin\bash.exe`, it is Git's launcher next to it,
+/// `bin\bash.exe`, which sets up Git Bash's environment first, as Git Bash's
+/// profile does.
+fn bash(shell_exe: Option<&str>) -> String {
+    let Some(exe) = shell_exe else {
+        return "bash.exe".into();
+    };
+    let lower = exe.to_ascii_lowercase();
+    match lower.strip_suffix(r"\usr\bin\bash.exe") {
+        Some(git) => format!(r"{}\bin\bash.exe", &exe[..git.len()]),
+        None => exe.to_string(),
+    }
 }
 
 /// Returns the PowerShell executable for a tab's shell. The script that the
@@ -334,7 +357,31 @@ mod tests {
             profile: Some(PROFILE.into()),
             shell: shell.map(String::from),
             run: run.iter().map(|word| word.to_string()).collect(),
+            ..TabToOpen::default()
         }
+    }
+
+    #[test]
+    fn a_bash_agent_tab_starts_git_bash_with_kaeru_s_file() {
+        let mut agent = tab(r"C:\code", Some("bash"), &["claude"]);
+        agent.shell_exe = Some(r"C:\Program Files\Git\usr\bin\bash.exe".into());
+        agent.rcfile = Some(r"C:\Users\demo\kaeru\run\kaeru-run-1.sh".into());
+        assert!(new_tab(&agent).ends_with(
+            r#" -d "C:\code" "C:\Program Files\Git\bin\bash.exe" --rcfile "C:/Users/demo/kaeru/run/kaeru-run-1.sh" -i"#
+        ));
+    }
+
+    #[test]
+    fn bash_is_git_s_launcher_for_git_bash_and_itself_otherwise() {
+        assert_eq!(
+            bash(Some(r"C:\Program Files\Git\usr\bin\bash.exe")),
+            r"C:\Program Files\Git\bin\bash.exe"
+        );
+        assert_eq!(
+            bash(Some(r"C:\msys64\bin\bash.exe")),
+            r"C:\msys64\bin\bash.exe"
+        );
+        assert_eq!(bash(None), "bash.exe");
     }
 
     #[test]

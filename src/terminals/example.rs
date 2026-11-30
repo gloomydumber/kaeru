@@ -86,6 +86,7 @@ mod tests {
             profile: None,
             shell: Some("bash".into()),
             run: run.iter().map(|arg| arg.to_string()).collect(),
+            ..TabToOpen::default()
         }
     }
 

@@ -10,7 +10,8 @@ contract. In short, an adapter answers six questions:
 2. What is my shape? `shape` is `Tabs` if one app process hosts many tabs, or `SingleWindow` if
    each window is its own process with one shell.
 3. How do I open tabs? `reopen` gets the tabs to open (title, folder, profile, shell, and what
-   to run in it) and opens them, in one window when possible, each after the tabs already there.
+   to run in it, which for bash comes as a file for `bash --rcfile`) and opens them, in one
+   window when possible, each after the tabs already there.
    It also gets the terminal's executable from the notes, so that the tabs come back in the same
    copy of the terminal. kaeru calls it once per tab, in the order the tabs were first opened,
    with a pause between, so that many tabs don't load the computer all at once.

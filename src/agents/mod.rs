@@ -300,6 +300,9 @@ fn agent_note(
         cwd: start.cwd,
         shell: shell.and_then(ProcInfo::to_ref),
         shell_name: shell.map(|shell| shell_name(&shell.name)),
+        shell_exe: shell
+            .and_then(|shell| shell.exe.as_ref())
+            .map(|exe| exe.display().to_string()),
         terminal: Some(terminal),
         transcript: start.transcript_path,
         session: session.into(),
@@ -369,6 +372,11 @@ fn server_session_note(
         agent: Agent::Codex.id().into(),
         conversation: start.session_id,
         cwd: start.cwd,
+        shell_exe: lineage
+            .iter()
+            .find(|process| process.pid == shell.process.pid)
+            .and_then(|process| process.exe.as_ref())
+            .map(|exe| exe.display().to_string()),
         shell: Some(shell.process),
         shell_name: Some(shell.shell.clone()),
         terminal: shell.terminal.clone(),
@@ -537,6 +545,7 @@ mod tests {
             cwd: cwd.into(),
             shell: None,
             shell_name: None,
+            shell_exe: None,
             terminal: None,
             transcript: None,
             session: "win-1".into(),

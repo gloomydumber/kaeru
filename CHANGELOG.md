@@ -16,6 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   folders. mintty windows are single windows, so by default a window you close is forgotten,
   and windows come back after a restart or sign-out. In mintty, the picker draws through
   `winpty`, which Git for Windows ships.
+- Agent sessions in bash tabs and Git Bash windows come back too: the tab starts bash, which
+  reads your login files, resumes the session in its folder, and stays a bash to type in.
 
 ## [0.1.1] - 2026-11-30
 
