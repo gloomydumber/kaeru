@@ -1,7 +1,8 @@
 //! Windows Terminal. It runs all of its windows and tabs in one
 //! `WindowsTerminal.exe` process, starts each tab's shell as a direct child
 //! of that process, and sets `WT_SESSION` and `WT_PROFILE_ID` in the tab's
-//! environment.
+//! environment. Git Bash's profile starts a small launcher, Git's
+//! `bin\bash.exe`, which starts the real bash, `usr\bin\bash.exe`.
 
 use std::path::{Path, PathBuf};
 
@@ -30,13 +31,20 @@ impl TerminalAdapter for WindowsTerminal {
     fn find(&self, env: &Env, lineage: &[ProcInfo]) -> Option<ProcInfo> {
         // Programs started from a tab inherit WT_SESSION, so the variable
         // alone doesn't make a shell a tab. A tab's shell is a direct child
-        // of the terminal; a shell inside another program in the tab, such
-        // as a nested shell or an editor, isn't a tab of its own.
+        // of the terminal, or of Git Bash's launcher that the terminal
+        // started; a shell inside another program in the tab, such as a
+        // nested shell or an editor, isn't a tab of its own.
         env.get("WT_SESSION")?;
-        lineage
-            .get(1)
-            .filter(|parent| parent.name.eq_ignore_ascii_case("WindowsTerminal.exe"))
-            .cloned()
+        let is_terminal =
+            |process: &ProcInfo| process.name.eq_ignore_ascii_case("WindowsTerminal.exe");
+        match lineage.get(1) {
+            Some(parent) if is_terminal(parent) => Some(parent.clone()),
+            Some(parent) if is_git_bash_launcher(parent) => lineage
+                .get(2)
+                .filter(|process| is_terminal(process))
+                .cloned(),
+            _ => None,
+        }
     }
 
     fn profile(&self, env: &Env) -> Option<String> {
@@ -89,9 +97,23 @@ fn wt_exe(terminal: Option<&Path>) -> PathBuf {
         .filter(|wt| wt.is_file())
         .unwrap_or_else(|| PathBuf::from("wt.exe"))
 }
+/// Returns whether a process is Git for Windows' launcher for bash,
+/// `bin\bash.exe`, which starts the real bash, `usr\bin\bash.exe`, and waits
+/// for it. Without its path, it can't be told apart from a bash.
+fn is_git_bash_launcher(process: &ProcInfo) -> bool {
+    let path = process
+        .exe
+        .as_ref()
+        .map(|exe| exe.to_string_lossy().into_owned())
+        .or_else(|| process.arguments.first().cloned())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .replace('/', "\\");
+    path.ends_with(r"\bin\bash.exe") && !path.ends_with(r"\usr\bin\bash.exe")
+}
+
 /// Returns the command line for `wt.exe` that opens the given tabs, in the
 /// most recently used window (`-w 0`). kaeru passes one tab at a time.
-/// the most recently used window (`-w 0`).
 fn wt_arguments(tabs: &[TabToOpen]) -> String {
     let commands: Vec<String> = tabs.iter().map(new_tab).collect();
     format!("-w 0 {}", commands.join(" ; "))
@@ -228,6 +250,45 @@ mod tests {
             (20, Some(10), "powershell.exe", Some(200)),
             (10, None, "WindowsTerminal.exe", Some(100)),
         ]);
+        assert!(
+            WindowsTerminal
+                .find(&tab_env(), &lineage(&table, 30))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn git_bash_started_through_its_launcher_is_a_tab() {
+        let table = FakeTable::new(&[
+            (40, Some(30), "bash.exe", Some(400)),
+            (30, Some(20), "bash.exe", Some(300)),
+            (20, Some(10), "bash.exe", Some(200)),
+            (10, None, "WindowsTerminal.exe", Some(100)),
+        ])
+        .with_exe(40, r"C:\Program Files\Git\usr\bin\bash.exe")
+        .with_exe(30, r"C:\Program Files\Git\usr\bin\bash.exe")
+        .with_exe(20, r"C:\Program Files\Git\bin\bash.exe");
+        let found = WindowsTerminal.find(&tab_env(), &lineage(&table, 30));
+        assert_eq!(found.map(|process| process.pid), Some(10));
+        // A bash started inside that tab's bash isn't a tab of its own.
+        assert!(
+            WindowsTerminal
+                .find(&tab_env(), &lineage(&table, 40))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_bash_that_the_terminal_didn_t_start_through_the_launcher_is_not_a_tab() {
+        // A profile that starts usr\bin\bash.exe itself, with a bash
+        // started inside it.
+        let table = FakeTable::new(&[
+            (30, Some(20), "bash.exe", Some(300)),
+            (20, Some(10), "bash.exe", Some(200)),
+            (10, None, "WindowsTerminal.exe", Some(100)),
+        ])
+        .with_exe(30, r"C:\Program Files\Git\usr\bin\bash.exe")
+        .with_exe(20, r"C:\Program Files\Git\usr\bin\bash.exe");
         assert!(
             WindowsTerminal
                 .find(&tab_env(), &lineage(&table, 30))

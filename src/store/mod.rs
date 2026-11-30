@@ -262,6 +262,19 @@ pub fn cwd_file(note_path: &Path) -> PathBuf {
     note_path.with_extension("cwd")
 }
 
+/// Returns a folder as Windows writes it when it is a Windows path with
+/// forward slashes, as Git Bash's `pwd -W` prints it, such as `C:/code`.
+/// Other paths come back as they are.
+fn windows_path(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":/";
+    if drive {
+        path.replace('/', "\\")
+    } else {
+        path.to_string()
+    }
+}
+
 /// Returns what kaeru last saw of a note's tab: the folder its shell wrote to
 /// the `.cwd` file, or else the folder the note records, and when the shell
 /// last showed its prompt, which is when the `.cwd` file last changed,
@@ -274,7 +287,7 @@ pub fn last_seen(stored: &StoredNote) -> Seen {
     let file = cwd_file(&stored.path);
     let cwd = fs::read_to_string(&file)
         .ok()
-        .map(|text| text.trim().to_string())
+        .map(|text| windows_path(text.trim()))
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| recorded.clone());
     let prompt_ms = fs::metadata(&file)
@@ -331,6 +344,14 @@ fn default_dir() -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::engine::note::{ProcessRef, ShellNote, TerminalRef};
+
+    #[test]
+    fn a_folder_from_git_bash_becomes_a_windows_path() {
+        assert_eq!(windows_path("C:/Users/demo/code"), r"C:\Users\demo\code");
+        assert_eq!(windows_path("d:/"), r"d:\");
+        assert_eq!(windows_path(r"C:\Users\demo"), r"C:\Users\demo");
+        assert_eq!(windows_path("/home/demo/code"), "/home/demo/code");
+    }
     use crate::procs::fake::FakeTable;
 
     fn temp_store() -> (tempfile::TempDir, Store) {

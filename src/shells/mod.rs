@@ -30,6 +30,14 @@ const POWERSHELL: &str = include_str!("powershell.ps1");
 /// like the snippet.
 const POWERSHELL_CODEX: &str = include_str!("powershell-codex.ps1");
 
+/// The bash snippet, for bash 3.2 and later, so that it also runs in the
+/// bash that macOS ships.
+const BASH: &str = include_str!("bash.sh");
+
+/// The bash function that starts Codex with `--no-daemon`, which the bash
+/// snippet ends with when the `codex-no-daemon` option is on.
+const BASH_CODEX: &str = include_str!("bash-codex.sh");
+
 /// The exit code of `kaeru shell start` that tells the snippet to show the
 /// picker.
 const ASK: u8 = 3;
@@ -69,12 +77,18 @@ impl Shell {
 ///
 /// Fails for a shell whose snippet is not built yet.
 pub fn print_init(shell: Shell) -> Result<()> {
+    let config = || {
+        Store::open()
+            .map(|store| store.config())
+            .unwrap_or_default()
+    };
     match shell {
         Shell::Powershell => {
-            let config = Store::open()
-                .map(|store| store.config())
-                .unwrap_or_default();
-            print!("{}", powershell_snippet(&config));
+            print!("{}", powershell_snippet(&config()));
+            Ok(())
+        }
+        Shell::Bash => {
+            print!("{}", bash_snippet(&config()));
             Ok(())
         }
         _ => bail!(
@@ -95,6 +109,20 @@ fn powershell_snippet(config: &Config) -> String {
             .map(|command| format!("'{command}'"))
             .collect();
         snippet.push_str(&POWERSHELL_CODEX.replace("KAERU_ONE_OFF_COMMANDS", &one_off.join(", ")));
+    }
+    snippet
+}
+
+/// Returns the bash snippet: the part that tracks the tab and, when the
+/// `codex-no-daemon` option is on, the function that starts Codex with
+/// `--no-daemon`.
+fn bash_snippet(config: &Config) -> String {
+    let mut snippet = BASH.to_string();
+    if config.codex_no_daemon {
+        snippet.push_str(&BASH_CODEX.replace(
+            "KAERU_ONE_OFF_COMMANDS",
+            &codex::ONE_OFF_COMMANDS.join(" | "),
+        ));
     }
     snippet
 }
@@ -350,7 +378,95 @@ mod tests {
 
     #[test]
     fn other_snippets_are_not_built_yet() {
-        assert!(print_init(Shell::Bash).is_err());
+        assert!(print_init(Shell::Zsh).is_err());
+    }
+
+    #[test]
+    fn the_bash_snippet_is_ascii_and_starts_the_tab() {
+        assert!(BASH.is_ascii());
+        assert!(BASH.contains("kaeru shell start --pid \"$pid\""));
+        let with_codex = bash_snippet(&Config {
+            codex_no_daemon: true,
+            ..Config::default()
+        });
+        assert!(with_codex.starts_with(BASH));
+        assert!(with_codex.contains("codex() {"));
+        assert!(with_codex.contains(" | exec | "));
+        assert!(!with_codex.contains("KAERU_ONE_OFF_COMMANDS"));
+        assert!(!bash_snippet(&Config::default()).contains("codex() {"));
+    }
+
+    /// Returns a bash to test the snippet with: Git for Windows' on Windows,
+    /// and the system's elsewhere. `None` when there is none, so that the
+    /// tests that need it can't fail on a machine without it.
+    fn test_bash() -> Option<std::path::PathBuf> {
+        let bash = if cfg!(windows) {
+            std::path::Path::new(&std::env::var_os("ProgramFiles")?).join(r"Git\bin\bash.exe")
+        } else {
+            std::path::PathBuf::from("/bin/bash")
+        };
+        bash.is_file().then_some(bash)
+    }
+
+    /// Runs `script`, which loads the snippet, in an interactive bash, with a
+    /// stand-in for `kaeru` that tracks the tab in `dir`, and returns what it
+    /// prints. bash runs no prompt in `-c` mode, so the script calls the
+    /// prompt command itself.
+    fn run_bash_snippet(bash: &Path, dir: &Path, script: &str) -> String {
+        let cwd_file = dir.join("tab.cwd");
+        let stand_in = dir.join("kaeru");
+        std::fs::write(
+            &stand_in,
+            format!("#!/bin/sh\nprintf '%s\n' '{}'\n", cwd_file.display()),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let snippet_file = dir.join("snippet.sh");
+        std::fs::write(&snippet_file, BASH).unwrap();
+        let output = std::process::Command::new(bash)
+            .args(["--norc", "--noprofile", "-i", "-c"])
+            .arg(format!("cd \"$1\" && PATH=\"$PWD:$PATH\" && {script}"))
+            .arg("bash")
+            .arg(dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn the_bash_prompt_theme_still_sees_whether_the_last_command_failed() {
+        let Some(bash) = test_bash() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let theme = "PROMPT_COMMAND='echo \"theme sees $?\"'";
+        // The theme comes first, as in a ~/.bashrc that loads kaeru last.
+        let shown = |command: &str| {
+            let script = format!("{theme}; . ./snippet.sh; {command}; eval \"$PROMPT_COMMAND\"");
+            run_bash_snippet(&bash, dir.path(), &script)
+        };
+        assert_eq!(shown("false"), "theme sees 1");
+        assert_eq!(shown("true"), "theme sees 0");
+    }
+
+    #[test]
+    fn the_bash_prompt_writes_the_folder_and_loads_once() {
+        let Some(bash) = test_bash() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let shown = run_bash_snippet(
+            &bash,
+            dir.path(),
+            ". ./snippet.sh; . ./snippet.sh; eval \"$PROMPT_COMMAND\"; echo \"$PROMPT_COMMAND\"",
+        );
+        assert_eq!(shown, "__kaeru_prompt", "one prompt function, once");
+        let written = std::fs::read_to_string(dir.path().join("tab.cwd")).unwrap();
+        let written = PathBuf::from(written.trim().replace('/', std::path::MAIN_SEPARATOR_STR));
+        assert_eq!(
+            written.canonicalize().unwrap(),
+            dir.path().canonicalize().unwrap()
+        );
     }
 
     #[test]

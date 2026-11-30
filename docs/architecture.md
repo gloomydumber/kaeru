@@ -82,8 +82,9 @@ copy it when [adding a terminal](adding-a-terminal.md).
 
 ### `src/shells/`
 
-The snippets that `kaeru init <shell>` prints, one per shell, and the PowerShell `codex` function
-that the `codex-no-daemon` option adds to them (`powershell-codex.ps1`).
+The snippets that `kaeru init <shell>` prints, one per shell (`powershell.ps1`, `bash.sh`), and
+the `codex` function that the `codex-no-daemon` option adds to each (`powershell-codex.ps1`,
+`bash-codex.sh`).
 
 ### `src/agents/`
 
@@ -123,6 +124,14 @@ file loads it, the same way zoxide and starship are set up. The snippet does two
 2. Whenever the folder changes, the shell writes it to the note's `.cwd` file itself, so that no
    process starts on each prompt. At the other prompts it only updates the file's time, so the
    file's time says when the prompt last showed.
+
+In PowerShell, the snippet wraps the `prompt` function. In bash, it puts a function first in
+`PROMPT_COMMAND`, so that prompt themes that set `PROMPT_COMMAND` before it, such as starship,
+keep working, and it sets `$?` back when it returns, so that they still see whether the last
+command failed. bash writes the file with `pwd` redirected to it, because `$(pwd)` would start
+a subshell. In Git Bash, it uses `pwd -W`, which prints the Windows path, such as `C:/code`, and
+kaeru reads that as `C:\code`. The bash snippet runs in bash 3.2 and later, the bash that macOS
+ships.
 
 kaeru writes notes only for tabs of terminals that it has an adapter for, because only those can
 be reopened. A shell inside another program in a tab, such as a nested shell or an editor,
@@ -222,9 +231,11 @@ that was started from Windows Terminal, the terminal nearest to the shell wins. 
 the terminal they came from.
 
 Windows Terminal starts each tab's shell as a direct child of `WindowsTerminal.exe`, and sets
-`WT_SESSION` and `WT_PROFILE_ID` in the tab. Its adapter counts a shell as a tab only when both
-hold, so that a shell inside another program in the tab, such as a nested shell or an editor,
-isn't a tab of its own. A tab reopens with the profile in `WT_PROFILE_ID`.
+`WT_SESSION` and `WT_PROFILE_ID` in the tab. Git Bash's profile is the exception: it starts a
+small launcher, Git's `bin\bash.exe`, which starts the real bash, `usr\bin\bash.exe`, and waits
+for it. The adapter counts a shell as a tab only when the variable is set and its parent is the
+terminal, or the launcher that the terminal started, so that a shell inside another program in
+the tab, such as a nested shell or an editor, isn't a tab of its own. A tab reopens with the profile in `WT_PROFILE_ID`.
 
 Windows Terminal reopens each tab with its own command, `wt.exe -w 0 new-tab ...`, in the window
 used last, so that the tabs open one at a time, as [Asking once](#asking-once) describes. A plain tab opens with its profile and folder, so that its profile starts its
@@ -277,9 +288,9 @@ When tabs are waiting, the first new tab shows the picker. `kaeru shell start` t
 the state folder and marks the waiting notes as offered, to avoid two tabs that open at the same
 moment both asking. It then exits with code 3, and the snippet runs `kaeru`, the picker, at the
 tab's first prompt, once the profile has run. PowerShell reports how long the profiles took when
-that is long, and that time would otherwise include the wait for the user. From the prompt
-function, kaeru runs as a process of its own with the console as its input and output, because
-what a command in that function prints becomes the prompt. A shell that was started to run a
+that is long, and that time would otherwise include the wait for the user. From PowerShell's
+prompt function, kaeru runs as a process of its own with the console as its input and output,
+because what a command in that function prints becomes the prompt. A shell that was started to run a
 command, as a reopened agent tab is, never asks, and other new tabs print a one-line reminder
 instead. The picker holds the same lock until it has reopened the tabs, so that a second
 `kaeru` says that the list is already open elsewhere instead of reopening the same tabs, and a

@@ -364,6 +364,7 @@ fn shell_name(shell: Option<&str>) -> String {
         {
             "PowerShell".into()
         }
+        Some(shell) if shell.eq_ignore_ascii_case("bash") => "Bash".into(),
         Some(shell) => shell.into(),
         None => "shell".into(),
     }
@@ -449,10 +450,11 @@ mod tests {
     }
 
     #[test]
-    fn powershell_is_shown_by_its_name() {
+    fn shells_are_shown_by_their_names() {
         assert_eq!(shell_name(Some("pwsh")), "PowerShell");
         assert_eq!(shell_name(Some("powershell")), "PowerShell");
-        assert_eq!(shell_name(Some("bash")), "bash");
+        assert_eq!(shell_name(Some("bash")), "Bash");
+        assert_eq!(shell_name(Some("fish")), "fish");
     }
 
     fn terminal(exe: &str) -> TerminalRef {

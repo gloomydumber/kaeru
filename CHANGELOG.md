@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- bash: `kaeru init bash` prints the snippet for `~/.bashrc`, so that bash tabs in Windows
+  Terminal, such as Git Bash's, are tracked and come back like PowerShell tabs.
+
 ## [0.1.1] - 2026-11-30
 
 ### Fixed
