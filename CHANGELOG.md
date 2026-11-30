@@ -17,6 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   reopen the same tabs twice. Now the second says the list is already open in another tab.
 - `kaeru install` and `kaeru uninstall` write through a profile or settings file that is a
   symbolic link, as in many dotfiles setups, instead of replacing the link with a plain file.
+- A tab that couldn't be reopened keeps waiting with the folder it was last in, not the one
+  it started in.
 
 ## [0.1.0] - 2026-11-30
 

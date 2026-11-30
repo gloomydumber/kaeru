@@ -165,6 +165,19 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize>
         if number > 0 {
             std::thread::sleep(PAUSE);
         }
+        // A shell note keeps the folder its tab was last in, in case the tab
+        // can't open and the note is written back.
+        let notes: Vec<Note> = tab
+            .notes
+            .iter()
+            .map(|&index| {
+                let mut note = waiting[index].note.clone();
+                if let Note::Shell(shell) = &mut note {
+                    shell.cwd = store::last_seen(&waiting[index]).cwd;
+                }
+                note
+            })
+            .collect();
         for &index in &tab.notes {
             store.remove(&waiting[index]);
         }
@@ -191,8 +204,8 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize>
         match result {
             Ok(()) => opened += 1,
             Err(error) => {
-                for &index in &tab.notes {
-                    let _ = store.save(&waiting[index].note);
+                for note in &notes {
+                    let _ = store.save(note);
                 }
                 failure.get_or_insert(error);
             }
