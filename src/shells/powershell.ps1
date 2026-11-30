@@ -24,6 +24,9 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and
         $global:__kaeru_last_cwd = ''
         $global:__kaeru_prompt = $function:prompt
         function global:prompt {
+            # Prompt themes show whether the last command failed, from $?,
+            # which this function's own statements would reset.
+            $__kaeru_succeeded = $?
             if ($global:__kaeru_ask) {
                 # The picker waits for the user, so it shows at the first
                 # prompt and not while the profile runs, which PowerShell times
@@ -55,6 +58,10 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and
                     $global:__kaeru_last_cwd = $location.ProviderPath
                 }
             } catch {
+            }
+            if (-not $__kaeru_succeeded) {
+                # Sets $? back to false, without adding to $Error.
+                Write-Error -Message 'kaeru' -ErrorAction Ignore
             }
             & $global:__kaeru_prompt
         }

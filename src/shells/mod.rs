@@ -414,6 +414,56 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
     }
 
+    /// Runs the PowerShell snippet in Windows PowerShell under a prompt theme
+    /// that shows `$?`, with a stand-in for `kaeru` that tracks the tab, then
+    /// runs `commands` and returns what the prompt shows. The snippet only
+    /// starts in an interactive console, so the test lifts that check.
+    #[cfg(windows)]
+    fn prompt_after(commands: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd_file = dir.path().join("tab.cwd");
+        std::fs::write(
+            dir.path().join("kaeru.cmd"),
+            format!("@echo {}\r\n", cwd_file.display()),
+        )
+        .unwrap();
+        let snippet = POWERSHELL.replace(
+            "$Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and",
+            "$true -and",
+        );
+        let script = format!(
+            "$env:PATH = '{};' + $env:SystemRoot + '\\System32'\n\
+             function global:prompt {{ \"theme sees $?\" }}\n{snippet}\n{commands}\nprompt",
+            dir.path().display()
+        );
+        let powershell = std::path::Path::new(&std::env::var("SystemRoot").unwrap())
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let output = std::process::Command::new(powershell)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+            ])
+            .args(["-Command", &script])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_prompt_theme_still_sees_whether_the_last_command_failed() {
+        assert_eq!(
+            prompt_after("Get-Item 'C:\\no-such-folder' -ErrorAction SilentlyContinue"),
+            "theme sees False"
+        );
+        assert_eq!(
+            prompt_after("Get-Item 'C:\\' | Out-Null"),
+            "theme sees True"
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn the_codex_function_adds_no_daemon_only_for_the_interactive_screen() {
