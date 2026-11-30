@@ -285,8 +285,10 @@ In the picker, checking a tab and finishing are separate, so that a stray key ne
 tab: Enter checks or unchecks the tab under the cursor, and only on the last line, Done, does it
 finish. The cursor starts on Done with every tab checked, so that Enter alone brings every tab
 back. Done reopens the checked tabs and forgets the others, and says first how many of each.
-Before the tabs start, kaeru deletes the waiting notes, so that the new tabs don't ask about
-them again, and it writes back the notes of tabs that couldn't be opened. A session that never
+kaeru first deletes the notes of the tabs that weren't chosen. It deletes each chosen tab's
+notes just before that tab opens, so that the new tab doesn't ask about them again, and so that
+the tabs not opened yet keep waiting if kaeru is stopped partway. It writes back the notes of
+tabs that couldn't be opened. A session that never
 got a message has no conversation file, so its tab starts the agent fresh.
 
 The tabs come back one at a time, a second apart, because every tab starts a shell and maybe an

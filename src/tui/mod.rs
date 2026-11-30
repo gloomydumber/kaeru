@@ -132,17 +132,25 @@ fn same_terminal(a: &TerminalRef, b: &TerminalRef) -> bool {
 }
 
 /// Reopens tabs one at a time, each in the terminal it came from, with a
-/// pause between them, and returns how many came back. Every waiting note is
-/// deleted before the tabs start, so that the new tabs don't ask about them
-/// again, which also forgets the tabs that weren't chosen. The notes of tabs
-/// that couldn't be opened are written back, so that those tabs keep waiting.
+/// pause between them, and returns how many came back. The waiting notes of
+/// tabs that weren't chosen are deleted first, which forgets them. A chosen
+/// tab's notes are deleted just before the tab opens, so that the new tab
+/// doesn't ask about them again, and so that the tabs not opened yet keep
+/// waiting if kaeru is stopped partway. The notes of tabs that couldn't be
+/// opened are written back, so that those tabs keep waiting.
 ///
 /// # Errors
 ///
 /// Fails, after trying every tab, when a terminal couldn't open one.
 fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize> {
-    for stored in waiting {
-        store.remove(stored);
+    let chosen: Vec<usize> = tabs
+        .iter()
+        .flat_map(|tab| tab.notes.iter().copied())
+        .collect();
+    for (index, stored) in waiting.iter().enumerate() {
+        if !chosen.contains(&index) {
+            store.remove(stored);
+        }
     }
     let adapters = terminals::all();
     let mut opened = 0;
@@ -150,6 +158,9 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize>
     for (number, tab) in tabs.iter().enumerate() {
         if number > 0 {
             std::thread::sleep(PAUSE);
+        }
+        for &index in &tab.notes {
+            store.remove(&waiting[index]);
         }
         if !Path::new(&tab.cwd).is_dir() {
             println!("Not reopened, because its folder is gone: {}", tab.cwd);
