@@ -24,13 +24,18 @@ When you open your terminal again, the first new tab lists the tabs that were op
    [x] web-ui       PowerShell                     ~/code/web-ui       Windows Terminal
    [ ] ~            bash                           ~                   Git Bash
 
-  space toggle   a all   enter reopen   n later   x forget   o options
+   Done: reopen 3, forget 1
+
+  <space> check   <a> all   <d> done   <esc> later   <o> options
 ```
 
-Press Enter, and each selected tab opens again in its folder, in the terminal it came from.
-Agent sessions are resumed with the agent's own command, such as `claude --resume <id>` or
-`codex resume <id>`. The tabs you didn't select are forgotten. Press `n` to decide later, `x` to
-forget them all, or `o` for the options. Run `kaeru` to see the list again at any time.
+Every tab starts checked, and the cursor starts on Done, so pressing Enter brings them all
+back. Each checked tab opens again in its folder, in the terminal it came from, and agent
+sessions are resumed with the agent's own command, such as `claude --resume <id>` or
+`codex resume <id>`. To leave a tab out, move up to it and press Space or Enter to uncheck it.
+Done says how many tabs it will reopen and forget, and you choose it with Enter on its line or
+with `d` from anywhere. Press Esc to decide later, or `o` for the options. Run `kaeru` to see
+the list again at any time.
 
 A tab you closed yourself is not offered again. kaeru only brings back tabs that went away
 together with their whole terminal, for example when the terminal crashed or the computer

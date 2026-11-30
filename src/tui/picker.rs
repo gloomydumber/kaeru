@@ -2,14 +2,15 @@
 //! the options. Its state changes only through [`Picker::press`], so that the
 //! keys can be tested without a terminal.
 
+use std::ffi::OsStr;
 use std::io;
 
 use anyhow::Result;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::Line;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
@@ -37,12 +38,10 @@ pub struct Entry {
 /// What the user chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
-    /// Reopen the selected tabs, and forget the others.
-    Reopen,
+    /// Done: reopen the checked tabs, and forget the others.
+    Done,
     /// Decide later. The tabs keep waiting.
     Later,
-    /// Forget all the tabs.
-    Forget,
 }
 
 /// The picker's two screens.
@@ -66,11 +65,15 @@ pub struct Picker {
     /// The tabs, in the order they are shown: tabs with an agent session
     /// first.
     pub entries: Vec<Entry>,
-    /// Which tabs are selected, by their place in `entries`.
-    pub selected: Vec<bool>,
+    /// Which tabs are checked, by their place in `entries`.
+    pub checked: Vec<bool>,
     /// The options, as the user left them.
     pub config: Config,
-    /// The tab the cursor is on.
+    /// Whether the picker uses colors. The cursor's line is reversed either
+    /// way, which isn't a color.
+    pub color: bool,
+    /// The line the cursor is on: a tab, by its place in `entries`, or the
+    /// Done line, which comes right after the last tab.
     cursor: usize,
     /// The option the cursor is on, on the options screen.
     option: usize,
@@ -79,17 +82,25 @@ pub struct Picker {
 }
 
 impl Picker {
-    /// Returns a picker for these tabs, with every tab selected.
+    /// Returns a picker for these tabs, with every tab checked and the cursor
+    /// on the Done line, so that Enter brings every tab back.
     pub fn new(entries: Vec<Entry>, config: Config) -> Self {
-        let selected = vec![true; entries.len()];
+        let checked = vec![true; entries.len()];
+        let done = entries.len();
         Picker {
             entries,
-            selected,
+            checked,
             config,
-            cursor: 0,
+            color: true,
+            cursor: done,
             option: 0,
             screen: Screen::Tabs,
         }
+    }
+
+    /// Returns the cursor's place when it is on the Done line.
+    fn done_line(&self) -> usize {
+        self.entries.len()
     }
 
     /// Handles one key, and returns the user's choice once there is one.
@@ -106,24 +117,25 @@ impl Picker {
         }
     }
 
-    /// Handles a key on the tabs screen.
+    /// Handles a key on the tabs screen. Enter does what the cursor's line
+    /// says: it checks or unchecks a tab, and on the Done line it finishes.
     fn press_on_tabs(&mut self, code: KeyCode) -> Option<Choice> {
-        let last = self.entries.len().saturating_sub(1);
+        let done = self.done_line();
         match code {
             KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1).min(last),
-            KeyCode::Char(' ') => {
-                if let Some(selected) = self.selected.get_mut(self.cursor) {
-                    *selected = !*selected;
+            KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1).min(done),
+            KeyCode::Enter if self.cursor == done => return Some(Choice::Done),
+            KeyCode::Char(' ') | KeyCode::Enter => {
+                if let Some(checked) = self.checked.get_mut(self.cursor) {
+                    *checked = !*checked;
                 }
             }
             KeyCode::Char('a') => {
-                let all = self.selected.iter().all(|selected| *selected);
-                self.selected.fill(!all);
+                let all = self.checked.iter().all(|checked| *checked);
+                self.checked.fill(!all);
             }
-            KeyCode::Enter => return Some(Choice::Reopen),
+            KeyCode::Char('d') => return Some(Choice::Done),
             KeyCode::Char('n' | 'q') | KeyCode::Esc => return Some(Choice::Later),
-            KeyCode::Char('x') => return Some(Choice::Forget),
             KeyCode::Char('o') => self.screen = Screen::Options,
             _ => {}
         }
@@ -194,50 +206,125 @@ impl Picker {
             if !self.entries.iter().any(|entry| entry.agent == agent) {
                 continue;
             }
-            lines.push(Line::from(format!("  {title}")));
+            let bold = Style::new().add_modifier(Modifier::BOLD);
+            lines.push(Line::styled(format!("  {title}"), bold));
             for (index, entry) in self.entries.iter().enumerate() {
-                if entry.agent != agent {
-                    continue;
+                if entry.agent == agent {
+                    let under_cursor = index == self.cursor;
+                    lines.push(self.check_line(self.checked[index], &texts[index], under_cursor));
                 }
-                let mark = if self.selected[index] { "[x]" } else { "[ ]" };
-                let text = format!("   {mark} {}", texts[index]);
-                lines.push(Line::styled(text, self.style(index == self.cursor)));
             }
         }
         lines.push(Line::default());
-        lines.push(Line::from(
-            "  space toggle   a all   enter reopen   n later   x forget   o options",
-        ));
+        lines.push(self.done_text());
+        lines.push(Line::default());
+        lines.push(self.keys(&[
+            ("space", "check"),
+            ("a", "all"),
+            ("d", "done"),
+            ("esc", "later"),
+            ("o", "options"),
+        ]));
         lines
+    }
+
+    /// Returns the Done line, which says what Done does: how many tabs it
+    /// reopens, and how many it forgets.
+    fn done_text(&self) -> Line<'static> {
+        let reopen = self.checked.iter().filter(|checked| **checked).count();
+        let forget = self.checked.len() - reopen;
+        let counts: Vec<(String, Color)> = [
+            ("reopen", reopen, Color::Green),
+            ("forget", forget, Color::Red),
+        ]
+        .into_iter()
+        .filter(|&(_, count, _)| count > 0)
+        .map(|(what, count, color)| (format!("{what} {count}"), color))
+        .collect();
+        if self.cursor == self.done_line() {
+            let text: Vec<&str> = counts.iter().map(|(text, _)| text.as_str()).collect();
+            let style = Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD);
+            return Line::styled(format!("   Done: {}", text.join(", ")), style);
+        }
+        let mut spans = vec![
+            Span::raw("   "),
+            Span::styled("Done", Style::new().add_modifier(Modifier::BOLD)),
+            Span::raw(": "),
+        ];
+        for (index, (text, color)) in counts.into_iter().enumerate() {
+            if index > 0 {
+                spans.push(Span::raw(", "));
+            }
+            spans.push(Span::styled(text, self.paint(color)));
+        }
+        Line::from(spans)
     }
 
     /// Returns the lines of the options screen.
     fn option_lines(&self) -> Vec<Line<'static>> {
         let mut lines = vec![Line::from(" 🐸 kaeru options"), Line::default()];
         for (index, option) in OPTIONS.iter().enumerate() {
-            let mark = if self.option_is_on(index) {
-                "[x]"
-            } else {
-                "[ ]"
-            };
-            let text = format!("   {mark} {option}");
-            lines.push(Line::styled(text, self.style(index == self.option)));
+            let under_cursor = index == self.option;
+            lines.push(self.check_line(self.option_is_on(index), option, under_cursor));
         }
         lines.push(Line::default());
-        lines.push(Line::from(
-            "  space change   esc back   (changes apply the next time this list opens)",
-        ));
+        let mut keys = self.keys(&[("space", "change"), ("esc", "back")]);
+        keys.push_span("   (changes apply the next time this list opens)");
+        lines.push(keys);
         lines
     }
 
-    /// Returns the style of a line: reversed for the line the cursor is on.
-    fn style(&self, under_cursor: bool) -> Style {
+    /// Returns a line with a checkbox: `[x]` in green when it is checked, and
+    /// `[ ]` dimmed when it isn't. The line the cursor is on is reversed
+    /// instead, without colors.
+    fn check_line(&self, checked: bool, text: &str, under_cursor: bool) -> Line<'static> {
+        let mark = if checked { "[x]" } else { "[ ]" };
         if under_cursor {
-            Style::new().add_modifier(Modifier::REVERSED)
+            let reversed = Style::new().add_modifier(Modifier::REVERSED);
+            return Line::styled(format!("   {mark} {text}"), reversed);
+        }
+        let color = if checked {
+            Color::Green
+        } else {
+            Color::DarkGray
+        };
+        Line::from(vec![
+            Span::raw("   "),
+            Span::styled(mark, self.paint(color)),
+            Span::raw(format!(" {text}")),
+        ])
+    }
+
+    /// Returns the line that lists the keys, with each key colored, so that
+    /// it stands out from what it does.
+    fn keys(&self, keys: &[(&str, &str)]) -> Line<'static> {
+        let mut spans = vec![Span::raw("  ")];
+        for (index, (key, action)) in keys.iter().enumerate() {
+            if index > 0 {
+                spans.push(Span::raw("   "));
+            }
+            spans.push(Span::styled(format!("<{key}>"), self.paint(Color::Cyan)));
+            spans.push(Span::raw(format!(" {action}")));
+        }
+        Line::from(spans)
+    }
+
+    /// Returns a style with this text color, or no style when colors are
+    /// off. These are the terminal's basic colors, which follow its color
+    /// theme.
+    fn paint(&self, color: Color) -> Style {
+        if self.color {
+            Style::new().fg(color)
         } else {
             Style::new()
         }
     }
+}
+
+/// Returns whether the picker may use colors, given the value of `NO_COLOR`:
+/// not when it is set to anything, as <https://no-color.org> asks.
+pub fn colors_allowed(no_color: Option<&OsStr>) -> bool {
+    no_color.is_none_or(OsStr::is_empty)
 }
 
 /// Returns each tab as one line of text, in columns that line up: its name,
@@ -354,51 +441,123 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
-    #[test]
-    fn every_tab_starts_selected() {
-        assert_eq!(picker().selected, [true, true, true]);
+    /// Returns the Done line of the tabs screen, as text.
+    fn done_text(picker: &Picker) -> String {
+        picker
+            .tab_lines()
+            .iter()
+            .map(Line::to_string)
+            .find(|line| line.trim_start().starts_with("Done"))
+            .expect("the tabs screen has a Done line")
     }
 
     #[test]
-    fn space_toggles_the_tab_under_the_cursor() {
+    fn every_tab_starts_checked_and_enter_brings_them_all_back() {
         let mut picker = picker();
-        picker.press(key(KeyCode::Down));
-        picker.press(key(KeyCode::Char(' ')));
-        assert_eq!(picker.selected, [true, false, true]);
+        assert_eq!(picker.checked, [true, true, true]);
+        assert_eq!(picker.press(key(KeyCode::Enter)), Some(Choice::Done));
     }
 
     #[test]
-    fn a_selects_all_or_none() {
-        let mut picker = picker();
-        picker.press(key(KeyCode::Char('a')));
-        assert_eq!(picker.selected, [false, false, false]);
-        picker.press(key(KeyCode::Char(' ')));
-        picker.press(key(KeyCode::Char('a')));
-        assert_eq!(picker.selected, [true, true, true]);
-    }
-
-    #[test]
-    fn the_cursor_stays_on_the_list() {
+    fn enter_checks_a_tab_and_finishes_on_the_done_line() {
         let mut picker = picker();
         picker.press(key(KeyCode::Up));
+        assert_eq!(picker.press(key(KeyCode::Enter)), None);
+        assert_eq!(picker.checked, [true, true, false]);
+        picker.press(key(KeyCode::Down));
+        assert_eq!(picker.press(key(KeyCode::Enter)), Some(Choice::Done));
+    }
+
+    #[test]
+    fn space_checks_tabs_and_does_nothing_on_the_done_line() {
+        let mut picker = picker();
+        assert_eq!(picker.press(key(KeyCode::Char(' '))), None);
+        assert_eq!(picker.checked, [true, true, true]);
+        picker.press(key(KeyCode::Up));
+        picker.press(key(KeyCode::Up));
+        picker.press(key(KeyCode::Char(' ')));
+        assert_eq!(picker.checked, [true, false, true]);
+    }
+
+    #[test]
+    fn a_checks_all_or_none() {
+        let mut picker = picker();
+        picker.press(key(KeyCode::Char('a')));
+        assert_eq!(picker.checked, [false, false, false]);
+        picker.press(key(KeyCode::Up));
+        picker.press(key(KeyCode::Char(' ')));
+        picker.press(key(KeyCode::Char('a')));
+        assert_eq!(picker.checked, [true, true, true]);
+    }
+
+    #[test]
+    fn the_cursor_stays_between_the_first_tab_and_the_done_line() {
+        let mut picker = picker();
+        for _ in 0..5 {
+            picker.press(key(KeyCode::Up));
+        }
+        picker.press(key(KeyCode::Char(' ')));
+        assert_eq!(picker.checked, [false, true, true]);
         for _ in 0..5 {
             picker.press(key(KeyCode::Down));
         }
-        picker.press(key(KeyCode::Char(' ')));
-        assert_eq!(picker.selected, [true, true, false]);
+        assert_eq!(picker.press(key(KeyCode::Enter)), Some(Choice::Done));
     }
 
     #[test]
     fn each_choice_has_its_key() {
-        assert_eq!(picker().press(key(KeyCode::Enter)), Some(Choice::Reopen));
+        let mut on_a_tab = picker();
+        on_a_tab.press(key(KeyCode::Up));
+        assert_eq!(on_a_tab.press(key(KeyCode::Char('d'))), Some(Choice::Done));
         assert_eq!(picker().press(key(KeyCode::Char('n'))), Some(Choice::Later));
         assert_eq!(picker().press(key(KeyCode::Esc)), Some(Choice::Later));
-        assert_eq!(
-            picker().press(key(KeyCode::Char('x'))),
-            Some(Choice::Forget)
-        );
         let control_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert_eq!(picker().press(control_c), Some(Choice::Later));
+    }
+
+    #[test]
+    fn the_done_line_says_what_done_does() {
+        let mut picker = picker();
+        assert_eq!(done_text(&picker).trim(), "Done: reopen 3");
+        picker.press(key(KeyCode::Up));
+        picker.press(key(KeyCode::Char(' ')));
+        assert_eq!(done_text(&picker).trim(), "Done: reopen 2, forget 1");
+        picker.press(key(KeyCode::Char('a')));
+        picker.press(key(KeyCode::Char('a')));
+        assert_eq!(done_text(&picker).trim(), "Done: forget 3");
+    }
+
+    #[test]
+    fn colors_mark_the_checkboxes_unless_they_are_off() {
+        let mut picker = picker();
+        picker.press(key(KeyCode::Up));
+        picker.press(key(KeyCode::Up));
+        picker.press(key(KeyCode::Char(' ')));
+        let colors = |picker: &Picker| -> Vec<Color> {
+            let lines = picker.tab_lines();
+            let spans = lines.iter().flat_map(|line| &line.spans);
+            spans.filter_map(|span| span.style.fg).collect()
+        };
+        assert!(colors(&picker).contains(&Color::Green));
+        // The tab under the cursor is reversed, so its own colors would
+        // turn into backgrounds.
+        let reversed: Vec<String> = picker
+            .tab_lines()
+            .iter()
+            .filter(|line| line.style.add_modifier.contains(Modifier::REVERSED))
+            .map(Line::to_string)
+            .collect();
+        let web_ui = format!("   [ ] {}", columns(&picker.entries)[1]);
+        assert_eq!(reversed, [web_ui]);
+        picker.color = false;
+        assert!(colors(&picker).is_empty());
+    }
+
+    #[test]
+    fn no_color_turns_colors_off() {
+        assert!(colors_allowed(None));
+        assert!(colors_allowed(Some(OsStr::new(""))));
+        assert!(!colors_allowed(Some(OsStr::new("1"))));
     }
 
     #[test]
@@ -415,7 +574,7 @@ mod tests {
         );
         assert!(picker.config.offer_shells);
         picker.press(key(KeyCode::Esc));
-        assert_eq!(picker.press(key(KeyCode::Enter)), Some(Choice::Reopen));
+        assert_eq!(picker.press(key(KeyCode::Enter)), Some(Choice::Done));
     }
 
     #[test]
@@ -443,20 +602,20 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
         let mut picker = picker();
         let release =
-            KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, KeyEventKind::Release);
+            KeyEvent::new_with_kind(KeyCode::Up, KeyModifiers::NONE, KeyEventKind::Release);
         let mut events = [
             Event::FocusGained,
-            Event::Key(key(KeyCode::Down)),
+            Event::Key(key(KeyCode::Up)),
             // Windows also reports when a key is let go, which changes nothing.
             Event::Key(release),
             Event::Key(key(KeyCode::Char(' '))),
-            Event::Key(key(KeyCode::Char('x'))),
+            Event::Key(key(KeyCode::Char('d'))),
         ]
         .into_iter();
-        let read = || Ok(events.next().expect("x chooses"));
+        let read = || Ok(events.next().expect("d chooses"));
         let choice = choose(&mut terminal, &mut picker, read).unwrap();
-        assert_eq!(choice, Choice::Forget);
-        assert_eq!(picker.selected, [true, false, true]);
+        assert_eq!(choice, Choice::Done);
+        assert_eq!(picker.checked, [true, true, false]);
         let shown: String = terminal
             .backend()
             .buffer()

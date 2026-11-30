@@ -61,33 +61,27 @@ pub fn pick() -> Result<()> {
         return Ok(());
     }
     let mut picker = Picker::new(entries, config);
+    picker.color = picker::colors_allowed(std::env::var_os("NO_COLOR").as_deref());
     let choice = picker::run(&mut picker)?;
     if picker.config != config {
         store.save_config(&picker.config)?;
     }
     match choice {
         Choice::Later => Ok(()),
-        Choice::Forget => {
-            for stored in &waiting {
-                store.remove(stored);
-            }
-            println!("Forgot {}.", count(tabs.len()));
-            Ok(())
-        }
-        Choice::Reopen => reopen(&store, &waiting, &tabs, &picker.selected),
+        Choice::Done => reopen(&store, &waiting, &tabs, &picker.checked),
     }
 }
 
-/// Reopens the selected tabs, each in the terminal it came from, and forgets
+/// Reopens the checked tabs, each in the terminal it came from, and forgets
 /// the others. Every waiting note is deleted before the tabs start, so that
 /// the new tabs don't ask about them again. The notes of tabs that couldn't be
 /// opened are written back, so that those tabs keep waiting.
-fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[Tab], selected: &[bool]) -> Result<()> {
+fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[Tab], checked: &[bool]) -> Result<()> {
     for stored in waiting {
         store.remove(stored);
     }
     let mut groups: BTreeMap<(&str, Option<&str>), Vec<&Tab>> = BTreeMap::new();
-    for (tab, _) in tabs.iter().zip(selected).filter(|(_, selected)| **selected) {
+    for (tab, _) in tabs.iter().zip(checked).filter(|(_, checked)| **checked) {
         if Path::new(&tab.cwd).is_dir() {
             let terminal = (tab.terminal.adapter.as_str(), tab.terminal.exe.as_deref());
             groups.entry(terminal).or_default().push(tab);
@@ -120,6 +114,10 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[Tab], selected: &[bool]
     }
     if opened > 0 {
         println!("Reopened {}.", count(opened));
+    }
+    let forgotten = checked.iter().filter(|checked| !**checked).count();
+    if forgotten > 0 {
+        println!("Forgot {}.", count(forgotten));
     }
     failure.map_or(Ok(()), Err)
 }

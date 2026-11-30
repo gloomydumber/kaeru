@@ -266,12 +266,17 @@ moment both asking. It then exits with code 3, which makes the snippet run `kaer
 A shell that was started to run a command, as a reopened agent tab is, never asks, and other new
 tabs print a one-line reminder instead. Running `kaeru` shows the picker at any time. The picker
 shows on the terminal's alternate screen, as full-screen programs do, so that when it closes, the
-terminal brings back what the screen showed before, and nothing of the picker stays behind.
+terminal brings back what the screen showed before, and nothing of the picker stays behind. Its
+colors are the terminal's basic ones, which follow the user's color theme, and it uses none when
+`NO_COLOR` is set.
 
-In the picker, Enter reopens the selected tabs and forgets the others. Before the tabs start,
-kaeru deletes the waiting notes, so that the new tabs don't ask about them again, and it writes
-back the notes of tabs that couldn't be opened. A session that never got a message has no
-conversation file, so its tab starts the agent fresh.
+In the picker, checking a tab and finishing are separate, so that a stray key never forgets a
+tab: Enter checks or unchecks the tab under the cursor, and only on the last line, Done, does it
+finish. The cursor starts on Done with every tab checked, so that Enter alone brings every tab
+back. Done reopens the checked tabs and forgets the others, and says first how many of each.
+Before the tabs start, kaeru deletes the waiting notes, so that the new tabs don't ask about
+them again, and it writes back the notes of tabs that couldn't be opened. A session that never
+got a message has no conversation file, so its tab starts the agent fresh.
 
 The picker's options say which kinds of tabs are offered, whether the first new tab asks, and
 what closing a single-window terminal means. They are kept in `config.toml`, in the OS's folder
