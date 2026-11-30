@@ -1,6 +1,7 @@
 //! The picker's two screens: the waiting tabs, which the user picks from, and
-//! the options. Its state changes only through [`Picker::press`], so that the
-//! keys can be tested without a terminal.
+//! the options, which `kaeru options` also shows by themselves. Its state
+//! changes only through [`Picker::press`], so that the keys can be tested
+//! without a terminal.
 
 use std::ffi::OsStr;
 use std::io;
@@ -56,8 +57,15 @@ const OPTIONS: [&str; 4] = [
     "Offer tabs that ran an agent session",
     "Offer tabs that ran only a shell",
     "Show this list in the first new tab after the terminal closes",
-    "Offer the tab of a single-window terminal that you closed",
+    "Offer a window that you closed of a single-window terminal, such as Git Bash",
 ];
+
+/// What starts the line that the cursor is on, so that the cursor shows even
+/// where the terminal's reversed colors are hard to see.
+const CURSOR: &str = " > ";
+
+/// What starts the other lines, as wide as [`CURSOR`].
+const NO_CURSOR: &str = "   ";
 
 /// The picker's state.
 #[derive(Debug, Clone)]
@@ -79,6 +87,9 @@ pub struct Picker {
     option: usize,
     /// The screen that shows.
     screen: Screen,
+    /// Whether only the options show, as for `kaeru options`, so that
+    /// leaving them ends the picker.
+    only_options: bool,
 }
 
 impl Picker {
@@ -95,6 +106,16 @@ impl Picker {
             cursor: done,
             option: 0,
             screen: Screen::Tabs,
+            only_options: false,
+        }
+    }
+
+    /// Returns a picker that shows only the options, for `kaeru options`.
+    pub fn options(config: Config) -> Self {
+        Picker {
+            screen: Screen::Options,
+            only_options: true,
+            ..Picker::new(Vec::new(), config)
         }
     }
 
@@ -110,10 +131,7 @@ impl Picker {
         }
         match self.screen {
             Screen::Tabs => self.press_on_tabs(key.code),
-            Screen::Options => {
-                self.press_on_options(key.code);
-                None
-            }
+            Screen::Options => self.press_on_options(key.code),
         }
     }
 
@@ -142,17 +160,22 @@ impl Picker {
         None
     }
 
-    /// Handles a key on the options screen.
-    fn press_on_options(&mut self, code: KeyCode) {
+    /// Handles a key on the options screen. Leaving it goes back to the
+    /// tabs, or ends the picker when only the options show.
+    fn press_on_options(&mut self, code: KeyCode) -> Option<Choice> {
         match code {
             KeyCode::Up | KeyCode::Char('k') => self.option = self.option.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
                 self.option = (self.option + 1).min(OPTIONS.len() - 1);
             }
             KeyCode::Char(' ') | KeyCode::Enter => self.toggle_option(),
+            KeyCode::Char('o' | 'q') | KeyCode::Esc if self.only_options => {
+                return Some(Choice::Later);
+            }
             KeyCode::Char('o' | 'q') | KeyCode::Esc => self.screen = Screen::Tabs,
             _ => {}
         }
+        None
     }
 
     /// Changes the option that the cursor is on.
@@ -255,10 +278,10 @@ impl Picker {
         if self.cursor == self.done_line() {
             let text: Vec<&str> = counts.iter().map(|(text, _)| text.as_str()).collect();
             let style = Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD);
-            return Line::styled(format!("   Done: {}", text.join(", ")), style);
+            return Line::styled(format!("{CURSOR}Done: {}", text.join(", ")), style);
         }
         let mut spans = vec![
-            Span::raw("   "),
+            Span::raw(NO_CURSOR),
             Span::styled("Done", Style::new().add_modifier(Modifier::BOLD)),
             Span::raw(": "),
         ];
@@ -279,20 +302,26 @@ impl Picker {
             lines.push(self.check_line(self.option_is_on(index), option, under_cursor));
         }
         lines.push(Line::default());
-        let mut keys = self.keys(&[("space", "change"), ("esc", "back")]);
-        keys.push_span("   (changes apply the next time this list opens)");
+        let mut keys = if self.only_options {
+            self.keys(&[("space", "change"), ("esc", "save and leave")])
+        } else {
+            self.keys(&[("space", "change"), ("esc", "back")])
+        };
+        if !self.only_options {
+            keys.push_span("   (changes apply the next time this list opens)");
+        }
         lines.push(keys);
         lines
     }
 
     /// Returns a line with a checkbox: `[x]` in green when it is checked, and
-    /// `[ ]` dimmed when it isn't. The line the cursor is on is reversed
-    /// instead, without colors.
+    /// `[ ]` dimmed when it isn't. The line the cursor is on starts with `>`
+    /// and is reversed instead, without colors.
     fn check_line(&self, checked: bool, text: &str, under_cursor: bool) -> Line<'static> {
         let mark = if checked { "[x]" } else { "[ ]" };
         if under_cursor {
             let reversed = Style::new().add_modifier(Modifier::REVERSED);
-            return Line::styled(format!("   {mark} {text}"), reversed);
+            return Line::styled(format!("{CURSOR}{mark} {text}"), reversed);
         }
         let color = if checked {
             Color::Green
@@ -300,7 +329,7 @@ impl Picker {
             Color::DarkGray
         };
         Line::from(vec![
-            Span::raw("   "),
+            Span::raw(NO_CURSOR),
             Span::styled(mark, self.paint(color)),
             Span::raw(format!(" {text}")),
         ])
@@ -482,7 +511,12 @@ mod tests {
             .tab_lines()
             .iter()
             .map(Line::to_string)
-            .find(|line| line.trim_start().starts_with("Done"))
+            .find(|line| {
+                line.trim_start()
+                    .trim_start_matches('>')
+                    .trim_start()
+                    .starts_with("Done")
+            })
             .expect("the tabs screen has a Done line")
     }
 
@@ -566,9 +600,32 @@ mod tests {
     }
 
     #[test]
+    fn the_options_alone_change_and_end_with_esc() {
+        let mut picker = Picker::options(Config::default());
+        let shown: Vec<String> = picker.lines().iter().map(Line::to_string).collect();
+        assert!(
+            shown
+                .iter()
+                .any(|line| line.starts_with(" > [x] Offer tabs that ran an agent"))
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|line| line.contains("<esc> save and leave"))
+        );
+        for _ in 0..3 {
+            picker.press(key(KeyCode::Down));
+        }
+        assert_eq!(picker.press(key(KeyCode::Char(' '))), None);
+        assert_eq!(picker.config.single_window_close, SingleWindowClose::Offer);
+        assert_eq!(picker.press(key(KeyCode::Esc)), Some(Choice::Later));
+    }
+
+    #[test]
     fn the_done_line_says_what_done_does() {
         let mut picker = picker();
-        assert_eq!(done_text(&picker).trim(), "Done: reopen 3");
+        // The cursor starts on Done, which the > marks.
+        assert_eq!(done_text(&picker).trim(), "> Done: reopen 3");
         picker.press(key(KeyCode::Up));
         picker.press(key(KeyCode::Char(' ')));
         assert_eq!(done_text(&picker).trim(), "Done: reopen 2, forget 1");
@@ -597,7 +654,7 @@ mod tests {
             .filter(|line| line.style.add_modifier.contains(Modifier::REVERSED))
             .map(Line::to_string)
             .collect();
-        let web_ui = format!("   [ ] {}", columns(&picker.entries)[1]);
+        let web_ui = format!(" > [ ] {}", columns(&picker.entries)[1]);
         assert_eq!(reversed, [web_ui]);
         picker.color = false;
         assert!(colors(&picker).is_empty());

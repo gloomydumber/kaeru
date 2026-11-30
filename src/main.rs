@@ -35,6 +35,8 @@ enum Command {
     Uninstall,
     /// Check that everything is set up
     Doctor,
+    /// Show and change kaeru's options
+    Options,
     /// Print the snippet that your shell profile loads
     Init {
         /// The shell to print the snippet for
@@ -90,6 +92,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Install) => install::install().map(|()| ExitCode::SUCCESS),
         Some(Command::Uninstall) => install::uninstall().map(|()| ExitCode::SUCCESS),
         Some(Command::Doctor) => install::doctor(),
+        Some(Command::Options) => tui::options().map(|()| ExitCode::SUCCESS),
         Some(Command::Init { shell }) => shells::print_init(shell).map(|()| ExitCode::SUCCESS),
         Some(Command::Shell {
             event: ShellEvent::Start { pid, parent },

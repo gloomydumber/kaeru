@@ -46,18 +46,18 @@ When you open your terminal again, the first new tab lists the tabs that were op
    [x] web-ui       PowerShell                     ~\code\web-ui       Windows Terminal
    [ ] ~            PowerShell                     ~                   Windows Terminal
 
-   Done: reopen 3, forget 1
+ > Done: reopen 3, forget 1
 
   <space> check   <a> check all   <d> done   <esc> later   <o> options
 ```
 
-Every tab starts checked, and the cursor starts on Done, so pressing Enter brings them all
-back. Each checked tab opens again in its folder, in the terminal it came from, and agent
-sessions are resumed with the agent's own command, such as `claude --resume <id>` or
+Every tab starts checked, and the cursor, marked with `>`, starts on Done, so pressing Enter
+brings them all back. Each checked tab opens again in its folder, in the terminal it came from,
+and agent sessions are resumed with the agent's own command, such as `claude --resume <id>` or
 `codex resume <id>`. To leave a tab out, move up to it and press Space or Enter to uncheck it.
 Done says how many tabs it will reopen and forget, and you choose it with Enter on its line or
 with `d` from anywhere. `a` checks or clears every tab at once. Press Esc to decide later, or
-`o` for the options. Run `kaeru` to see the list again at any time.
+`o` for the [options](#options). Run `kaeru` to see the list again at any time.
 
 The tabs come back one at a time, about a second apart, so that a slower computer doesn't have
 to start every shell and agent at once. They come back in the order they were first opened. A
@@ -122,11 +122,26 @@ Bash's own windows.
 | `kaeru list` | Prints the tabs that kaeru tracks, one line each: the open ones, and the ones waiting to come back. |
 | `kaeru install` | Sets kaeru up, as [Install](#install) describes. |
 | `kaeru doctor` | Checks the setup, and says what to fix. |
+| `kaeru options` | Shows the options, and lets you change them. `o` in the list shows them too. |
 | `kaeru uninstall` | Takes out everything that `kaeru install` added, asking before each change. It can also delete kaeru's notes and options. |
 
 `kaeru --help` lists them too. The line in your profile and the agents' hooks run three more
 commands for you, so you never need to type them: `kaeru init`, `kaeru shell start` and
 `kaeru hook`.
+
+## Options
+
+Run `kaeru options` to see and change them, or press `o` in the list. In Git Bash's own window,
+run `winpty kaeru options`, because the list needs a Windows console there. They are kept in
+`%APPDATA%\kaeru\config.toml`.
+
+| Option | In `config.toml` | Default | What it does |
+|---|---|---|---|
+| Offer tabs that ran an agent session | `offer-agents` | on | Lists tabs where an agent session, such as Claude Code, ran. |
+| Offer tabs that ran only a shell | `offer-shells` | on | Lists plain shell tabs too. |
+| Show this list in the first new tab | `ask-on-start` | on | Opens the list by itself after the terminal closed. When it's off, a new tab only says how many tabs wait, and you run `kaeru` to see them. |
+| Offer a closed window of a single-window terminal | `single-window-close` | `"forget"` | What closing a Git Bash window (mintty) means. `"forget"`: you closed it on purpose, like a tab, so it comes back only after a restart or sign-out. `"offer"`: it is offered the next time, like a terminal that closed. |
+| Start Codex with `--no-daemon` | `codex-no-daemon` | set by `kaeru install` | Runs Codex sessions in their tab, so that kaeru knows exactly where each one is. |
 
 ## Roadmap
 

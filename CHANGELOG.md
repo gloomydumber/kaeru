@@ -22,6 +22,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 - `kaeru install` adds kaeru's line to Git Bash's `~/.bashrc` when Git for Windows is
   installed, and `kaeru uninstall` takes it out. `kaeru doctor` checks it, and that
   `~/.bash_profile` reads `~/.bashrc`.
+- `kaeru options` shows the options and lets you change them at any time, not only from the
+  list when tabs are waiting. The README lists every option with its default.
+- In the list and the options, the line under the cursor starts with `>`, so that the cursor
+  shows even when the terminal's highlight is hard to see.
 
 ## [0.1.1] - 2026-11-30
 

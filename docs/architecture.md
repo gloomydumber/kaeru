@@ -282,7 +282,7 @@ from a mintty window inherit that, so the adapter goes by the process tree. kaer
 window with `mintty.exe --dir <folder> -`, which starts the user's login shell in the folder,
 using the `mintty.exe` from the note, or with `-e /usr/bin/bash --rcfile <file> -i` for a window
 that ran an agent. For Git Bash, it also passes Git Bash's icon and taskbar group, as Git Bash's
-own shortcut does, so that the window looks like Git Bash (verify), and it sets `MSYSTEM` to
+own shortcut does, so that the window looks like Git Bash and shares its taskbar icon, and it sets `MSYSTEM` to
 `MINGW64` when it isn't set, as Git Bash's launchers do, because Git's login files need it to
 put Git's programs on the PATH.
 
@@ -380,7 +380,10 @@ lineage doesn't lead back to the shell that asks, so it takes the shell from `KA
 which the bash snippet exports.
 
 The picker's options say which kinds of tabs are offered, whether the first new tab asks, and
-what closing a single-window terminal means. They are kept in `config.toml`, in the OS's folder
+what closing a single-window terminal means. `o` in the picker shows them, and so does
+`kaeru options`, by themselves, so that they can be changed while no tab waits. The line under
+the cursor starts with `>`, on both screens, so that the cursor shows even where the terminal's
+reversed colors are hard to see. The options are kept in `config.toml`, in the OS's folder
 for app config, such as `%APPDATA%\kaeru\config.toml` on Windows, or in the state folder when
 `KAERU_STATE_DIR` is set. When the options leave out every waiting tab, the notes are deleted,
 because those tabs would never come back. The same file holds `codex-no-daemon`, which

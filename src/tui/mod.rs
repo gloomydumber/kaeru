@@ -73,7 +73,7 @@ pub fn pick() -> Result<ExitCode> {
         for stored in &waiting {
             store.remove(stored);
         }
-        println!("No tabs are waiting to come back.");
+        println!("No tabs are waiting to come back. To change the options, run kaeru options.");
         return Ok(ExitCode::SUCCESS);
     }
     let entries: Vec<Entry> = tabs.iter().map(entry).collect();
@@ -410,6 +410,39 @@ pub fn greet() -> io::Result<()> {
     }
     queue!(out, Print("\n"))?;
     out.flush()
+}
+
+/// Shows the options and saves them when the user leaves, for
+/// `kaeru options`. Without a terminal to draw in, it prints them.
+///
+/// # Errors
+///
+/// Fails when the state folder can't be opened, the options can't be drawn,
+/// or they can't be saved.
+pub fn options() -> Result<()> {
+    let store = Store::open()?;
+    let config = store.config();
+    if !can_draw() {
+        print!("{}", toml::to_string(&config)?);
+        if std::env::var_os("MSYSTEM").is_some() && io::stdin().is_terminal() {
+            println!(
+                "These are kaeru's options. To change them in this window, run winpty kaeru options."
+            );
+        } else {
+            println!("These are kaeru's options. Run kaeru options in a terminal to change them.");
+        }
+        return Ok(());
+    }
+    let mut picker = Picker::options(config);
+    picker.color = colors_wanted();
+    picker::run(&mut picker)?;
+    if picker.config == config {
+        println!("The options stay as they were.");
+    } else {
+        store.save_config(&picker.config)?;
+        println!("Saved the options.");
+    }
+    Ok(())
 }
 
 /// Returns whether kaeru can draw the picker: its input and output are a
