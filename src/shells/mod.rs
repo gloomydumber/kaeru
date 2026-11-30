@@ -362,7 +362,7 @@ mod tests {
         assert!(with_codex.starts_with(POWERSHELL));
         assert!(with_codex.contains("function global:codex"));
         assert!(with_codex.contains("'exec', "));
-        assert!(!with_codex.contains("KAERU_"));
+        assert!(!with_codex.contains("KAERU_ONE_OFF_COMMANDS"));
         assert!(with_codex.is_ascii());
     }
 

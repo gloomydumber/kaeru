@@ -82,7 +82,7 @@ fn main() -> ExitCode {
 /// Runs one command.
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
-        None => tui::pick().map(|()| ExitCode::SUCCESS),
+        None => tui::pick(),
         Some(Command::List) => tui::list().map(|()| ExitCode::SUCCESS),
         Some(Command::Install) => install::install().map(|()| ExitCode::SUCCESS),
         Some(Command::Uninstall) => install::uninstall().map(|()| ExitCode::SUCCESS),

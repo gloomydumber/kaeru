@@ -38,16 +38,16 @@ When you open your terminal again, the first new tab lists the tabs that were op
 ```
  🐸 kaeru: 4 tabs were open when your terminal closed
 
-  Agent sessions
+  Agent sessions (2)
    [x] api-server   Claude Code   40 minutes ago   ~/code/api-server   Windows Terminal
    [x] mobile-app   Codex         2 hours ago      ~/code/mobile-app   Windows Terminal
-  Shells
+  Shells (2)
    [x] web-ui       PowerShell                     ~/code/web-ui       Windows Terminal
    [ ] ~            bash                           ~                   Git Bash
 
    Done: reopen 3, forget 1
 
-  <space> check   <a> all   <d> done   <esc> later   <o> options
+  <space> check   <a> check all   <d> done   <esc> later   <o> options
 ```
 
 Every tab starts checked, and the cursor starts on Done, so pressing Enter brings them all
@@ -55,8 +55,15 @@ back. Each checked tab opens again in its folder, in the terminal it came from, 
 sessions are resumed with the agent's own command, such as `claude --resume <id>` or
 `codex resume <id>`. To leave a tab out, move up to it and press Space or Enter to uncheck it.
 Done says how many tabs it will reopen and forget, and you choose it with Enter on its line or
-with `d` from anywhere. Press Esc to decide later, or `o` for the options. Run `kaeru` to see
-the list again at any time.
+with `d` from anywhere. `a` checks or clears every tab at once. Press Esc to decide later, or
+`o` for the options. Run `kaeru` to see the list again at any time.
+
+The tabs come back one at a time, about a second apart, so that a slower computer doesn't have
+to start every shell and agent at once. They come back in the order they were first opened. A
+tab you moved by dragging it comes back where it was first opened, not where you moved it,
+because Windows Terminal doesn't tell other programs where its tabs are. When the list showed
+up by itself in a new tab, that tab closes once the others are back, so that you end up with the
+tabs you had.
 
 A tab you closed yourself is not offered again. kaeru only brings back tabs that went away
 together with their whole terminal, for example when the terminal crashed or the computer

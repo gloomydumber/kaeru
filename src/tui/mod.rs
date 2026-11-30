@@ -4,37 +4,52 @@
 
 mod picker;
 
-use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
-use std::time::SystemTime;
+use std::process::ExitCode;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use ratatui::crossterm::queue;
 use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 
 use crate::agents::Agent;
-use crate::engine::note::Note;
+use crate::engine::note::{Note, TerminalRef};
 use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Tab};
 use crate::os;
 use crate::procs::system::SystemTable;
 use crate::store::{self, Store, StoredNote};
-use crate::terminals::{self, TabToOpen};
+use crate::terminals::{self, Env, TabToOpen};
 use picker::{Choice, Entry, Picker};
+
+/// The exit code with which `kaeru` tells the shell snippet to close its tab:
+/// a new tab that only showed the picker, and whose tabs all came back in its
+/// own window, would otherwise be one tab more than there were.
+pub const CLOSE_THIS_TAB: u8 = 4;
+
+/// The variable that the snippet sets for `kaeru` when it shows the picker by
+/// itself, in a new tab.
+const NEW_TAB_VAR: &str = "KAERU_NEW_TAB";
+
+/// How long kaeru waits between two tabs that it reopens. Each tab starts a
+/// shell, and maybe an agent, so opening them all at once can load a slow
+/// computer heavily.
+const PAUSE: Duration = Duration::from_secs(1);
 
 /// Shows the tabs that are waiting to come back, and reopens the ones that
 /// the user picks, for `kaeru`. Without a terminal to draw in, it only lists
-/// them.
+/// them. It exits with [`CLOSE_THIS_TAB`] when the snippet should close the
+/// tab it ran in.
 ///
 /// # Errors
 ///
 /// Fails when the state folder or the session id can't be read, the picker
 /// can't be drawn, or a terminal can't open the tabs.
-pub fn pick() -> Result<()> {
+pub fn pick() -> Result<ExitCode> {
     let store = Store::open()?;
     let config = store.config();
-    let table = SystemTable::snapshot();
+    let mut table = SystemTable::snapshot();
     let session = os::session_id()?;
     let waiting: Vec<StoredNote> =
         store::review(&store, &table, &session, config.single_window_close)
@@ -53,7 +68,7 @@ pub fn pick() -> Result<()> {
             store.remove(stored);
         }
         println!("No tabs are waiting to come back.");
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     let entries: Vec<Entry> = tabs.iter().map(entry).collect();
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -61,7 +76,7 @@ pub fn pick() -> Result<()> {
             println!("{line}");
         }
         println!("Run kaeru in a terminal to choose which tabs to reopen.");
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     let mut picker = Picker::new(entries, config);
     picker.color = colors_wanted();
@@ -69,46 +84,97 @@ pub fn pick() -> Result<()> {
     if picker.config != config {
         store.save_config(&picker.config)?;
     }
-    match choice {
-        Choice::Later => Ok(()),
-        Choice::Done => reopen(&store, &waiting, &tabs, &picker.checked),
+    if choice == Choice::Later {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let to_open = in_opening_order(&tabs, &picker.checked);
+    let env: Env = std::env::vars().collect();
+    let here = terminals::tab_of(&terminals::all(), &env, &table.lineage(std::process::id()))
+        .map(|(_, terminal)| terminal);
+    // The tab closes only when it was new and every tab came back next to it.
+    let close = env.contains_key(NEW_TAB_VAR)
+        && !to_open.is_empty()
+        && to_open.iter().all(|tab| {
+            here.as_ref()
+                .is_some_and(|here| same_terminal(here, &tab.terminal))
+        });
+    let reopened = reopen(&store, &waiting, &to_open)?;
+    let forgotten = picker.checked.iter().filter(|checked| !**checked).count();
+    if forgotten > 0 {
+        println!("Forgot {}.", count(forgotten));
+    }
+    if close && reopened == to_open.len() {
+        Ok(ExitCode::from(CLOSE_THIS_TAB))
+    } else {
+        Ok(ExitCode::SUCCESS)
     }
 }
 
-/// Reopens the checked tabs, each in the terminal it came from, and forgets
-/// the others. Every waiting note is deleted before the tabs start, so that
-/// the new tabs don't ask about them again. The notes of tabs that couldn't be
-/// opened are written back, so that those tabs keep waiting.
-fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[Tab], checked: &[bool]) -> Result<()> {
+/// Returns the checked tabs in the order they were first opened, which is the
+/// order they come back in. Terminals don't tell kaeru where a tab sat, so a
+/// tab that was moved comes back where it was first opened.
+fn in_opening_order<'a>(tabs: &'a [Tab], checked: &[bool]) -> Vec<&'a Tab> {
+    let mut chosen: Vec<&Tab> = tabs
+        .iter()
+        .zip(checked)
+        .filter(|(_, checked)| **checked)
+        .map(|(tab, _)| tab)
+        .collect();
+    chosen.sort_by_key(|tab| tab.started_ms);
+    chosen
+}
+
+/// Returns whether two tabs are in the same copy of the same terminal.
+fn same_terminal(a: &TerminalRef, b: &TerminalRef) -> bool {
+    a.adapter == b.adapter
+        && a.exe.as_deref().map(str::to_ascii_lowercase)
+            == b.exe.as_deref().map(str::to_ascii_lowercase)
+}
+
+/// Reopens tabs one at a time, each in the terminal it came from, with a
+/// pause between them, and returns how many came back. Every waiting note is
+/// deleted before the tabs start, so that the new tabs don't ask about them
+/// again, which also forgets the tabs that weren't chosen. The notes of tabs
+/// that couldn't be opened are written back, so that those tabs keep waiting.
+///
+/// # Errors
+///
+/// Fails, after trying every tab, when a terminal couldn't open one.
+fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize> {
     for stored in waiting {
         store.remove(stored);
-    }
-    let mut groups: BTreeMap<(&str, Option<&str>), Vec<&Tab>> = BTreeMap::new();
-    for (tab, _) in tabs.iter().zip(checked).filter(|(_, checked)| **checked) {
-        if Path::new(&tab.cwd).is_dir() {
-            let terminal = (tab.terminal.adapter.as_str(), tab.terminal.exe.as_deref());
-            groups.entry(terminal).or_default().push(tab);
-        } else {
-            println!("Not reopened, because its folder is gone: {}", tab.cwd);
-        }
     }
     let adapters = terminals::all();
     let mut opened = 0;
     let mut failure = None;
-    for ((adapter_id, exe), group) in groups {
-        let result = match adapters.iter().find(|adapter| adapter.id() == adapter_id) {
+    for (number, tab) in tabs.iter().enumerate() {
+        if number > 0 {
+            std::thread::sleep(PAUSE);
+        }
+        if !Path::new(&tab.cwd).is_dir() {
+            println!("Not reopened, because its folder is gone: {}", tab.cwd);
+            continue;
+        }
+        println!(
+            "Reopening {} of {}: {}",
+            number + 1,
+            tabs.len(),
+            folder_name(&tab.cwd)
+        );
+        let id = tab.terminal.adapter.as_str();
+        let result = match adapters.iter().find(|adapter| adapter.id() == id) {
             Some(adapter) => {
-                let to_open: Vec<TabToOpen> = group.iter().map(|tab| tab_to_open(tab)).collect();
-                adapter.reopen(exe.map(Path::new), &to_open)
+                let exe = tab.terminal.exe.as_deref().map(Path::new);
+                adapter.reopen(exe, &[tab_to_open(tab)])
             }
             None => Err(anyhow::anyhow!(
-                "this version of kaeru doesn't know the terminal {adapter_id}"
+                "this version of kaeru doesn't know the terminal {id}"
             )),
         };
         match result {
-            Ok(()) => opened += group.len(),
+            Ok(()) => opened += 1,
             Err(error) => {
-                for &index in group.iter().flat_map(|tab| &tab.notes) {
+                for &index in &tab.notes {
                     let _ = store.save(&waiting[index].note);
                 }
                 failure.get_or_insert(error);
@@ -118,11 +184,7 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[Tab], checked: &[bool])
     if opened > 0 {
         println!("Reopened {}.", count(opened));
     }
-    let forgotten = checked.iter().filter(|checked| !**checked).count();
-    if forgotten > 0 {
-        println!("Forgot {}.", count(forgotten));
-    }
-    failure.map_or(Ok(()), Err)
+    failure.map_or(Ok(opened), Err)
 }
 
 /// Returns what a terminal needs to know to open a tab again.
@@ -361,6 +423,67 @@ mod tests {
         assert_eq!(shell_name(Some("pwsh")), "PowerShell");
         assert_eq!(shell_name(Some("powershell")), "PowerShell");
         assert_eq!(shell_name(Some("bash")), "bash");
+    }
+
+    fn terminal(exe: &str) -> TerminalRef {
+        TerminalRef {
+            adapter: "windows-terminal".into(),
+            process: crate::engine::note::ProcessRef {
+                pid: 1,
+                started_ms: 100,
+            },
+            shape: crate::engine::rules::TerminalShape::Tabs,
+            tab_id: None,
+            profile: None,
+            exe: Some(exe.into()),
+        }
+    }
+
+    fn tab(cwd: &str, started_ms: u64) -> Tab {
+        Tab {
+            notes: Vec::new(),
+            cwd: cwd.into(),
+            shell: None,
+            agent: None,
+            terminal: terminal(r"C:\Apps\WindowsTerminal.exe"),
+            started_ms,
+        }
+    }
+
+    #[test]
+    fn checked_tabs_come_back_in_the_order_they_were_opened() {
+        // As the picker lists them: agent sessions first.
+        let tabs = [
+            tab("agent-opened-third", 3_000),
+            tab("agent-opened-first", 1_000),
+            tab("shell-opened-second", 2_000),
+            tab("shell-unchecked", 500),
+        ];
+        let order: Vec<&str> = in_opening_order(&tabs, &[true, true, true, false])
+            .iter()
+            .map(|tab| tab.cwd.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "agent-opened-first",
+                "shell-opened-second",
+                "agent-opened-third"
+            ]
+        );
+    }
+
+    #[test]
+    fn tabs_of_another_copy_of_the_terminal_are_elsewhere() {
+        let here = terminal(r"C:\Apps\WindowsTerminal.exe");
+        assert!(same_terminal(
+            &here,
+            &terminal(r"c:\apps\windowsterminal.exe")
+        ));
+        assert!(!same_terminal(
+            &here,
+            &terminal(r"D:\Portable\WindowsTerminal.exe")
+        ));
     }
 
     #[test]

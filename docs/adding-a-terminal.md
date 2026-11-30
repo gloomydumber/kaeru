@@ -10,8 +10,10 @@ contract. In short, an adapter answers five questions:
 2. What is my shape? `shape` is `Tabs` if one app process hosts many tabs, or `SingleWindow` if
    each window is its own process with one shell.
 3. How do I open tabs? `reopen` gets the tabs to open (title, folder, profile, shell, and what
-   to run in it) and opens them, in one window when possible. It also gets the terminal's
-   executable from the notes, so that the tabs come back in the same copy of the terminal.
+   to run in it) and opens them, in one window when possible, each after the tabs already there.
+   It also gets the terminal's executable from the notes, so that the tabs come back in the same
+   copy of the terminal. kaeru calls it once per tab, in the order the tabs were first opened,
+   with a pause between, so that many tabs don't load the computer all at once.
 4. Does a tab keep its id when I restore my own session? `tab_id` returns that id. It is
    optional.
 5. Which of my profiles does this tab use? `profile` returns it, for terminals that have
@@ -48,17 +50,22 @@ contract. In short, an adapter answers five questions:
 - Opening tabs from outside: a command-line tool, a URI scheme, AppleScript, D-Bus, or a config
   file. Can it open several tabs in one window, and run a command in the new tab?
 - Session restore: does the terminal reopen its own tabs, and does a restored tab keep an id?
+- Tab order: can another program read where each tab is? kaeru brings tabs back in the order
+  they were first opened, because Windows Terminal can't tell it, so a tab that the user moved
+  comes back where it was first opened. A terminal that reports tab positions would let kaeru
+  restore moved tabs too. Write what you find in the table, for every terminal, so that kaeru
+  can use the best that each terminal offers.
 - Permissions: macOS asks the user to allow controlling other apps (Automation) the first time.
 
 ## What we know about each terminal
 
 A row marked (verify) comes from documentation and hasn't been checked on a real machine yet.
 
-| Terminal | OS | Shape | Process to look for | Hints in the shell | Opening tabs |
-|---|---|---|---|---|---|
-| Windows Terminal | Windows | tabs; all windows in one process | `WindowsTerminal.exe`, the parent of each tab's shell | `WT_SESSION`, `WT_PROFILE_ID` | `wt.exe -w 0 new-tab -p <profile> -d <dir> <command>`. A portable copy has its own `wt.exe` next to `WindowsTerminal.exe` |
-| Git Bash (mintty) (verify) | Windows | single window | `mintty.exe` | `MSYSTEM` | start `mintty.exe` with bash and a command |
-| Warp (verify) | Windows, macOS, Linux | tabs | `warp.exe` or `Warp` | `TERM_PROGRAM=WarpTerminal` | launch configurations (YAML) opened through a `warp://` URI |
-| Terminal (verify) | macOS | tabs; keeps running after the last window closes | `Terminal`; shells start through `login` | `TERM_PROGRAM=Apple_Terminal`, `TERM_SESSION_ID` | AppleScript `do script` |
-| iTerm2 (verify) | macOS | tabs; may keep shells in a separate server process | `iTerm2`, `iTermServer-*` | `TERM_PROGRAM=iTerm.app`, `ITERM_SESSION_ID` | AppleScript `create tab with default profile`, then `write text` |
-| Ghostty (verify) | macOS, Linux | tabs | `ghostty` | `TERM_PROGRAM=ghostty` | command-line tool, or `open -na Ghostty --args ...` on macOS |
+| Terminal | OS | Shape | Process to look for | Hints in the shell | Opening tabs | Tab positions |
+|---|---|---|---|---|---|---|
+| Windows Terminal | Windows | tabs; all windows in one process | `WindowsTerminal.exe`, the parent of each tab's shell | `WT_SESSION`, `WT_PROFILE_ID` | `wt.exe -w 0 new-tab -p <profile> -d <dir> <command>`. A portable copy has its own `wt.exe` next to `WindowsTerminal.exe` | not readable by other programs, so tabs come back in the order they were opened |
+| Git Bash (mintty) (verify) | Windows | single window | `mintty.exe` | `MSYSTEM` | start `mintty.exe` with bash and a command | no tabs; each window stands alone |
+| Warp (verify) | Windows, macOS, Linux | tabs | `warp.exe` or `Warp` | `TERM_PROGRAM=WarpTerminal` | launch configurations (YAML) opened through a `warp://` URI | no public interface found |
+| Terminal (verify) | macOS | tabs; keeps running after the last window closes | `Terminal`; shells start through `login` | `TERM_PROGRAM=Apple_Terminal`, `TERM_SESSION_ID` | AppleScript `do script` | likely readable through AppleScript |
+| iTerm2 (verify) | macOS | tabs; may keep shells in a separate server process | `iTerm2`, `iTermServer-*` | `TERM_PROGRAM=iTerm.app`, `ITERM_SESSION_ID` | AppleScript `create tab with default profile`, then `write text` | likely readable through AppleScript |
+| Ghostty (verify) | macOS, Linux | tabs | `ghostty` | `TERM_PROGRAM=ghostty` | command-line tool, or `open -na Ghostty --args ...` on macOS | unknown |

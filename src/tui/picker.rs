@@ -203,11 +203,16 @@ impl Picker {
         ];
         let texts = columns(&self.entries);
         for (title, agent) in [("Agent sessions", true), ("Shells", false)] {
-            if !self.entries.iter().any(|entry| entry.agent == agent) {
+            let count = self
+                .entries
+                .iter()
+                .filter(|entry| entry.agent == agent)
+                .count();
+            if count == 0 {
                 continue;
             }
             let bold = Style::new().add_modifier(Modifier::BOLD);
-            lines.push(Line::styled(format!("  {title}"), bold));
+            lines.push(Line::styled(format!("  {title} ({count})"), bold));
             for (index, entry) in self.entries.iter().enumerate() {
                 if entry.agent == agent {
                     let under_cursor = index == self.cursor;
@@ -218,9 +223,15 @@ impl Picker {
         lines.push(Line::default());
         lines.push(self.done_text());
         lines.push(Line::default());
+        // The label says what a does next, as it flips every box one way.
+        let all = if self.checked.iter().all(|checked| *checked) {
+            "clear all"
+        } else {
+            "check all"
+        };
         lines.push(self.keys(&[
             ("space", "check"),
-            ("a", "all"),
+            ("a", all),
             ("d", "done"),
             ("esc", "later"),
             ("o", "options"),
@@ -491,6 +502,21 @@ mod tests {
     }
 
     #[test]
+    fn the_all_key_says_what_it_does_next() {
+        let keys = |picker: &Picker| picker.tab_lines().last().unwrap().to_string();
+        let mut picker = picker();
+        assert!(keys(&picker).contains("<a> clear all"));
+        picker.press(key(KeyCode::Char('a')));
+        assert!(keys(&picker).contains("<a> check all"));
+        picker.press(key(KeyCode::Up));
+        picker.press(key(KeyCode::Char(' ')));
+        assert!(
+            keys(&picker).contains("<a> check all"),
+            "some are still unchecked"
+        );
+    }
+
+    #[test]
     fn the_cursor_stays_between_the_first_tab_and_the_done_line() {
         let mut picker = picker();
         for _ in 0..5 {
@@ -578,15 +604,15 @@ mod tests {
     }
 
     #[test]
-    fn the_list_has_a_section_for_each_kind_of_tab() {
+    fn the_list_has_a_section_for_each_kind_of_tab_with_its_count() {
         let text: Vec<String> = picker()
             .tab_lines()
             .iter()
             .map(|line| line.to_string())
             .collect();
         assert!(text[0].contains("3 tabs were open"));
-        assert!(text.iter().any(|line| line == "  Agent sessions"));
-        assert!(text.iter().any(|line| line == "  Shells"));
+        assert!(text.iter().any(|line| line == "  Agent sessions (1)"));
+        assert!(text.iter().any(|line| line == "  Shells (2)"));
         let only_shells = Picker::new(vec![entry("web-ui", false)], Config::default());
         let text: Vec<String> = only_shells
             .tab_lines()
@@ -594,7 +620,7 @@ mod tests {
             .map(|line| line.to_string())
             .collect();
         assert!(text[0].contains("1 tab was open"));
-        assert!(!text.iter().any(|line| line == "  Agent sessions"));
+        assert!(!text.iter().any(|line| line.starts_with("  Agent sessions")));
     }
 
     #[test]

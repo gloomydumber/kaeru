@@ -286,6 +286,20 @@ Before the tabs start, kaeru deletes the waiting notes, so that the new tabs don
 them again, and it writes back the notes of tabs that couldn't be opened. A session that never
 got a message has no conversation file, so its tab starts the agent fresh.
 
+The tabs come back one at a time, a second apart, because every tab starts a shell and maybe an
+agent, and starting them all at once can load a slower computer heavily. They come back in the
+order they were first opened, by the start time of each tab's shell, or of its agent when the
+shell has no note. That order is a guess at their places, not a record: Windows Terminal doesn't
+tell other programs where a tab is, so a tab that the user moved comes back where it was first
+opened, and tabs that one command opened together may come back in either order. A terminal
+that can report its tabs' places could restore them exactly, which is why
+[adding a terminal](adding-a-terminal.md) asks about it for each terminal.
+
+When the snippet shows the picker by itself, in a new tab, it sets `KAERU_NEW_TAB` for `kaeru`.
+If every chosen tab then comes back in the same copy of the terminal as that tab, `kaeru` exits
+with code 4, and the snippet closes the tab, which would otherwise be one tab more than there
+were. A tab where the user ran `kaeru` stays open.
+
 The picker's options say which kinds of tabs are offered, whether the first new tab asks, and
 what closing a single-window terminal means. They are kept in `config.toml`, in the OS's folder
 for app config, such as `%APPDATA%\kaeru\config.toml` on Windows, or in the state folder when

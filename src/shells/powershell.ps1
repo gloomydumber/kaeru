@@ -36,7 +36,14 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and
                         Select-Object -First 1
                     $start = [System.Diagnostics.ProcessStartInfo]::new($kaeru.Source)
                     $start.UseShellExecute = $false
-                    [System.Diagnostics.Process]::Start($start).WaitForExit()
+                    $start.EnvironmentVariables['KAERU_NEW_TAB'] = '1'
+                    $picker = [System.Diagnostics.Process]::Start($start)
+                    $picker.WaitForExit()
+                    # Exit code 4: every tab came back in this window, so this
+                    # new tab, which only showed the picker, is one too many.
+                    if ($picker.ExitCode -eq 4) {
+                        [System.Environment]::Exit(0)
+                    }
                 } catch {
                 }
             }
