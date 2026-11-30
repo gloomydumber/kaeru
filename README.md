@@ -28,8 +28,9 @@ Code or Codex, comes back with the same conversation.
 The name is Japanese. kaeru can be written 帰る, "to go home", 返る, "to return to how it was",
 or 蛙, "frog". In Japan, a frog charm is a wish for a safe return.
 
-**Status:** kaeru is in early development. Its first version works on Windows, in Windows
-Terminal with PowerShell, and the [roadmap](#roadmap) shows what comes next.
+**Status:** kaeru is in early development. It works on Windows: in Windows Terminal with
+PowerShell or Git Bash, and in Git Bash's own windows. The [roadmap](#roadmap) shows what comes
+next.
 
 ## How it works
 
@@ -69,11 +70,17 @@ A tab you closed yourself is not offered again. kaeru only brings back tabs that
 together with their whole terminal, for example when the terminal crashed or the computer
 restarted.
 
+Git Bash's own windows (mintty) have no tabs: each window is a terminal of its own. So by
+default, kaeru brings them back after a restart or sign-out, and forgets a window that you
+closed. The options can make it offer closed windows too. Each one comes back as a window in
+its folder, and the list shows in the first new Git Bash window.
+
 The details are in [docs/architecture.md](docs/architecture.md).
 
 ## Install
 
-kaeru works on Windows, in Windows Terminal with PowerShell, so far.
+kaeru works on Windows so far: in Windows Terminal with PowerShell or Git Bash, and in Git
+Bash's own windows.
 
 1. Install kaeru. In PowerShell, run:
 
@@ -93,8 +100,8 @@ kaeru works on Windows, in Windows Terminal with PowerShell, so far.
    - Download the zip from the release page, and put `kaeru.exe` in any folder on your PATH.
 2. Run `kaeru install`. To learn about your tabs, kaeru needs two things, and it asks before it
    adds each one:
-   - a line in your PowerShell profile, which tells kaeru about each new tab and keeps track of
-     its folder;
+   - a line in your PowerShell profile, and in Git Bash's `~/.bashrc` when you have Git Bash,
+     which tells kaeru about each new tab and keeps track of its folder;
    - a `SessionStart` hook for each agent you use, Claude Code and Codex, which tells kaeru
      which conversation runs in which tab. It keeps a copy of each agent's file as it was.
 
@@ -129,7 +136,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 |---|---|---|
 | M0 | Foundation: project layout, docs and CI | done |
 | M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | done |
-| M2 | Git Bash (mintty) and bash | in progress |
+| M2 | Git Bash (mintty) and bash | done |
 | M3 | Warp | planned |
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | planned |
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | planned |

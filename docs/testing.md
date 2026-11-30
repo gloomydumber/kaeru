@@ -53,3 +53,24 @@ the one you work in.
 Run the checklist twice for Codex: once with the `codex-no-daemon` option on, which you turn on
 in `kaeru install`, and once with `codex-no-daemon = false` in kaeru's `config.toml`. In the
 first run, C runs in its tab; in the second, Codex's shared background server runs it.
+
+### Git Bash
+
+Git Bash runs in Windows Terminal, with Git Bash's profile, and in its own windows (mintty). Test
+both, in the test copy of Windows Terminal and in Git Bash windows that you open from the Start
+menu.
+
+1. Run `kaeru install`, and let it add its line to `~/.bashrc`. Open a new Git Bash window:
+   `kaeru doctor` reports no problems there, and says that the window is tracked.
+2. In the test terminal, open two Git Bash tabs: E in some folder, and F with Claude Code in
+   another folder, with one message sent. Close the test terminal, and open it again with a Git
+   Bash tab. The picker lists E and F; press Enter. E comes back in its folder, and F comes back
+   with `claude --resume`. After you quit Claude Code in F, the tab is a bash to type in.
+3. Open two Git Bash windows, G in some folder and H with Claude Code in another folder. In
+   kaeru's options (`o` in the picker, or `single-window-close = "offer"` in `config.toml`),
+   choose to offer closed single windows. Close both windows, and open a new Git Bash window.
+   The picker shows in it, through `winpty`; press Enter. G and H come back as Git Bash windows,
+   with Git Bash's icon, H with `claude --resume`, and the window that showed the picker closes.
+4. Run a command that fails, such as `false`, in a tab with a prompt theme that shows failures,
+   such as starship. The prompt shows the failure.
+5. Set the option back, and forget the test tabs as in step 8 above.
