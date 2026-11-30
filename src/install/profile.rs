@@ -1,5 +1,6 @@
-//! PowerShell profiles: where they are, and adding the line that loads
-//! kaeru's snippet, or taking it out again, without touching anything else.
+//! Shell profiles: PowerShell's profiles and Git Bash's `~/.bashrc`, where
+//! they are, and adding the line that loads kaeru's snippet, or taking it
+//! out again, without touching anything else.
 //!
 //! The lines are changed byte by byte, so that a profile keeps its encoding,
 //! whatever code page it was saved in. Only a UTF-16 profile is decoded.
@@ -8,10 +9,13 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-/// The line that loads kaeru's snippet.
+/// The line that loads kaeru's snippet in PowerShell.
 pub const LINE: &str = "Invoke-Expression (& kaeru init powershell | Out-String)";
 
-/// The comment that `kaeru install` puts above the line.
+/// The line that loads kaeru's snippet in bash.
+pub const BASH_LINE: &str = "eval \"$(kaeru init bash)\"";
+
+/// The comment that `kaeru install` puts above the line, in either shell.
 pub const COMMENT: &str =
     "# kaeru brings your tabs back after the terminal closes. `kaeru uninstall` removes this.";
 
@@ -36,41 +40,117 @@ fn check_encoding(profile: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// A PowerShell profile that `kaeru install` sets up.
+/// The shell that a profile belongs to, which decides kaeru's line in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A PowerShell profile, with Windows line endings.
+    PowerShell,
+    /// A bash rc file, with Unix line endings, which bash needs.
+    Bash,
+}
+
+impl Kind {
+    /// Returns the line that loads kaeru's snippet.
+    pub fn line(self) -> &'static str {
+        match self {
+            Kind::PowerShell => LINE,
+            Kind::Bash => BASH_LINE,
+        }
+    }
+
+    /// Returns the line ending that kaeru writes.
+    fn newline(self) -> &'static str {
+        match self {
+            Kind::PowerShell => "\r\n",
+            Kind::Bash => "\n",
+        }
+    }
+}
+
+/// A shell profile that `kaeru install` sets up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
-    /// The PowerShell it belongs to, as `kaeru install` names it.
+    /// The shell it belongs to, as `kaeru install` names it.
     pub shell: &'static str,
     /// The profile's path.
     pub path: PathBuf,
+    /// Which shell's line goes in it.
+    pub kind: Kind,
 }
 
 /// Returns the profiles that `kaeru install` sets up: the current user's
 /// console profile of Windows PowerShell, and of PowerShell 7 when that is
-/// installed. Both are in the Documents folder, wherever Windows keeps it,
-/// which is where PowerShell's `$PROFILE` points.
+/// installed, and `~/.bashrc` when Git Bash is installed. The PowerShell
+/// profiles are in the Documents folder, wherever Windows keeps it, which is
+/// where PowerShell's `$PROFILE` points.
 pub fn profiles() -> Vec<Profile> {
     if !cfg!(windows) {
         return Vec::new();
     }
-    let Some(documents) = dirs::document_dir() else {
-        return Vec::new();
-    };
-    let mut found = vec![Profile {
-        shell: "Windows PowerShell",
-        path: documents
-            .join("WindowsPowerShell")
-            .join("Microsoft.PowerShell_profile.ps1"),
-    }];
-    if super::on_path("pwsh.exe").is_some() {
+    let mut found = Vec::new();
+    if let Some(documents) = dirs::document_dir() {
         found.push(Profile {
-            shell: "PowerShell 7",
+            shell: "Windows PowerShell",
             path: documents
-                .join("PowerShell")
+                .join("WindowsPowerShell")
                 .join("Microsoft.PowerShell_profile.ps1"),
+            kind: Kind::PowerShell,
+        });
+        if super::on_path("pwsh.exe").is_some() {
+            found.push(Profile {
+                shell: "PowerShell 7",
+                path: documents
+                    .join("PowerShell")
+                    .join("Microsoft.PowerShell_profile.ps1"),
+                kind: Kind::PowerShell,
+            });
+        }
+    }
+    if git_bash_is_installed()
+        && let Some(home) = bash_home()
+    {
+        found.push(Profile {
+            shell: "Git Bash",
+            path: home.join(".bashrc"),
+            kind: Kind::Bash,
         });
     }
     found
+}
+
+/// Returns the home folder that Git Bash uses: `HOME` when it is set to a
+/// Windows path, and the user's folder otherwise.
+pub fn bash_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+        .or_else(dirs::home_dir)
+}
+
+/// Returns whether Git for Windows, with Git Bash, is installed: next to the
+/// `git.exe` on the PATH, or in its default folder.
+fn git_bash_is_installed() -> bool {
+    let near_git = super::on_path("git.exe").is_some_and(|git| {
+        git.ancestors()
+            .skip(1)
+            .take(3)
+            .any(|folder| folder.join("git-bash.exe").is_file())
+    });
+    let default = std::env::var_os("ProgramFiles")
+        .map(PathBuf::from)
+        .is_some_and(|programs| programs.join("Git").join("git-bash.exe").is_file());
+    near_git || default
+}
+
+/// Returns whether a `~/.bash_profile` reads `~/.bashrc`. Git Bash starts
+/// bash as a login shell, which reads `~/.bash_profile` and not `~/.bashrc`,
+/// so kaeru's line in `~/.bashrc` runs only when the first reads the second.
+/// Git Bash writes such a `~/.bash_profile` when there is none.
+pub fn reads_bashrc(bash_profile: &str) -> bool {
+    bash_profile.lines().any(|line| {
+        let line = line.trim();
+        !line.starts_with('#') && line.contains(".bashrc")
+    })
 }
 
 /// Returns whether a profile loads kaeru.
@@ -78,8 +158,10 @@ pub fn profiles() -> Vec<Profile> {
 /// # Errors
 ///
 /// Fails for a UTF-16 profile that isn't valid UTF-16.
-pub fn has_line(profile: &[u8]) -> Result<bool> {
-    Ok(lines(profile)?.iter().any(|line| line.trim() == LINE))
+pub fn has_line(profile: &[u8], kind: Kind) -> Result<bool> {
+    Ok(lines(profile)?
+        .iter()
+        .any(|line| line.trim() == kind.line()))
 }
 
 /// Returns the profile with kaeru's comment and line added at its end.
@@ -87,20 +169,21 @@ pub fn has_line(profile: &[u8]) -> Result<bool> {
 /// # Errors
 ///
 /// Fails for a UTF-16 profile that isn't valid UTF-16.
-pub fn add_line(profile: &[u8]) -> Result<Vec<u8>> {
+pub fn add_line(profile: &[u8], kind: Kind) -> Result<Vec<u8>> {
     check_encoding(profile)?;
-    let added = format!("{COMMENT}\r\n{LINE}\r\n");
+    let newline = kind.newline();
+    let added = format!("{COMMENT}{newline}{}{newline}", kind.line());
     if profile.starts_with(&UTF16_BOM) {
         let mut text = utf16(profile)?;
         if !text.is_empty() && !text.ends_with('\n') {
-            text.push_str("\r\n");
+            text.push_str(newline);
         }
         text.push_str(&added);
         return Ok(to_utf16(&text));
     }
     let mut bytes = profile.to_vec();
     if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-        bytes.extend_from_slice(b"\r\n");
+        bytes.extend_from_slice(newline.as_bytes());
     }
     bytes.extend_from_slice(added.as_bytes());
     Ok(bytes)
@@ -111,11 +194,11 @@ pub fn add_line(profile: &[u8]) -> Result<Vec<u8>> {
 /// # Errors
 ///
 /// Fails for a UTF-16 profile that isn't valid UTF-16.
-pub fn remove_line(profile: &[u8]) -> Result<Vec<u8>> {
+pub fn remove_line(profile: &[u8], kind: Kind) -> Result<Vec<u8>> {
     check_encoding(profile)?;
     let ours = |line: &str| {
         let line = line.trim();
-        line == LINE || line == COMMENT
+        line == kind.line() || line == COMMENT
     };
     if profile.starts_with(&UTF16_BOM) {
         let text = utf16(profile)?;
@@ -181,25 +264,25 @@ mod tests {
     #[test]
     fn the_line_goes_at_the_end_of_a_profile() {
         let profile = b"Set-Alias ll Get-ChildItem";
-        let added = add_line(profile).unwrap();
+        let added = add_line(profile, Kind::PowerShell).unwrap();
         let text = String::from_utf8(added.clone()).unwrap();
         assert!(text.starts_with("Set-Alias ll Get-ChildItem\r\n# kaeru"));
         assert!(text.ends_with(&format!("{LINE}\r\n")));
-        assert!(has_line(&added).unwrap());
-        assert!(!has_line(profile).unwrap());
+        assert!(has_line(&added, Kind::PowerShell).unwrap());
+        assert!(!has_line(profile, Kind::PowerShell).unwrap());
     }
 
     #[test]
     fn an_empty_profile_gets_only_kaeru_s_lines() {
-        let added = add_line(b"").unwrap();
+        let added = add_line(b"", Kind::PowerShell).unwrap();
         assert_eq!(added, format!("{COMMENT}\r\n{LINE}\r\n").into_bytes());
     }
 
     #[test]
     fn removing_the_line_leaves_the_rest_as_it_was() {
         let profile = b"Set-Alias ll Get-ChildItem\r\n";
-        let added = add_line(profile).unwrap();
-        assert_eq!(remove_line(&added).unwrap(), profile);
+        let added = add_line(profile, Kind::PowerShell).unwrap();
+        assert_eq!(remove_line(&added, Kind::PowerShell).unwrap(), profile);
     }
 
     #[test]
@@ -207,34 +290,57 @@ mod tests {
         // "# " followed by bytes that aren't UTF-8, as a profile saved in a
         // Korean code page has.
         let profile = [b'#', b' ', 0xC7, 0xD1, 0xB1, 0xDB, b'\r', b'\n'];
-        let added = add_line(&profile).unwrap();
+        let added = add_line(&profile, Kind::PowerShell).unwrap();
         assert!(added.starts_with(&profile));
-        assert!(has_line(&added).unwrap());
-        assert_eq!(remove_line(&added).unwrap(), profile);
+        assert!(has_line(&added, Kind::PowerShell).unwrap());
+        assert_eq!(remove_line(&added, Kind::PowerShell).unwrap(), profile);
     }
 
     #[test]
     fn a_utf16_profile_stays_utf16() {
         let profile = to_utf16("Set-Alias ll Get-ChildItem\r\n");
-        let added = add_line(&profile).unwrap();
+        let added = add_line(&profile, Kind::PowerShell).unwrap();
         assert!(added.starts_with(&UTF16_BOM));
-        assert!(has_line(&added).unwrap());
-        assert_eq!(remove_line(&added).unwrap(), profile);
+        assert!(has_line(&added, Kind::PowerShell).unwrap());
+        assert_eq!(remove_line(&added, Kind::PowerShell).unwrap(), profile);
     }
 
     #[test]
     fn a_utf8_mark_doesnt_hide_kaeru_s_first_line() {
         // kaeru's lines were all the profile had, and an editor then saved
         // it with a byte order mark in front.
-        let added = [&UTF8_BOM[..], &add_line(b"").unwrap()].concat();
-        assert!(has_line(&added).unwrap());
-        assert_eq!(remove_line(&added).unwrap(), UTF8_BOM);
+        let added = [&UTF8_BOM[..], &add_line(b"", Kind::PowerShell).unwrap()].concat();
+        assert!(has_line(&added, Kind::PowerShell).unwrap());
+        assert_eq!(remove_line(&added, Kind::PowerShell).unwrap(), UTF8_BOM);
+    }
+
+    #[test]
+    fn a_bashrc_gets_bash_s_line_with_unix_line_endings() {
+        let bashrc = b"alias ll='ls -l'";
+        let added = add_line(bashrc, Kind::Bash).unwrap();
+        let text = String::from_utf8(added.clone()).unwrap();
+        assert_eq!(text, format!("alias ll='ls -l'\n{COMMENT}\n{BASH_LINE}\n"));
+        assert!(has_line(&added, Kind::Bash).unwrap());
+        assert!(!has_line(&added, Kind::PowerShell).unwrap());
+        assert_eq!(
+            remove_line(&added, Kind::Bash).unwrap(),
+            b"alias ll='ls -l'\n"
+        );
+    }
+
+    #[test]
+    fn a_bash_profile_that_reads_bashrc_is_recognized() {
+        assert!(reads_bashrc("test -f ~/.bashrc && . ~/.bashrc\n"));
+        assert!(reads_bashrc(
+            "if [ -f \"$HOME/.bashrc\" ]; then\n  source \"$HOME/.bashrc\"\nfi\n"
+        ));
+        assert!(!reads_bashrc("# . ~/.bashrc\nexport EDITOR=vim\n"));
     }
 
     #[test]
     fn a_utf16_big_endian_profile_is_left_alone() {
         let profile = [&UTF16_BE_BOM[..], &[0x00, 0x23]].concat();
-        assert!(add_line(&profile).is_err());
-        assert!(remove_line(&profile).is_err());
+        assert!(add_line(&profile, Kind::PowerShell).is_err());
+        assert!(remove_line(&profile, Kind::PowerShell).is_err());
     }
 }

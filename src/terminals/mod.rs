@@ -165,10 +165,10 @@ pub fn tab_of(
 }
 
 /// Returns where the tab is in a lineage, as [`tab_of`] does, or else the
-/// nearest process after the first that has a note in `shells`, with that
-/// note's terminal. The lineage doesn't always reach the terminal: Windows
-/// doesn't know the parent of a shell that mintty started, so the lineage of
-/// a program started in that shell ends at the shell.
+/// nearest process that has a note in `shells`, with that note's terminal.
+/// The lineage doesn't always reach the terminal: Windows doesn't know the
+/// parent of a shell that mintty started, so the lineage of a program
+/// started in that shell ends at the shell.
 pub fn tab_or_noted(
     adapters: &[Box<dyn TerminalAdapter>],
     env: &Env,
@@ -176,15 +176,11 @@ pub fn tab_or_noted(
     shells: &[ShellNote],
 ) -> Option<(usize, TerminalRef)> {
     tab_of(adapters, env, lineage).or_else(|| {
-        lineage
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find_map(|(index, process)| {
-                let process = process.to_ref()?;
-                let shell = shells.iter().find(|shell| shell.process == process)?;
-                Some((index, shell.terminal.clone()?))
-            })
+        lineage.iter().enumerate().find_map(|(index, process)| {
+            let process = process.to_ref()?;
+            let shell = shells.iter().find(|shell| shell.process == process)?;
+            Some((index, shell.terminal.clone()?))
+        })
     })
 }
 

@@ -101,8 +101,8 @@ The picker and its options screen (`picker.rs`), reopening the tabs that the use
 
 ### `src/install/`
 
-`kaeru install` and `kaeru uninstall`, with the PowerShell profiles (`profile.rs`) and the
-agents' hook files (`hooks.rs`), and `kaeru doctor` (`doctor.rs`).
+`kaeru install` and `kaeru uninstall`, with the shell profiles, PowerShell's and Git Bash's
+(`profile.rs`), and the agents' hook files (`hooks.rs`), and `kaeru doctor` (`doctor.rs`).
 
 ### `tests/`
 
@@ -393,6 +393,13 @@ because those tabs would never come back. The same file holds `codex-no-daemon`,
   adds a comment and the line `Invoke-Expression (& kaeru init powershell | Out-String)` at the
   end. It changes the file byte by byte, so that a profile saved in any code page keeps its
   encoding, and it decodes only a UTF-16 profile.
+- Git Bash's `~/.bashrc`, when Git for Windows is installed, next to the `git.exe` on the PATH
+  or in its default folder. `~` is `HOME` when it is set, as Git Bash takes it, and the user's
+  folder otherwise. kaeru adds the same comment and the line `eval "$(kaeru init bash)"`, with
+  Unix line endings, which bash needs. Git Bash starts bash as a login shell, which reads
+  `~/.bash_profile` and not `~/.bashrc`, so kaeru checks that `~/.bash_profile` reads
+  `~/.bashrc`, and says what to add when it doesn't. Git Bash writes such a `~/.bash_profile`
+  itself when there is none.
 - Agents' hook files: Claude Code's `settings.json` in its config folder (`CLAUDE_CONFIG_DIR`, or
   `~/.claude`), and Codex's `hooks.json` in its home folder (`CODEX_HOME`, or `~/.codex`). kaeru
   adds a `SessionStart` hook that runs `kaeru hook claude` or `kaeru hook codex`, keeps the
@@ -407,7 +414,8 @@ because those tabs would never come back. The same file holds `codex-no-daemon`,
 
 `kaeru doctor` checks all of this: kaeru on the PATH, the profile lines, whether the tab it runs
 in is tracked, the hooks, how kaeru finds the tabs of Codex sessions, and the last problems in
-the log. It also warns when Windows Terminal
+the log. To find its own tab in Git Bash, it skips the forked copies of bash between itself and
+the shell, which have the same command line as the shell (`procs::without_forks`). It also warns when Windows Terminal
 reopens its own tabs, because those tabs would come back twice. It exits with 1 when something
 needs fixing.
 

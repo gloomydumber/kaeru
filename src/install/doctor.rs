@@ -7,9 +7,13 @@ use std::process::ExitCode;
 use anyhow::Result;
 
 use super::read_or_empty;
-use super::{CODEX_HOOK, codex_config_with_hooks, hook_files, hooks, on_path, profile, read_json};
-use crate::procs::ProcessTable;
+use super::{
+    CODEX_HOOK, bash_profile_problem, codex_config_with_hooks, hook_files, hooks, on_path, profile,
+    read_json,
+};
+use crate::engine::note::{Note, ShellNote};
 use crate::procs::system::SystemTable;
+use crate::procs::{self, ProcessTable};
 use crate::store::Store;
 use crate::terminals::{self, Env};
 
@@ -55,9 +59,13 @@ pub fn doctor() -> Result<ExitCode> {
             .problem("kaeru isn't on the PATH, so the profile line and the hooks can't run it."),
     }
     for profile in profile::profiles() {
-        let loads = read_or_empty(&profile.path).and_then(|bytes| profile::has_line(&bytes));
+        let loads =
+            read_or_empty(&profile.path).and_then(|bytes| profile::has_line(&bytes, profile.kind));
         match loads {
-            Ok(true) => report.ok(&format!("The {} profile loads kaeru.", profile.shell)),
+            Ok(true) => match bash_profile_problem(&profile) {
+                Some(problem) => report.problem(&problem),
+                None => report.ok(&format!("The {} profile loads kaeru.", profile.shell)),
+            },
             Ok(false) => report.problem(&format!(
                 "The {} profile doesn't load kaeru. Run kaeru install.",
                 profile.shell
@@ -96,9 +104,18 @@ fn check_this_tab(report: &mut Report, store: &Store) {
     let Some(shell) = table.get(std::process::id()).and_then(|me| me.parent) else {
         return;
     };
-    let lineage = table.lineage(shell);
+    let full = table.lineage(shell);
+    let lineage = procs::without_forks(&full);
     let env: Env = std::env::vars().collect();
-    match terminals::tab_of(&terminals::all(), &env, &lineage) {
+    let shells: Vec<ShellNote> = store
+        .notes()
+        .into_iter()
+        .filter_map(|stored| match stored.note {
+            Note::Shell(shell) => Some(shell),
+            Note::Agent(_) => None,
+        })
+        .collect();
+    match terminals::tab_or_noted(&terminals::all(), &env, lineage, &shells) {
         Some((0, terminal)) => {
             let name = terminals::name_of(&terminal.adapter);
             let process = lineage.first().and_then(|shell| shell.to_ref());
@@ -130,6 +147,17 @@ fn check_this_tab(report: &mut Report, store: &Store) {
         }
         Some(_) => report
             .note("This shell runs inside another program in a tab, which kaeru tracks instead."),
+        // Windows doesn't know the parent of a mintty window's bash, so an
+        // untracked one looks like a shell outside any terminal.
+        None if env
+            .get("TERM_PROGRAM")
+            .is_some_and(|program| program == "mintty") =>
+        {
+            report.problem(
+                "This mintty window isn't tracked, because its shell didn't load kaeru. Open a \
+                 new window after kaeru install.",
+            )
+        }
         None => report.note(
             "This shell isn't a tab of a terminal that kaeru knows, so kaeru doesn't track it.",
         ),

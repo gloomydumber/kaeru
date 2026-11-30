@@ -1,5 +1,5 @@
 //! `kaeru install`, `kaeru uninstall` and `kaeru doctor`: the line in the
-//! PowerShell profiles and the agents' hooks. These files aren't kaeru's, so
+//! shell profiles and the agents' hooks. These files aren't kaeru's, so
 //! kaeru asks before it changes each one, and `kaeru uninstall` takes out
 //! exactly what `kaeru install` put in.
 
@@ -74,9 +74,9 @@ fn hook_files() -> Vec<HookFile> {
     files
 }
 
-/// Sets kaeru up, for `kaeru install`: the line in each PowerShell profile,
-/// and a hook for each agent. It starts with kaeru's frog, and asks before
-/// each change.
+/// Sets kaeru up, for `kaeru install`: the line in each PowerShell profile
+/// and in Git Bash's `~/.bashrc`, and a hook for each agent. It starts with
+/// kaeru's frog, and asks before each change.
 ///
 /// # Errors
 ///
@@ -159,14 +159,14 @@ pub fn uninstall() -> Result<()> {
     require_terminal("kaeru uninstall")?;
     for profile in profile::profiles() {
         let bytes = read_or_empty(&profile.path)?;
-        if profile::has_line(&bytes)?
+        if profile::has_line(&bytes, profile.kind)?
             && ask(&format!(
                 "Remove kaeru's lines from the {} profile, {}?",
                 profile.shell,
                 profile.path.display()
             ))?
         {
-            write_file(&profile.path, &profile::remove_line(&bytes)?)?;
+            write_file(&profile.path, &profile::remove_line(&bytes, profile.kind)?)?;
             println!("Removed.");
         }
     }
@@ -205,25 +205,47 @@ pub fn uninstall() -> Result<()> {
     Ok(())
 }
 
-/// Adds kaeru's lines to a PowerShell profile, after asking.
+/// Adds kaeru's lines to a shell profile, after asking.
 fn install_profile(profile: &Profile) -> Result<()> {
     let bytes = read_or_empty(&profile.path)?;
-    if profile::has_line(&bytes)? {
+    if profile::has_line(&bytes, profile.kind)? {
         println!("The {} profile loads kaeru already.", profile.shell);
-        return Ok(());
+    } else {
+        println!(
+            "\nkaeru adds these lines to the end of the {} profile, {}:\n    {}\n    {}",
+            profile.shell,
+            profile.path.display(),
+            profile::COMMENT,
+            profile.kind.line()
+        );
+        if ask("Add them?")? {
+            write_file(&profile.path, &profile::add_line(&bytes, profile.kind)?)?;
+            println!("Added.");
+        }
     }
-    println!(
-        "\nkaeru adds these lines to the end of the {} profile, {}:\n    {}\n    {}",
-        profile.shell,
-        profile.path.display(),
-        profile::COMMENT,
-        profile::LINE
-    );
-    if ask("Add them?")? {
-        write_file(&profile.path, &profile::add_line(&bytes)?)?;
-        println!("Added.");
+    if let Some(problem) = bash_profile_problem(profile) {
+        println!("{problem}");
     }
     Ok(())
+}
+
+/// Returns what is wrong when Git Bash wouldn't run kaeru's line in
+/// `~/.bashrc`: its `~/.bash_profile`, which login shells read instead,
+/// doesn't read `~/.bashrc`. When there is no `~/.bash_profile`, Git Bash
+/// writes one that does.
+fn bash_profile_problem(profile: &Profile) -> Option<String> {
+    if profile.kind != profile::Kind::Bash {
+        return None;
+    }
+    let bash_profile = profile.path.parent()?.join(".bash_profile");
+    let text = fs::read_to_string(&bash_profile).ok()?;
+    (!profile::reads_bashrc(&text)).then(|| {
+        format!(
+            "{} doesn't read ~/.bashrc, and Git Bash reads only that file, so add this line to \
+             it:\n    test -f ~/.bashrc && . ~/.bashrc",
+            bash_profile.display()
+        )
+    })
 }
 
 /// Adds kaeru's hook to an agent's hook file, after asking, and returns

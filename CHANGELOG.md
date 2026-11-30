@@ -18,6 +18,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   `winpty`, which Git for Windows ships.
 - Agent sessions in bash tabs and Git Bash windows come back too: the tab starts bash, which
   reads your login files, resumes the session in its folder, and stays a bash to type in.
+- `kaeru install` adds kaeru's line to Git Bash's `~/.bashrc` when Git for Windows is
+  installed, and `kaeru uninstall` takes it out. `kaeru doctor` checks it, and that
+  `~/.bash_profile` reads `~/.bashrc`.
 
 ## [0.1.1] - 2026-11-30
 

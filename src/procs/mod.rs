@@ -112,6 +112,24 @@ pub fn with_parent(shell: Vec<ProcInfo>, parent: Vec<ProcInfo>) -> Vec<ProcInfo>
     chain
 }
 
+/// Returns the lineage without the forked copies of a shell at its start.
+/// An MSYS shell, such as Git Bash's bash, starts a program by forking
+/// itself first, so the program's parent is a copy of the shell, with the
+/// same command line, whose parent is the shell itself.
+pub fn without_forks(lineage: &[ProcInfo]) -> &[ProcInfo] {
+    let mut start = 0;
+    while let (Some(process), Some(parent)) = (lineage.get(start), lineage.get(start + 1)) {
+        let forked = process.name == parent.name
+            && process.command_line.is_some()
+            && process.command_line == parent.command_line;
+        if !forked {
+            break;
+        }
+        start += 1;
+    }
+    &lineage[start..]
+}
+
 /// Returns whether the process in a note is still the same running process.
 pub fn liveness(table: &dyn ProcessTable, process: &ProcessRef) -> Liveness {
     match table.get(process.pid) {
@@ -230,6 +248,28 @@ mod tests {
         let chain = with_parent(lineage(&table, 20), lineage(&table, 10));
         let pids: Vec<u32> = chain.iter().map(|process| process.pid).collect();
         assert_eq!(pids, [20, 10, 5]);
+    }
+
+    #[test]
+    fn forked_copies_of_a_shell_are_skipped() {
+        let table = FakeTable::new(&[
+            (30, Some(20), "bash.exe", Some(3_000)),
+            (20, Some(10), "bash.exe", Some(2_000)),
+            (10, None, "mintty.exe", Some(1_000)),
+        ])
+        .with_command_line(30, "bash.exe -i -l")
+        .with_command_line(20, "bash.exe -i -l");
+        let chain = lineage(&table, 30);
+        assert_eq!(without_forks(&chain)[0].pid, 20);
+        // A bash started inside a bash has a command line of its own.
+        let table = FakeTable::new(&[
+            (30, Some(20), "bash.exe", Some(3_000)),
+            (20, None, "bash.exe", Some(2_000)),
+        ])
+        .with_command_line(30, "bash")
+        .with_command_line(20, "bash.exe -i -l");
+        let chain = lineage(&table, 30);
+        assert_eq!(without_forks(&chain)[0].pid, 30);
     }
 
     #[test]
