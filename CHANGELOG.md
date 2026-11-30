@@ -21,8 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   the hook, and it runs the hook once you do. When Codex's shared background server runs the
   hook, kaeru finds the session's window from the session's id, when it was created and its
   folder, and links nothing when it can't be sure.
-- The picker. When Windows Terminal closed with tabs open, the first new tab lists them, and
-  `kaeru` lists them at any time. The list shows on a screen of its own, and your terminal's
+- The picker. When Windows Terminal closed with tabs open, the first new tab lists them at its
+  first prompt, once the profile has run, and `kaeru` lists them at any time. The list shows on a screen of its own, and your terminal's
   screen comes back as it was once you choose. Its last line, Done, reopens the checked tabs in
   Windows Terminal, each in its folder, resumes their Claude Code or Codex sessions, and forgets
   the unchecked ones, and it says first how many of each. Its options say which kinds of tabs

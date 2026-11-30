@@ -115,7 +115,8 @@ process itself, the real parent has ended and its id was reused, so `lineage` st
 file loads it, the same way zoxide and starship are set up. The snippet does two things:
 
 1. When the shell starts, it runs `kaeru shell start` once. kaeru writes the tab's note, and if
-   tabs are waiting and nobody has been asked about them yet, it shows the picker.
+   tabs are waiting and nobody has been asked about them yet, the tab shows the picker at its
+   first prompt.
 2. Whenever the folder changes, the shell writes it to the note's `.cwd` file itself, so that no
    process starts on each prompt.
 
@@ -265,13 +266,17 @@ note was written. For that, each note stores a session id:
 
 When tabs are waiting, the first new tab shows the picker. `kaeru shell start` takes the lock in
 the state folder and marks the waiting notes as offered, to avoid two tabs that open at the same
-moment both asking. It then exits with code 3, which makes the snippet run `kaeru`, the picker.
-A shell that was started to run a command, as a reopened agent tab is, never asks, and other new
-tabs print a one-line reminder instead. Running `kaeru` shows the picker at any time. The picker
-shows on the terminal's alternate screen, as full-screen programs do, so that when it closes, the
-terminal brings back what the screen showed before, and nothing of the picker stays behind. Its
-colors are the terminal's basic ones, which follow the user's color theme, and it uses none when
-`NO_COLOR` is set.
+moment both asking. It then exits with code 3, and the snippet runs `kaeru`, the picker, at the
+tab's first prompt, once the profile has run. PowerShell reports how long the profiles took when
+that is long, and that time would otherwise include the wait for the user. From the prompt
+function, kaeru runs as a process of its own with the console as its input and output, because
+what a command in that function prints becomes the prompt. A shell that was started to run a
+command, as a reopened agent tab is, never asks, and other new tabs print a one-line reminder
+instead. Running `kaeru` shows the picker at any time. The picker shows on the terminal's
+alternate screen, as full-screen programs do, so that when it closes, the terminal brings back
+what the screen showed before, and nothing of the picker stays behind. Its colors are the
+terminal's basic ones, which follow the user's color theme, and it uses none when `NO_COLOR` is
+set.
 
 In the picker, checking a tab and finishing are separate, so that a stray key never forgets a
 tab: Enter checks or unchecks the tab under the cursor, and only on the last line, Done, does it
