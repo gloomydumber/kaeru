@@ -29,8 +29,8 @@ The name is Japanese. kaeru can be written 帰る, "to go home", 返る, "to ret
 or 蛙, "frog". In Japan, a frog charm is a wish for a safe return.
 
 **Status:** kaeru is in early development. It works on Windows: in Windows Terminal with
-PowerShell or Git Bash, and in Git Bash's own windows. The [roadmap](#roadmap) shows what comes
-next.
+PowerShell or Git Bash, in Git Bash's own windows, and in Warp. The [roadmap](#roadmap) shows
+what comes next.
 
 ## How it works
 
@@ -74,6 +74,17 @@ Git Bash's own windows (mintty) have no tabs: each window is a terminal of its o
 default, kaeru brings them back after a restart or sign-out, and forgets a window that you
 closed. The options can make it offer closed windows too. Each one comes back as a window in
 its folder, and the list shows in the first new Git Bash window.
+
+Warp brings back its own tabs and their folders, but not the agent sessions in them. So kaeru
+doesn't list Warp's tabs. Instead, a tab that Warp brought back says that it had a session:
+
+```
+kaeru: this tab had a Claude Code session. To resume it here, run kaeru resume.
+```
+
+Run `kaeru resume` in that tab to continue the session there. kaeru doesn't ask "resume it?"
+when the tab opens, because Warp is still setting the tab up then, and could answer the
+question by accident.
 
 The details are in [docs/architecture.md](docs/architecture.md).
 
@@ -123,6 +134,7 @@ Bash's own windows.
 | `kaeru install` | Sets kaeru up, as [Install](#install) describes. |
 | `kaeru doctor` | Checks the setup, and says what to fix. |
 | `kaeru options` | Shows the options, and lets you change them. `o` in the list shows them too. |
+| `kaeru resume` | Resumes the agent session that ran in this tab, in a terminal that brought the tab back by itself, such as Warp. |
 | `kaeru uninstall` | Takes out everything that `kaeru install` added, asking before each change. It can also delete kaeru's notes and options. |
 
 `kaeru --help` lists them too. The line in your profile and the agents' hooks run three more
@@ -152,7 +164,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M0 | Foundation: project layout, docs and CI | done |
 | M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | done |
 | M2 | Git Bash (mintty) and bash | done |
-| M3 | Warp | planned |
+| M3 | Warp: resume agent sessions in the tabs that Warp brings back | done |
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | planned |
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | planned |
 

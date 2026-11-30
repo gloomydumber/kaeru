@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod example;
 pub mod mintty;
+pub mod warp;
 pub mod windows_terminal;
 
 use std::collections::BTreeMap;
@@ -73,6 +74,13 @@ pub trait TerminalAdapter {
         None
     }
 
+    /// Returns whether the terminal reopens its own tabs after it closed,
+    /// with the same [`tab_id`](TerminalAdapter::tab_id), so that kaeru
+    /// doesn't reopen them, and resumes their agent sessions in them instead.
+    fn restores_its_own_tabs(&self) -> bool {
+        false
+    }
+
     /// Returns whether a Windows program that runs in the terminal's tabs
     /// gets a console, which kaeru's picker needs to draw. mintty gives it
     /// pipes instead.
@@ -92,6 +100,7 @@ pub fn all() -> Vec<Box<dyn TerminalAdapter>> {
     vec![
         Box::new(windows_terminal::WindowsTerminal),
         Box::new(mintty::Mintty),
+        Box::new(warp::Warp),
     ]
 }
 
@@ -102,6 +111,15 @@ pub fn name_of(adapter: &str) -> String {
         .iter()
         .find(|known| known.id() == adapter)
         .map_or_else(|| adapter.to_string(), |known| known.name().to_string())
+}
+
+/// Returns whether the terminal whose adapter has the id `adapter` reopens
+/// its own tabs, so that kaeru leaves them out of the picker.
+pub fn restores_its_own_tabs(adapter: &str) -> bool {
+    all()
+        .iter()
+        .find(|known| known.id() == adapter)
+        .is_some_and(|known| known.restores_its_own_tabs())
 }
 
 /// Returns whether the terminal whose adapter has the id `adapter` gives the

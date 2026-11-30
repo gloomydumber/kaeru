@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ratatui::crossterm::queue;
 use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 
@@ -62,6 +62,7 @@ pub fn pick() -> Result<ExitCode> {
             .into_iter()
             .filter(|reviewed| reviewed.state == TabState::Waiting)
             .map(|reviewed| reviewed.stored)
+            .filter(|stored| !shells::restored_by_its_terminal(&stored.note))
             .collect();
     let notes: Vec<(Note, Seen)> = waiting
         .iter()
@@ -412,6 +413,106 @@ pub fn greet() -> io::Result<()> {
     out.flush()
 }
 
+/// Resumes, in this tab, the agent session that ran in it before its
+/// terminal restored the tab by itself, for `kaeru resume`. kaeru doesn't do
+/// this by itself, because a terminal sends a tab input while it sets the tab
+/// up, which a question would read as its answer, so a restored tab only says
+/// that you can run `kaeru resume`.
+///
+/// # Errors
+///
+/// Fails when the state folder or the session id can't be read, or the
+/// agent can't be started.
+pub fn resume() -> Result<ExitCode> {
+    let store = Store::open()?;
+    let config = store.config();
+    let mut table = SystemTable::snapshot();
+    let session = os::session_id()?;
+    let env: Env = std::env::vars().collect();
+    let lineage = table.lineage(std::process::id());
+    let Some(tab_id) = terminals::tab_of(&terminals::all(), &env, &lineage)
+        .and_then(|(_, terminal)| terminal.tab_id)
+    else {
+        println!("This isn't a tab that its terminal restored, so no session waits in it.");
+        return Ok(ExitCode::SUCCESS);
+    };
+    let reviewed = store::review(&store, &table, &session, config.single_window_close);
+    let Some(stored) = reviewed
+        .into_iter()
+        .filter(|reviewed| reviewed.state == TabState::Waiting)
+        .map(|reviewed| reviewed.stored)
+        .find(|stored| {
+            matches!(stored.note, Note::Agent(_))
+                && stored
+                    .note
+                    .terminal()
+                    .and_then(|terminal| terminal.tab_id.as_deref())
+                    == Some(tab_id.as_str())
+        })
+    else {
+        println!("No agent session waits to be resumed in this tab.");
+        return Ok(ExitCode::SUCCESS);
+    };
+    let Note::Agent(note) = &stored.note else {
+        return Ok(ExitCode::SUCCESS);
+    };
+    store.remove(&stored);
+    let Some(agent) = Agent::from_id(&note.agent) else {
+        return Ok(ExitCode::SUCCESS);
+    };
+    let words = agent.resume_command(note);
+    println!("Resuming the {} session: {}", agent.name(), words.join(" "));
+    let status = command_for(&words)?
+        .current_dir(&note.cwd)
+        .status()
+        .with_context(|| format!("can't start {}", words.join(" ")))?;
+    Ok(ExitCode::from(
+        status
+            .code()
+            .and_then(|code| u8::try_from(code).ok())
+            .unwrap_or(1),
+    ))
+}
+
+/// Returns the command that runs these words, the program first. On
+/// Windows, the program is looked up on the PATH with the extensions in
+/// `PATHEXT`, because agents that npm installs are `.cmd` files, which run
+/// through `cmd.exe`.
+fn command_for(words: &[String]) -> Result<std::process::Command> {
+    let (program, arguments) = words.split_first().context("there is nothing to run")?;
+    if cfg!(windows)
+        && let Some(found) = find_program(program)
+    {
+        let extension = found
+            .extension()
+            .map(|extension| extension.to_string_lossy().to_ascii_lowercase());
+        if matches!(extension.as_deref(), Some("cmd" | "bat")) {
+            let mut command = std::process::Command::new("cmd.exe");
+            command.arg("/c").arg(found).args(arguments);
+            return Ok(command);
+        }
+        let mut command = std::process::Command::new(found);
+        command.args(arguments);
+        return Ok(command);
+    }
+    let mut command = std::process::Command::new(program);
+    command.args(arguments);
+    Ok(command)
+}
+
+/// Returns where a program is on the PATH, with the first extension in
+/// `PATHEXT` that exists, as Windows looks programs up.
+fn find_program(program: &str) -> Option<std::path::PathBuf> {
+    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|folder| {
+        extensions
+            .split(';')
+            .filter(|extension| !extension.is_empty())
+            .map(|extension| folder.join(format!("{program}{extension}")))
+            .find(|candidate| candidate.is_file())
+    })
+}
+
 /// Shows the options and saves them when the user leaves, for
 /// `kaeru options`. Without a terminal to draw in, it prints them.
 ///
@@ -566,6 +667,7 @@ mod tests {
     }
 
     #[test]
+
     fn shells_are_shown_by_their_names() {
         assert_eq!(shell_name(Some("pwsh")), "PowerShell");
         assert_eq!(shell_name(Some("powershell")), "PowerShell");

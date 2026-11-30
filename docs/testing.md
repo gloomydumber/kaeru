@@ -74,3 +74,20 @@ menu.
 4. Run a command that fails, such as `false`, in a tab with a prompt theme that shows failures,
    such as starship. The prompt shows the failure.
 5. Set the option back, and forget the test tabs as in step 8 above.
+
+### Warp
+
+Warp has no separate test copy, so use a Warp with nothing to keep, and close its tabs that
+you don't need. Warp builds the `PATH` of its shells from the one Windows keeps, so in a Warp
+tab, `claude` is the real Claude Code.
+
+1. Run `kaeru install` if the profile line isn't there yet. Open a Warp tab: `kaeru doctor`
+   says that the tab of Warp is tracked.
+2. In a Warp tab, start Claude Code and send one message. In a second tab, go to some folder.
+3. Quit Warp by ending its process, as a crash would, such as with
+   `Stop-Process -Name warp -Force` from a Windows Terminal tab.
+4. Start Warp. It brings back both tabs in their folders. The first tab says that it had a
+   Claude Code session and that `kaeru resume` resumes it. The second says nothing, and no tab
+   shows the list for these tabs.
+5. Run `kaeru resume` in the first tab: the session comes back, with `claude --resume`. Run it
+   in the second tab: it says that no session waits there.

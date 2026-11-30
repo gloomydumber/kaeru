@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 
-use crate::agents::codex;
+use crate::agents::{Agent, codex};
 use crate::engine::config::Config;
 use crate::engine::note::{Note, ShellNote};
 use crate::engine::rules::TabState;
@@ -48,6 +48,11 @@ const ASK: u8 = 3;
 /// console, as mintty does.
 const ASK_THROUGH_WINPTY: u8 = 5;
 
+/// How long after a terminal that restores its own tabs started kaeru
+/// waits for them, before it forgets the notes of tabs that didn't come
+/// back. The terminal restores its tabs as it starts.
+const RESTORE_WAIT_MS: u64 = 120_000;
+
 /// What `kaeru shell start` tells the snippet.
 struct Started {
     /// The tab's `.cwd` file, or `None` when the shell isn't a tab.
@@ -56,6 +61,9 @@ struct Started {
     ask: bool,
     /// Whether the tab's terminal gives Windows programs a console.
     console: bool,
+    /// The name of the agent, such as Claude Code, whose session ran in this
+    /// tab before its terminal restored the tab, and waits to be resumed.
+    resume: Option<String>,
 }
 
 /// A shell that `kaeru init` can print a snippet for.
@@ -149,6 +157,14 @@ pub fn start(pid: u32, parent: Option<u32>) -> ExitCode {
             if let Some(cwd_file) = started.cwd_file {
                 println!("{}", cwd_file.display());
             }
+            // The terminal is still setting the tab up and sends it input,
+            // so kaeru doesn't ask here, which would read that input as the
+            // answer. You resume the session when the tab is ready.
+            if let Some(agent) = started.resume {
+                eprintln!(
+                    "kaeru: this tab had a {agent} session. To resume it here, run kaeru resume."
+                );
+            }
             if started.ask {
                 return ExitCode::from(if started.console {
                     ASK
@@ -187,6 +203,10 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
         None => None,
     };
     let reviewed = store::review(store, &table, &session, config.single_window_close);
+    let resume = path
+        .as_ref()
+        .and_then(|path| store.read(path).ok())
+        .and_then(|note| claim(store, &reviewed, &note, now_ms()));
     // Only a tab's own shell says anything, so a shell nested in it doesn't.
     let ask = match &path {
         Some(_) => {
@@ -202,7 +222,57 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
         cwd_file: path.map(|path| store::cwd_file(&path)),
         ask,
         console,
+        resume,
     })
+}
+
+/// Takes over the waiting notes of a tab that its terminal restored by
+/// itself, for the shell note `note` of the restored tab, and returns the
+/// name of the agent whose session ran in the tab and waits to be resumed,
+/// if one did. The
+/// restored tab has the same tab id as before. Its old shell note is done,
+/// and its agent note stays for `kaeru resume`. Waiting notes of the same
+/// terminal whose tabs didn't come back, once the terminal has had time to
+/// restore them, are forgotten.
+fn claim(store: &Store, reviewed: &[Reviewed], note: &Note, now_ms: u64) -> Option<String> {
+    let terminal = note.terminal()?;
+    let tab_id = terminal.tab_id.as_deref()?;
+    if !terminals::restores_its_own_tabs(&terminal.adapter) {
+        return None;
+    }
+    let restored = now_ms.saturating_sub(terminal.process.started_ms) > RESTORE_WAIT_MS;
+    let mut resume = None;
+    for reviewed in reviewed {
+        let Some(old) = reviewed.stored.note.terminal() else {
+            continue;
+        };
+        if reviewed.state != TabState::Waiting || old.adapter != terminal.adapter {
+            continue;
+        }
+        if old.tab_id.as_deref() == Some(tab_id) {
+            match &reviewed.stored.note {
+                Note::Shell(_) => store.remove(&reviewed.stored),
+                Note::Agent(agent) => {
+                    resume = Some(
+                        Agent::from_id(&agent.agent)
+                            .map_or_else(|| agent.agent.clone(), |known| known.name().to_string()),
+                    );
+                }
+            }
+        } else if restored {
+            store.remove(&reviewed.stored);
+        }
+    }
+    resume
+}
+
+/// Returns the time now, in milliseconds since the Unix epoch.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 /// Tells a new tab about the tabs that are waiting, and returns whether it
@@ -217,10 +287,12 @@ fn offer(
     config: &Config,
     runs_a_command: bool,
 ) -> Result<bool> {
+    // Tabs of a terminal that restores them itself aren't offered.
     let waiting: Vec<&StoredNote> = reviewed
         .iter()
         .filter(|reviewed| reviewed.state == TabState::Waiting)
         .map(|reviewed| &reviewed.stored)
+        .filter(|stored| !restored_by_its_terminal(&stored.note))
         .collect();
     let notes: Vec<(Note, Seen)> = waiting
         .iter()
@@ -344,6 +416,12 @@ pub fn write_bash_run_file(state: &Path, cwd: &str, run: &[String]) -> Result<Pa
     std::fs::write(&file, bash_run_script(cwd, run))
         .with_context(|| format!("can't write {}", file.display()))?;
     Ok(file)
+}
+
+/// Returns whether the terminal of a note's tab restores the tab by itself.
+pub fn restored_by_its_terminal(note: &Note) -> bool {
+    note.terminal()
+        .is_some_and(|terminal| terminals::restores_its_own_tabs(&terminal.adapter))
 }
 
 /// Returns whether a shell's command line runs a command or a script, as
@@ -821,6 +899,132 @@ mod tests {
             "win-1",
             Config::default().single_window_close,
         )
+    }
+
+    /// Returns a Warp tab's terminal, with the tab's id.
+    fn warp_tab(tab_id: &str, warp_started_ms: u64) -> crate::engine::note::TerminalRef {
+        use crate::engine::note::{ProcessRef, TerminalRef};
+        use crate::engine::rules::TerminalShape;
+        TerminalRef {
+            adapter: "warp".into(),
+            process: ProcessRef {
+                pid: 10,
+                started_ms: warp_started_ms,
+            },
+            shape: TerminalShape::Tabs,
+            tab_id: Some(tab_id.into()),
+            profile: None,
+            exe: None,
+        }
+    }
+
+    /// Saves a waiting Warp tab's shell note, and its agent note when
+    /// `agent` says so.
+    fn save_warp_tab(store: &Store, pid: u32, tab_id: &str, agent: bool) {
+        use crate::engine::note::{AgentNote, ProcessRef};
+        let shell = ProcessRef {
+            pid,
+            started_ms: 2_000,
+        };
+        store
+            .save(&Note::Shell(ShellNote {
+                process: shell,
+                shell: "powershell".into(),
+                cwd: r"C:\Users\demo\code\api-server".into(),
+                terminal: Some(warp_tab(tab_id, 1_000)),
+                session: "win-1".into(),
+                offered: false,
+            }))
+            .unwrap();
+        if agent {
+            store
+                .save(&Note::Agent(AgentNote {
+                    process: ProcessRef {
+                        pid: pid + 1,
+                        started_ms: 3_000,
+                    },
+                    agent: "claude".into(),
+                    conversation: "00000000-0000-4000-8000-000000000001".into(),
+                    cwd: r"C:\Users\demo\code\api-server".into(),
+                    shell: Some(shell),
+                    shell_name: Some("powershell".into()),
+                    shell_exe: None,
+                    terminal: Some(warp_tab(tab_id, 1_000)),
+                    transcript: None,
+                    session: "win-1".into(),
+                    offered: false,
+                }))
+                .unwrap();
+        }
+    }
+
+    /// Returns the shell note of a tab that Warp restored.
+    fn restored_tab(tab_id: &str, warp_started_ms: u64) -> Note {
+        use crate::engine::note::ProcessRef;
+        Note::Shell(ShellNote {
+            process: ProcessRef {
+                pid: 90,
+                started_ms: warp_started_ms + 500,
+            },
+            shell: "powershell".into(),
+            cwd: r"C:\Users\demo\code\api-server".into(),
+            terminal: Some(warp_tab(tab_id, warp_started_ms)),
+            session: "win-1".into(),
+            offered: false,
+        })
+    }
+
+    #[test]
+    fn a_tab_that_warp_restored_takes_over_its_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        save_warp_tab(&store, 20, "tab-a", true);
+        save_warp_tab(&store, 30, "tab-b", false);
+        let reviewed = review_with_nothing_running(&store);
+        // Tab a comes back, as Warp restores its tabs: its agent can resume.
+        let now = 50_000;
+        assert_eq!(
+            claim(&store, &reviewed, &restored_tab("tab-a", 40_000), now).as_deref(),
+            Some("Claude Code")
+        );
+        let left: Vec<String> = store
+            .notes()
+            .iter()
+            .map(|stored| {
+                stored
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert!(left.iter().any(|name| name.starts_with("agent-21-")));
+        assert!(!left.iter().any(|name| name.starts_with("shell-20-")));
+        // Tab b hasn't come back yet, and Warp started just now: it waits.
+        assert!(left.iter().any(|name| name.starts_with("shell-30-")));
+        // Long after Warp started, it never will.
+        let reviewed = review_with_nothing_running(&store);
+        assert!(
+            claim(
+                &store,
+                &reviewed,
+                &restored_tab("tab-c", 40_000),
+                40_000 + RESTORE_WAIT_MS + 1
+            )
+            .is_none()
+        );
+        assert!(store.notes().is_empty());
+    }
+
+    #[test]
+    fn warp_s_waiting_tabs_are_left_out_of_the_picker() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        save_warp_tab(&store, 20, "tab-a", true);
+        let reviewed = review_with_nothing_running(&store);
+        assert!(!offer(&store, &reviewed, &Config::default(), false).unwrap());
+        assert_eq!(store.notes().len(), 2, "the notes wait for Warp's tab");
     }
 
     #[test]

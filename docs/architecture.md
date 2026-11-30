@@ -78,7 +78,7 @@ and deletes the notes of closed tabs.
 
 One adapter per terminal app, behind the `TerminalAdapter` trait, and `detect`, which finds the
 terminal a shell runs in. `windows_terminal.rs` is the adapter for Windows Terminal, and
-`mintty.rs` the one for mintty, the terminal of Git Bash.
+`mintty.rs` the one for mintty, the terminal of Git Bash, and `warp.rs` the one for Warp.
 `example.rs` is a complete adapter for a made-up terminal. It is compiled with the tests, and you
 copy it when [adding a terminal](adding-a-terminal.md).
 
@@ -246,20 +246,10 @@ from them and drop these clues.
 A terminal adapter recognizes its terminal in a shell's process tree, knows the terminal's
 shape, and opens tabs in it. When more than one adapter matches, as for a shell inside VS Code
 that was started from Windows Terminal, the terminal nearest to the shell wins. Tabs reopen in
-the terminal they came from.
+the terminal they came from. Each terminal below has its own subsection, which says what kaeru
+does there that differs from the rest.
 
-Windows Terminal starts each tab's shell as a direct child of `WindowsTerminal.exe`, and sets
-`WT_SESSION` and `WT_PROFILE_ID` in the tab. Git Bash's profile is the exception: it starts a
-small launcher, Git's `bin\bash.exe`, which starts the real bash, `usr\bin\bash.exe`, and waits
-for it. The adapter counts a shell as a tab only when the variable is set and its parent is the
-terminal, or the launcher that the terminal started, so that a shell inside another program in
-the tab, such as a nested shell or an editor, isn't a tab of its own. A tab reopens with the profile in `WT_PROFILE_ID`.
-
-Windows Terminal reopens each tab with its own command, `wt.exe -w 0 new-tab ...`, in the window
-used last, so that the tabs open one at a time, as [Asking once](#asking-once) describes. A plain tab opens with its profile and folder, so that its profile starts its
-shell. A tab that ran an agent starts PowerShell with `-EncodedCommand`, which goes to the
-folder and runs the agent's resume command, so that no path needs quoting twice. When the tab's
-shell was bash, it starts bash instead, as below.
+### Tabs that ran an agent in bash
 
 A bash tab that ran an agent comes back as `bash --rcfile <file> -i`, where kaeru wrote `<file>`
 in the state folder's `run` folder. bash reads it instead of `~/.bashrc`: it reads the files
@@ -267,24 +257,74 @@ that a login shell reads, as Git Bash starts bash, so that the tab is set up as 
 line runs, then goes to the folder and runs the resume command. Once the agent ends, the tab is
 an interactive bash. The tab stays one bash process from the terminal down, so that kaeru can
 find it in the process tree, and its command line names kaeru's file, so that it doesn't ask
-about waiting tabs. In Windows Terminal, kaeru starts Git's launcher, `bin\bash.exe`, next to
-the `usr\bin\bash.exe` that the agent note records, so that Git Bash's environment is set up
-first. kaeru runs the
-`wt.exe` next to the note's `WindowsTerminal.exe`, so that tabs come back in the same copy of
-the terminal, such as a portable one. The Microsoft Store copy is in a folder that can't be run
-from, so for it kaeru runs the `wt.exe` command that Windows provides.
+about waiting tabs. Windows Terminal and mintty both bring back bash tabs this way.
+
+### Terminals that restore their own tabs
+
+Some terminals reopen their own tabs after they closed or the computer restarted: Warp, macOS
+Terminal and iTerm2 (verify), and Windows Terminal when "Open windows from a previous session"
+is on. They bring back the tab and its folder, but not the programs that ran in it, so an agent
+session in the tab is gone. When such a terminal gives a restored tab the same id as before,
+and the adapter reports it (`tab_id`) and says that the terminal restores its tabs
+(`restores_its_own_tabs`), kaeru resumes the agent session there instead of reopening the tab:
+
+1. kaeru leaves the terminal's waiting tabs out of the picker, because the terminal brings them
+   back itself.
+2. When a restored tab's shell starts, `kaeru shell start` finds the waiting notes with the
+   tab's id. The old shell note is done. When an agent session ran in the tab, its note stays,
+   and the tab prints one line: that it had a session, and that `kaeru resume` resumes it.
+3. `kaeru resume`, which you run in the tab, starts the agent's resume command in the tab, as a
+   process of its own with the tab's console, and deletes the note.
+4. Waiting notes whose tabs didn't come back two minutes after the terminal started never
+   will, so the next tab that starts forgets them.
+
+kaeru prints a line instead of asking "resume it?", because while a terminal restores a tab, it
+sends the tab input of its own to set the shell up. Warp does, for one. A question at that
+moment would read that input as the answer, and could start a session that you didn't want, or
+keep the terminal's setup from reaching the shell. A command that you type once the tab is ready
+can't be mistaken.
+
+Windows Terminal reports no tab id that survives its restore, so for it this isn't built, and
+`kaeru doctor` warns when Windows Terminal reopens its own tabs, because they would come back
+twice.
+
+### Windows Terminal
+
+Windows Terminal runs all of its windows and tabs in one `WindowsTerminal.exe` process. It starts
+each tab's shell as a direct child of that process, and sets `WT_SESSION` and `WT_PROFILE_ID` in
+the tab. Git Bash's profile is the exception: it starts a small launcher, Git's `bin\bash.exe`,
+which starts the real bash, `usr\bin\bash.exe`, and waits for it. The adapter counts a shell as
+a tab only when the variable is set and its parent is the terminal, or the launcher that the
+terminal started, so that a shell inside another program in the tab, such as a nested shell or
+an editor, isn't a tab of its own.
+
+kaeru reopens each tab with its own command, `wt.exe -w 0 new-tab ...`, in the window used last,
+so that the tabs open one at a time, as [Asking once](#asking-once) describes. A plain tab opens
+with its profile, from `WT_PROFILE_ID`, and its folder, so that its profile starts its shell. A
+tab that ran an agent starts PowerShell with `-EncodedCommand`, which goes to the folder and runs
+the agent's resume command, so that no path needs quoting twice. When the tab's shell was bash,
+it starts Git's launcher instead, next to the `usr\bin\bash.exe` that the agent note records, so
+that Git Bash's environment is set up first, with kaeru's file (see
+[Tabs that ran an agent in bash](#tabs-that-ran-an-agent-in-bash)).
+
+kaeru runs the `wt.exe` next to the note's `WindowsTerminal.exe`, so that tabs come back in the
+same copy of the terminal, such as a portable one. The Microsoft Store copy is in a folder that
+can't be run from, so for it kaeru runs the `wt.exe` command that Windows provides.
+
+### mintty (Git Bash)
 
 mintty, the terminal of Git Bash, MSYS2 and Cygwin, runs each window as its own `mintty.exe`
 process with one shell, so it is a single-window terminal. A window's shell is its child, which
 kaeru knows from the `--parent` that the bash snippet passes (see
 [Process identity](#process-identity)). mintty sets `TERM_PROGRAM=mintty`, but programs started
-from a mintty window inherit that, so the adapter goes by the process tree. kaeru reopens a
-window with `mintty.exe --dir <folder> -`, which starts the user's login shell in the folder,
-using the `mintty.exe` from the note, or with `-e /usr/bin/bash --rcfile <file> -i` for a window
-that ran an agent. For Git Bash, it also passes Git Bash's icon and taskbar group, as Git Bash's
-own shortcut does, so that the window looks like Git Bash and shares its taskbar icon, and it sets `MSYSTEM` to
-`MINGW64` when it isn't set, as Git Bash's launchers do, because Git's login files need it to
-put Git's programs on the PATH.
+from a mintty window inherit that, so the adapter goes by the process tree.
+
+kaeru reopens a window with `mintty.exe --dir <folder> -`, which starts the user's login shell in
+the folder, using the `mintty.exe` from the note, or with `-e /usr/bin/bash --rcfile <file> -i`
+for a window that ran an agent. For Git Bash, it also passes Git Bash's icon and taskbar group,
+as Git Bash's own shortcut does, so that the window looks like Git Bash and shares its taskbar
+icon, and it sets `MSYSTEM` to `MINGW64` when it isn't set, as Git Bash's launchers do, because
+Git's login files need it to put Git's programs on the PATH.
 
 A Windows program in mintty gets pipes instead of a console, so the picker can't draw there by
 itself. Rust's `is_terminal` counts those pipes as a terminal, because MSYS programs can use them
@@ -294,13 +334,20 @@ ships, gives a Windows program a console in mintty, so when the tab that asks is
 `winpty`. A `kaeru` that you run in mintty yourself, and that can't draw, lists the waiting tabs
 and says to run it through `winpty`.
 
-Some terminals reopen their own tabs after a restart: macOS Terminal and iTerm2, and Windows
-Terminal when "Open windows from a previous session" is on. A restored tab can keep an id that
-the adapter reports, such as `TERM_SESSION_ID` in macOS Terminal (verify). When a new shell
-starts with the tab id of a waiting note, kaeru is meant to resume the agent in that tab instead
-of opening a duplicate. That isn't built yet: notes record the tab id, but nothing matches it,
-and the Windows Terminal adapter reports none. Until then, `kaeru doctor` warns when Windows
-Terminal reopens its own tabs.
+### Warp
+
+Warp runs all of its windows and tabs in one `warp.exe` process, starts each tab's shell as a
+direct child of it, and sets `TERM_PROGRAM=WarpTerminal` in the tab. It also sets
+`WARP_TERMINAL_SESSION_UUID`, an id for the tab, which it keeps in its own database together
+with the tab's folder, and which stays the same when Warp restores the tab after it closed or
+crashed. Warp restores its tabs by itself, so kaeru resumes their agent sessions in them, as
+[Terminals that restore their own tabs](#terminals-that-restore-their-own-tabs) describes, and
+never reopens them. The adapter's `reopen` fails for that reason.
+
+Warp starts PowerShell with `-NoProfile` and a `-Command` of its own, and then sends the shell
+the rest of its setup as input, which also loads your profile, and with it kaeru's line. Warp
+builds the shell's `PATH` from the one Windows keeps for the user, not from the program that
+started Warp. These facts are checked on Windows; on macOS and Linux they are (verify).
 
 ## Notes on disk
 

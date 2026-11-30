@@ -49,6 +49,8 @@ enum Command {
         #[command(subcommand)]
         event: ShellEvent,
     },
+    /// Resume this tab's agent session, after the terminal restored the tab
+    Resume,
     /// Called by an agent's hook, not by you
     #[command(hide = true)]
     Hook {
@@ -93,6 +95,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Uninstall) => install::uninstall().map(|()| ExitCode::SUCCESS),
         Some(Command::Doctor) => install::doctor(),
         Some(Command::Options) => tui::options().map(|()| ExitCode::SUCCESS),
+        Some(Command::Resume) => tui::resume(),
         Some(Command::Init { shell }) => shells::print_init(shell).map(|()| ExitCode::SUCCESS),
         Some(Command::Shell {
             event: ShellEvent::Start { pid, parent },
