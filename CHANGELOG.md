@@ -21,6 +21,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   it started in.
 - A list with more tabs than the window has rows scrolls, so that the line the cursor is on, and
   the Done line with the keys below it, stay in view.
+- `kaeru uninstall` finds kaeru's lines in a profile that an editor saved with a UTF-8 byte
+  order mark in front of them, and kaeru no longer edits a UTF-16 big-endian profile, which it
+  would have damaged; it asks you to add its line yourself.
 
 ## [0.1.0] - 2026-11-30
 

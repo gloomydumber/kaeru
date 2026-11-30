@@ -18,6 +18,24 @@ pub const COMMENT: &str =
 /// The byte order mark of UTF-16, low byte first.
 const UTF16_BOM: [u8; 2] = [0xFF, 0xFE];
 
+/// The byte order mark of a UTF-16 big-endian file, which kaeru doesn't
+/// edit: PowerShell doesn't write profiles that way, and adding a line to it
+/// safely would need converting the whole file.
+const UTF16_BE_BOM: [u8; 2] = [0xFE, 0xFF];
+
+/// The byte order mark that a UTF-8 file can start with.
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+/// Fails for a profile in an encoding that kaeru doesn't edit.
+fn check_encoding(profile: &[u8]) -> Result<()> {
+    if profile.starts_with(&UTF16_BE_BOM) {
+        bail!(
+            "the profile is UTF-16 big-endian, which kaeru doesn't edit; add kaeru's line to it yourself"
+        );
+    }
+    Ok(())
+}
+
 /// A PowerShell profile that `kaeru install` sets up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -70,6 +88,7 @@ pub fn has_line(profile: &[u8]) -> Result<bool> {
 ///
 /// Fails for a UTF-16 profile that isn't valid UTF-16.
 pub fn add_line(profile: &[u8]) -> Result<Vec<u8>> {
+    check_encoding(profile)?;
     let added = format!("{COMMENT}\r\n{LINE}\r\n");
     if profile.starts_with(&UTF16_BOM) {
         let mut text = utf16(profile)?;
@@ -93,6 +112,7 @@ pub fn add_line(profile: &[u8]) -> Result<Vec<u8>> {
 ///
 /// Fails for a UTF-16 profile that isn't valid UTF-16.
 pub fn remove_line(profile: &[u8]) -> Result<Vec<u8>> {
+    check_encoding(profile)?;
     let ours = |line: &str| {
         let line = line.trim();
         line == LINE || line == COMMENT
@@ -105,21 +125,29 @@ pub fn remove_line(profile: &[u8]) -> Result<Vec<u8>> {
             .collect();
         return Ok(to_utf16(&kept));
     }
+    // A UTF-8 byte order mark stays at the start, but doesn't hide kaeru's
+    // comment when that is the first line.
+    let (mark, rest) = match profile.strip_prefix(&UTF8_BOM) {
+        Some(rest) => (&UTF8_BOM[..], rest),
+        None => (&[][..], profile),
+    };
     // ASCII lines can be found in the bytes of any code page except UTF-16.
-    Ok(profile
+    let kept = rest
         .split_inclusive(|&byte| byte == b'\n')
         .filter(|line| !std::str::from_utf8(line).is_ok_and(ours))
         .flatten()
-        .copied()
-        .collect())
+        .copied();
+    Ok(mark.iter().copied().chain(kept).collect())
 }
 
 /// Returns a profile's lines, as far as kaeru needs them: lines that aren't
 /// valid UTF-8 can't be kaeru's, so they come back empty.
 fn lines(profile: &[u8]) -> Result<Vec<String>> {
+    check_encoding(profile)?;
     if profile.starts_with(&UTF16_BOM) {
         return Ok(utf16(profile)?.lines().map(String::from).collect());
     }
+    let profile = profile.strip_prefix(&UTF8_BOM).unwrap_or(profile);
     Ok(profile
         .split(|&byte| byte == b'\n')
         .map(|line| std::str::from_utf8(line).unwrap_or_default().to_string())
@@ -192,5 +220,21 @@ mod tests {
         assert!(added.starts_with(&UTF16_BOM));
         assert!(has_line(&added).unwrap());
         assert_eq!(remove_line(&added).unwrap(), profile);
+    }
+
+    #[test]
+    fn a_utf8_mark_doesnt_hide_kaeru_s_first_line() {
+        // kaeru's lines were all the profile had, and an editor then saved
+        // it with a byte order mark in front.
+        let added = [&UTF8_BOM[..], &add_line(b"").unwrap()].concat();
+        assert!(has_line(&added).unwrap());
+        assert_eq!(remove_line(&added).unwrap(), UTF8_BOM);
+    }
+
+    #[test]
+    fn a_utf16_big_endian_profile_is_left_alone() {
+        let profile = [&UTF16_BE_BOM[..], &[0x00, 0x23]].concat();
+        assert!(add_line(&profile).is_err());
+        assert!(remove_line(&profile).is_err());
     }
 }
