@@ -1,31 +1,54 @@
 # Publishes the crate to crates.io once the release workflow has built and
 # published a version's GitHub release, through crates.io's trusted
-# publishing, so that no crates.io token is kept anywhere. A release made by
-# a workflow can't start another workflow, so this starts when the release
-# workflow finishes.
+# publishing, so that no crates.io token is kept anywhere. crates.io doesn't
+# allow trusted publishing from a workflow that another workflow started, so
+# this starts from the same version tag and waits for the release workflow.
+# It can also be started by hand for a tag that is already pushed.
 name: Publish crate
 
 on:
-  workflow_run:
-    workflows: [Release]
-    types: [completed]
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The version tag to publish, such as v0.1.1
+        required: true
 
 permissions: {}
 
 jobs:
   publish:
     name: crates.io
-    # The release workflow also runs for pull requests, where it only builds.
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
+      actions: read
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Wait for the release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          for attempt in $(seq 1 90); do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow Release --commit "$commit" \
+              --event push --json status,conclusion --jq '.[0] // empty')
+            if [ -n "$run" ] && [ "$(jq -r .status <<< "$run")" = completed ]; then
+              conclusion=$(jq -r .conclusion <<< "$run")
+              echo "The release workflow finished: $conclusion"
+              [ "$conclusion" = success ] && exit 0
+              exit 1
+            fi
+            sleep 20
+          done
+          echo "The release workflow didn't finish within 30 minutes"
+          exit 1
       - uses: dtolnay/rust-toolchain@stable
       - uses: rust-lang/crates-io-auth-action@v1.0.6
         id: auth
