@@ -31,7 +31,10 @@ the last window, for example with Alt+F4, quits Windows Terminal.
 
 A note that records no terminal is treated like a single window. A process that exists
 but can't be inspected, for example because it runs elevated, counts as running, to avoid
-offering a tab that may still be open.
+offering a tab that may still be open. That holds only within the boot and sign-in session the
+note was written in: no process outlives a restart or a sign-out, so in a later session such a
+process has reused the id and counts as gone. Windows hides the start time of many system
+processes, so after a restart an old id often belongs to one of them.
 
 The exact rule is the `decide` function in `src/engine/rules.rs`, and its tests follow the
 table above row by row.

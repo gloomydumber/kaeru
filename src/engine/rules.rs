@@ -75,10 +75,23 @@ pub struct Facts {
 
 /// Returns what a note means, given the facts about it.
 pub fn decide(facts: &Facts) -> TabState {
-    if facts.program != Liveness::Gone {
+    // No process outlives a restart or a sign-out, so in a later session a
+    // process that can't be inspected is one that reused the id. Windows
+    // hides the start time of many system processes.
+    let gone = |liveness: Liveness| {
+        liveness == Liveness::Gone || (liveness == Liveness::Unknown && !facts.same_session)
+    };
+    if !gone(facts.program) {
         return TabState::Open;
     }
-    match (facts.terminal, facts.shape) {
+    let terminal = facts.terminal.map(|terminal| {
+        if gone(terminal) {
+            Liveness::Gone
+        } else {
+            terminal
+        }
+    });
+    match (terminal, facts.shape) {
         (Some(Liveness::Running | Liveness::Unknown), _) => TabState::Closed,
         (Some(Liveness::Gone), TerminalShape::Tabs) => TabState::Waiting,
         // A single window, or an unknown terminal: the window and the tab
@@ -119,7 +132,7 @@ mod tests {
     fn a_running_program_is_open() {
         for terminal in [Some(Running), Some(Gone), Some(Unknown), None] {
             assert_eq!(decide_for(Running, terminal, Tabs, true, Forget), Open);
-            assert_eq!(decide_for(Unknown, terminal, Tabs, false, Offer), Open);
+            assert_eq!(decide_for(Unknown, terminal, Tabs, true, Offer), Open);
         }
     }
 
@@ -127,8 +140,26 @@ mod tests {
     fn a_tab_closed_while_its_terminal_runs_is_closed() {
         for shape in [Tabs, SingleWindow] {
             assert_eq!(decide_for(Gone, Some(Running), shape, true, Offer), Closed);
-            assert_eq!(decide_for(Gone, Some(Unknown), shape, false, Offer), Closed);
+            assert_eq!(decide_for(Gone, Some(Unknown), shape, true, Offer), Closed);
         }
+    }
+
+    #[test]
+    fn after_a_restart_a_process_that_cant_be_inspected_reused_the_id() {
+        // The terminal's old id now belongs to a hidden system process.
+        assert_eq!(
+            decide_for(Gone, Some(Unknown), Tabs, false, Forget),
+            Waiting
+        );
+        // The shell's old id does.
+        assert_eq!(
+            decide_for(Unknown, Some(Gone), Tabs, false, Forget),
+            Waiting
+        );
+        assert_eq!(
+            decide_for(Unknown, Some(Unknown), Tabs, false, Forget),
+            Waiting
+        );
     }
 
     #[test]
