@@ -28,8 +28,8 @@ Code or Codex, comes back with the same conversation.
 The name is Japanese. kaeru can be written 帰る, "to go home", 返る, "to return to how it was",
 or 蛙, "frog". In Japan, a frog charm is a wish for a safe return.
 
-**Status:** kaeru is in early development. Its first version, for Windows Terminal and
-PowerShell on Windows, is being tested, and the [roadmap](#roadmap) shows what is done.
+**Status:** kaeru is in early development. Its first version works on Windows, in Windows
+Terminal with PowerShell, and the [roadmap](#roadmap) shows what comes next.
 
 ## How it works
 
@@ -75,9 +75,17 @@ The details are in [docs/architecture.md](docs/architecture.md).
 
 kaeru works on Windows, in Windows Terminal with PowerShell, so far.
 
-1. Install kaeru with Rust's package manager:
-   `cargo install --git https://github.com/gloomydumber/kaeru`. Ready-made downloads come with
-   the first release.
+1. Install kaeru. In PowerShell, run:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -c "irm https://github.com/gloomydumber/kaeru/releases/latest/download/kaeru-installer.ps1 | iex"
+   ```
+
+   It downloads `kaeru.exe` from the latest
+   [release](https://github.com/gloomydumber/kaeru/releases), puts it in `.cargo\bin` in your
+   home folder, and adds that folder to your PATH. You don't need Rust for this. If you have
+   Rust, `cargo install kaeru --locked` builds it instead. You can also download the zip from
+   the release page and put `kaeru.exe` in any folder on your PATH.
 2. Run `kaeru install`. To learn about your tabs, kaeru needs two things, and it asks before it
    adds each one:
    - a line in your PowerShell profile, which tells kaeru about each new tab and keeps track of
@@ -115,7 +123,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | Foundation: project layout, docs and CI | done |
-| M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | in progress |
+| M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | done |
 | M2 | Git Bash (mintty) and bash | planned |
 | M3 | Warp | planned |
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | planned |
