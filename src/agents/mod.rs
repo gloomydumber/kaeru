@@ -222,7 +222,28 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
                 Note::Agent(_) => None,
             })
             .collect();
-        agent_note(agent, start, from_agent, &env, &session, &shells)?
+        // The tab's shell that the snippet names, when it still runs.
+        let named = env
+            .get(SHELL_PID_VAR)
+            .and_then(|pid| pid.parse::<u32>().ok())
+            .and_then(|pid| shells.iter().find(|shell| shell.process.pid == pid))
+            .filter(|shell| procs::liveness(&table, &shell.process) == Liveness::Running)
+            .map(|shell| NamedShell {
+                note: shell.clone(),
+                exe: table
+                    .get(shell.process.pid)
+                    .and_then(|process| process.exe)
+                    .map(|exe| exe.display().to_string()),
+            });
+        agent_note(
+            agent,
+            start,
+            from_agent,
+            &env,
+            &session,
+            &shells,
+            named.as_ref(),
+        )?
     } else {
         None
     };
@@ -243,6 +264,22 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
     }
     store::review(store, &table, &session, store.config().single_window_close);
     Ok(())
+}
+
+/// The variable in which the bash snippet names the process id of the tab's
+/// shell, for the programs that run in the tab.
+const SHELL_PID_VAR: &str = "KAERU_SHELL_PID";
+
+/// The tab's shell that the bash snippet names in [`SHELL_PID_VAR`], with
+/// its executable. An agent that runs through `winpty` in mintty, as Claude
+/// Code often does there, has a lineage that ends at `winpty`, because MSYS
+/// starts `winpty` with a fork, so the variable is how the hook finds the
+/// tab.
+struct NamedShell {
+    /// The shell's note.
+    note: ShellNote,
+    /// The shell's executable, if it can be read.
+    exe: Option<String>,
 }
 
 /// Saves an agent's note, and returns where it went and the note as saved.
@@ -279,30 +316,51 @@ fn agent_note(
     env: &Env,
     session: &str,
     shells: &[ShellNote],
+    named: Option<&NamedShell>,
 ) -> Result<Option<AgentNote>> {
     let process = from_agent
         .first()
         .context("there is no agent process")?
         .to_ref()
         .context("the agent's start time can't be read")?;
-    let Some((index, terminal)) =
-        terminals::tab_or_noted(&terminals::all(), env, from_agent, shells)
-    else {
-        return Ok(None);
-    };
-    // The tab's shell is the process that the terminal started, unless that
-    // is the agent itself.
-    let shell = from_agent.get(index).filter(|_| index > 0);
+    let (shell, shell_name, shell_exe, terminal) =
+        match terminals::tab_or_noted(&terminals::all(), env, from_agent, shells) {
+            Some((index, terminal)) => {
+                // The tab's shell is the process that the terminal started,
+                // unless that is the agent itself.
+                let shell = from_agent.get(index).filter(|_| index > 0);
+                (
+                    shell.and_then(ProcInfo::to_ref),
+                    shell.map(|shell| shell_name(&shell.name)),
+                    shell
+                        .and_then(|shell| shell.exe.as_ref())
+                        .map(|exe| exe.display().to_string()),
+                    terminal,
+                )
+            }
+            None => {
+                let Some(named) = named else {
+                    return Ok(None);
+                };
+                let Some(terminal) = named.note.terminal.clone() else {
+                    return Ok(None);
+                };
+                (
+                    Some(named.note.process),
+                    Some(named.note.shell.clone()),
+                    named.exe.clone(),
+                    terminal,
+                )
+            }
+        };
     Ok(Some(AgentNote {
         process,
         agent: agent.id().into(),
         conversation: start.session_id,
         cwd: start.cwd,
-        shell: shell.and_then(ProcInfo::to_ref),
-        shell_name: shell.map(|shell| shell_name(&shell.name)),
-        shell_exe: shell
-            .and_then(|shell| shell.exe.as_ref())
-            .map(|exe| exe.display().to_string()),
+        shell,
+        shell_name,
+        shell_exe,
         terminal: Some(terminal),
         transcript: start.transcript_path,
         session: session.into(),
@@ -589,6 +647,7 @@ mod tests {
             &tab_env(),
             "win-1",
             &[],
+            None,
         );
         let note = note.unwrap().unwrap();
         assert_eq!(note.process.pid, 30);
@@ -629,7 +688,15 @@ mod tests {
             offered: false,
         };
         let chain = lineage(&table, 30);
-        let note = agent_note(Agent::Claude, start(), &chain, &Env::new(), "win-1", &[]);
+        let note = agent_note(
+            Agent::Claude,
+            start(),
+            &chain,
+            &Env::new(),
+            "win-1",
+            &[],
+            None,
+        );
         assert!(note.unwrap().is_none(), "no terminal without the note");
         let note = agent_note(
             Agent::Claude,
@@ -638,10 +705,36 @@ mod tests {
             &Env::new(),
             "win-1",
             std::slice::from_ref(&shell),
+            None,
         );
         let note = note.unwrap().unwrap();
         assert_eq!(note.shell.map(|shell| shell.pid), Some(20));
         assert_eq!(note.shell_name.as_deref(), Some("bash"));
+        assert_eq!(note.terminal.unwrap().adapter, "mintty");
+        // Through winpty, the lineage ends before the shell, and the shell
+        // that the snippet names is the tab.
+        let table = FakeTable::new(&[
+            (30, Some(25), "claude.exe", Some(3_000)),
+            (25, Some(24), "winpty-agent.exe", Some(2_600)),
+            (24, None, "winpty.exe", Some(2_500)),
+        ]);
+        let named = NamedShell {
+            note: shell.clone(),
+            exe: Some(r"C:\Program Files\Git\usr\bin\bash.exe".into()),
+        };
+        let chain = lineage(&table, 30);
+        let note = agent_note(
+            Agent::Claude,
+            start(),
+            &chain,
+            &Env::new(),
+            "win-1",
+            std::slice::from_ref(&shell),
+            Some(&named),
+        );
+        let note = note.unwrap().unwrap();
+        assert_eq!(note.shell.map(|shell| shell.pid), Some(20));
+        assert_eq!(note.shell_exe, named.exe);
         assert_eq!(note.terminal.unwrap().adapter, "mintty");
     }
 
@@ -658,6 +751,7 @@ mod tests {
             &tab_env(),
             "win-1",
             &[],
+            None,
         );
         let note = note.unwrap().unwrap();
         assert_eq!(note.shell, None);
@@ -677,6 +771,7 @@ mod tests {
             &tab_env(),
             "win-1",
             &[],
+            None,
         );
         assert!(note.unwrap().is_none());
     }
@@ -755,6 +850,7 @@ mod tests {
             &tab_env(),
             "win-1",
             &[],
+            None,
         );
         let note = note.unwrap().unwrap();
         assert_eq!(note.agent, "codex");

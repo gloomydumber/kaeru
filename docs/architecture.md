@@ -167,7 +167,11 @@ another way, which [Codex's shared server](#codexs-shared-server) describes.
 
 When the lineage doesn't reach a terminal, as for an agent in mintty, whose lineage ends at the
 window's bash, the tab is the one of the nearest process above the agent that has a shell note
-(`terminals::tab_or_noted`).
+(`terminals::tab_or_noted`). In mintty, Claude Code often runs through `winpty`, as in
+`alias claude='winpty claude'`, because it needs a console there, and then the lineage ends at
+`winpty`, which bash starts with an MSYS fork. For that, the bash snippet exports
+`KAERU_SHELL_PID`, the id of the tab's shell, which the agent and its hook inherit, and the hook
+takes that shell's tab when the shell still runs.
 
 When the agent isn't in the hook's process tree, the Claude Code integration looks the session
 up in Claude Code's own list of running sessions, the `sessions` folder in its config folder.
@@ -371,9 +375,9 @@ When the snippet shows the picker by itself, in a new tab, it sets `KAERU_NEW_TA
 If every chosen tab then comes back in the same copy of the terminal as that tab, `kaeru` exits
 with code 4, and the snippet closes the tab, which would otherwise be one tab more than there
 were. kaeru deletes that tab's note first, so that the tab isn't offered later, as a closed
-single window could be. A tab where the user ran `kaeru` stays open. The bash snippet also sets
-`KAERU_SHELL_PID` to its shell's id, because through `winpty`, kaeru's lineage doesn't lead back
-to the shell that asks.
+single window could be. A tab where the user ran `kaeru` stays open. Through `winpty`, kaeru's
+lineage doesn't lead back to the shell that asks, so it takes the shell from `KAERU_SHELL_PID`,
+which the bash snippet exports.
 
 The picker's options say which kinds of tabs are offered, whether the first new tab asks, and
 what closing a single-window terminal means. They are kept in `config.toml`, in the OS's folder

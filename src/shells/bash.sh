@@ -38,6 +38,9 @@ __kaeru_init() {
     # forward slashes.
     __kaeru_cwd_file=${output//\\//}
     [ -n "$__kaeru_cwd_file" ] || return
+    # Programs in this tab, such as an agent and its hook, learn the tab's
+    # shell from this, for when Windows can't tell, as through winpty.
+    export KAERU_SHELL_PID=$__kaeru_pid
     # Git Bash's pwd -W prints the Windows path, which kaeru needs there.
     if builtin pwd -W >/dev/null 2>&1; then
         __kaeru_pwd='-W'

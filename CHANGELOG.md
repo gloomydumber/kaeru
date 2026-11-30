@@ -17,7 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   and windows come back after a restart or sign-out. In mintty, the picker draws through
   `winpty`, which Git for Windows ships.
 - Agent sessions in bash tabs and Git Bash windows come back too: the tab starts bash, which
-  reads your login files, resumes the session in its folder, and stays a bash to type in.
+  reads your login files, resumes the session in its folder, and stays a bash to type in. This
+  includes Claude Code run through `winpty`, as Git Bash windows often need.
 - `kaeru install` adds kaeru's line to Git Bash's `~/.bashrc` when Git for Windows is
   installed, and `kaeru uninstall` takes it out. `kaeru doctor` checks it, and that
   `~/.bash_profile` reads `~/.bashrc`.
