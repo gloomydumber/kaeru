@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::engine::note::{AgentNote, Note, ShellNote};
-use crate::engine::rules::{Liveness, SingleWindowClose};
+use crate::engine::rules::Liveness;
 use crate::os;
 use crate::procs::system::SystemTable;
 use crate::procs::{self, ProcInfo, ProcessTable};
@@ -233,7 +233,7 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
             store.remove(&stored);
         }
     }
-    store::review(store, &table, &session, SingleWindowClose::default());
+    store::review(store, &table, &session, store.config().single_window_close);
     Ok(())
 }
 
