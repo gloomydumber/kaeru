@@ -30,6 +30,12 @@ __kaeru_init() {
     output=$(command kaeru shell start --pid $$)
     # Exit code 3: tabs are waiting, and this tab is the one that asks.
     (( $? == 3 )) && __kaeru_ask=1
+    # A tab that kaeru reopened gets the code that resumes its session from
+    # KAERU_RUN, which kaeru shell start has seen, and runs it at the first
+    # prompt, once ~/.zshrc has set everything up. Programs started in the
+    # tab don't inherit it.
+    typeset -g __kaeru_run=${KAERU_RUN-}
+    unset KAERU_RUN
     __kaeru_cwd_file=$output
     [[ -n $__kaeru_cwd_file ]] || return
     # Programs in this tab, such as an agent and its hook, learn the tab's
@@ -62,6 +68,11 @@ __kaeru_precmd() {
         # Exit code 4: every tab came back in this window, so this new tab,
         # which only showed the picker, is one too many.
         (( $? == 4 )) && exit 0
+    fi
+    if [[ -n $__kaeru_run ]]; then
+        local code=$__kaeru_run
+        __kaeru_run=
+        eval "$code"
     fi
     # >| writes even when the noclobber option is on. Once the file is gone,
     # as when kaeru forgot the tab, it stays gone until the folder changes.

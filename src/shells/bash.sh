@@ -49,6 +49,12 @@ __kaeru_init() {
     3) __kaeru_ask=kaeru ;;
     5) __kaeru_ask=winpty ;;
     esac
+    # A tab that kaeru reopened gets the code that resumes its session from
+    # KAERU_RUN, which kaeru shell start has seen, and runs it at the first
+    # prompt, once ~/.bashrc has set everything up. Programs started in the
+    # tab don't inherit it.
+    __kaeru_run=${KAERU_RUN-}
+    unset KAERU_RUN
     # The path is a Windows path on Windows, which MSYS shells also take with
     # forward slashes.
     __kaeru_cwd_file=${output//\\//}
@@ -87,6 +93,11 @@ __kaeru_prompt() {
         # Exit code 4: every tab came back in this window, so this new tab,
         # which only showed the picker, is one too many.
         [ $? -eq 4 ] && exit 0
+    fi
+    if [ -n "$__kaeru_run" ]; then
+        local code=$__kaeru_run
+        __kaeru_run=
+        eval "$code"
     fi
     # pwd writes to the file itself, because $(pwd) would start a subshell,
     # and >| writes even when the noclobber option is on. Once the file is

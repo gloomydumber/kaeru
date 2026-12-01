@@ -80,9 +80,11 @@ and deletes the notes of closed tabs.
 One adapter per terminal app, behind the `TerminalAdapter` trait, and `detect`, which finds the
 terminal a shell runs in. `windows_terminal.rs` is the adapter for Windows Terminal, and
 `mintty.rs` the one for mintty, the terminal of Git Bash, `warp.rs` the one for Warp,
-`iterm2.rs` the one for iTerm2, `ghostty.rs` the one for Ghostty, and `apple_terminal.rs` the
-one for Terminal, the terminal that comes with macOS. `applescript.rs` runs the
-AppleScript that the adapters of macOS terminals open tabs with. `example.rs` is a complete
+`iterm2.rs` the one for iTerm2, `ghostty.rs` the one for Ghostty, `apple_terminal.rs` the
+one for Terminal, the terminal that comes with macOS, `gnome_terminal.rs` the one for GNOME
+Terminal, `kitty.rs` the one for kitty, and `wezterm.rs` the one for WezTerm. `applescript.rs`
+runs the AppleScript that the adapters of macOS terminals open tabs with, and `launch.rs` starts
+the programs that the adapters of Linux terminals open tabs with. `example.rs` is a complete
 adapter for a made-up terminal. It is compiled with the tests, and you copy it when
 [adding a terminal](adding-a-terminal.md).
 
@@ -137,7 +139,7 @@ process (`os::process_basics`). Without them, the lineage would end at `login`.
 ## Tracking a tab
 
 `kaeru init <shell>` prints a snippet for the shell, and one line in the shell's profile or rc
-file loads it, the same way zoxide and starship are set up. The snippet does three things:
+file loads it, the same way zoxide and starship are set up. The snippet does four things:
 
 1. When the shell starts, it runs `kaeru shell start` once. kaeru writes the tab's note, and if
    tabs are waiting and nobody has been asked about them yet, the tab shows the picker at its
@@ -150,6 +152,9 @@ file loads it, the same way zoxide and starship are set up. The snippet does thr
    folder and runs its resume command, and the shell runs that code, as if you typed it. So no
    kaeru process waits while the session runs. A kaeru that waits keeps its own file in use, and
    on Windows, updating kaeru can't replace a file that is in use.
+4. In bash, zsh and fish, it takes the variable `KAERU_RUN` out of the environment, and runs the
+   code in it at the first prompt, as if you typed it. kaeru starts a reopened tab's shell with
+   that variable on Linux (see [Tabs on Linux](#tabs-on-linux)).
 
 In PowerShell, the snippet wraps the `prompt` function. In bash, it puts a function first in
 `PROMPT_COMMAND`, so that prompt themes that set `PROMPT_COMMAND` before it, such as starship,
@@ -519,9 +524,70 @@ kaeru reopens a tab with AppleScript's `new tab`, in Ghostty's front window, or 
 `new window` when Ghostty has none, and with the tab's folder as its working directory. For a
 tab that ran an agent, the line that goes to the folder and resumes the session is the tab's
 initial input, which Ghostty types into the new shell (see [Tabs on macOS](#tabs-on-macos)).
-Ghostty has AppleScript since version 1.3, and only on macOS, so kaeru tracks Ghostty's tabs only
-on macOS so far, to avoid offering tabs that it can't reopen. Like iTerm2, Ghostty asks whether
+Ghostty has AppleScript since version 1.3, and only on macOS. Like iTerm2, Ghostty asks whether
 to quit while a tab runs a program, and waits for the answer.
+
+On Linux, Ghostty starts each tab's shell through `/bin/sh -c`, which stays as the shell's
+parent, so the adapter walks past `sh` as it walks past `login` on macOS. Ghostty doesn't bring
+back its tabs on Linux, and gives other programs no way to open a tab, so kaeru brings back each
+Ghostty tab as a window, with `ghostty --working-directory=<folder>`, followed by `-e` and the
+tab's command for a tab that ran an agent (see [Tabs on Linux](#tabs-on-linux)).
+
+### Tabs on Linux
+
+The Linux terminals start each tab's shell directly, with no `login` in between, and none of
+them brings back its own tabs, so kaeru reopens them. When a terminal goes away, as when it
+quits, crashes or is killed, it hangs up its tabs, and the shells and the programs in them end
+at once. No terminal leaves programs running without a window, as Warp does on Windows.
+
+A reopened tab that ran an agent starts your shell through `env`, with `KAERU_RUN` set to the
+code that goes to the tab's folder and resumes the session, such as
+`env KAERU_RUN='cd -- /home/demo/code/api-server && claude --resume <id>' zsh`
+(`shells::shell_with_run`). `env` replaces itself with the shell, so the tab is one shell process
+from the terminal down, which kaeru finds in the process tree. The shell reads your startup
+files as in any other tab, and kaeru's line in them takes the variable out of the environment,
+so that the agent doesn't inherit it, and runs the code at the first prompt, once the startup
+files have set everything up, such as your PATH. The agent then runs in the tab's shell, with the
+terminal, as if you typed the command, and when it ends, the prompt shows, which tells kaeru that
+it ended. This works the same in bash, zsh and fish, which is why Linux doesn't use the way bash
+tabs come back on Windows (see [Tabs that ran an agent in bash](#tabs-that-ran-an-agent-in-bash)).
+`kaeru shell start` sees `KAERU_RUN` too, so the tab doesn't ask about waiting tabs. A plain tab
+starts the terminal's own shell in its folder.
+
+kaeru starts each terminal's program in a process group of its own, with no input or output
+(`terminals::launch`), so that it keeps running when the picker's tab closes and its terminal
+hangs up the programs that the tab started.
+
+### GNOME Terminal
+
+GNOME Terminal runs all of its windows and tabs in one `gnome-terminal-server` process, which
+the desktop session starts through D-Bus, and which starts each tab's shell directly. Linux keeps
+only the first 15 characters of a process's name, `gnome-terminal-`, so the adapter also goes by
+the executable's path. The tab has `GNOME_TERMINAL_SERVICE` and `GNOME_TERMINAL_SCREEN`, an id
+for the tab, which kaeru doesn't need, because GNOME Terminal doesn't bring back its tabs. kaeru
+reopens a tab with `gnome-terminal --tab --working-directory=<folder>`, which asks the server
+for a tab in the window that the picker runs in, followed by `--` and the tab's command for a
+tab that ran an agent.
+
+### kitty
+
+Each `kitty` process runs its own windows and tabs, and starts each tab's shell directly. The tab
+has `KITTY_PID`, the process id of its kitty, which programs started from the tab inherit, so a
+shell is a tab when its parent is that kitty. kitty opens tabs for other programs only through
+its remote control, which is off by default, so kaeru brings back each kitty tab as a window of
+a new kitty, with `kitty --directory=<folder>`, followed by the tab's command for a tab that ran
+an agent.
+
+### WezTerm
+
+WezTerm's GUI, `wezterm-gui`, runs the windows and tabs and starts each tab's shell directly, as
+a login shell. The tab has `TERM_PROGRAM=WezTerm`, `WEZTERM_PANE`, an id for the pane, and
+`WEZTERM_UNIX_SOCKET`, through which `wezterm cli` reaches the GUI. kaeru reopens a tab with
+`wezterm cli --no-auto-start spawn --cwd <folder>`, which opens it in the window of the pane that
+the picker runs in, followed by `--` and the tab's command for a tab that ran an agent. Outside
+WezTerm, that can't reach a window, and kaeru starts the tab in a new window with
+`wezterm start` instead. Without `--no-auto-start`, `wezterm cli` would start a server of its
+own with no window.
 
 ## Notes on disk
 

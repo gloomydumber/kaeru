@@ -6,9 +6,13 @@ mod applescript;
 #[cfg(test)]
 mod example;
 pub mod ghostty;
+pub mod gnome_terminal;
 pub mod iterm2;
+pub mod kitty;
+mod launch;
 pub mod mintty;
 pub mod warp;
+pub mod wezterm;
 pub mod windows_terminal;
 
 use std::collections::BTreeMap;
@@ -126,6 +130,9 @@ pub fn all() -> Vec<Box<dyn TerminalAdapter>> {
         Box::new(iterm2::ITerm2),
         Box::new(ghostty::Ghostty),
         Box::new(apple_terminal::AppleTerminal),
+        Box::new(gnome_terminal::GnomeTerminal),
+        Box::new(kitty::Kitty),
+        Box::new(wezterm::WezTerm),
     ]
 }
 

@@ -301,10 +301,12 @@ fn tab_to_open(tab: &Tab) -> TabToOpen {
 }
 
 /// Returns whether a tab that runs something comes back in bash, which then
-/// reads a file that kaeru writes: when its shell was bash, and in mintty,
-/// whose windows run bash.
+/// reads a file that kaeru writes: on Windows, when its shell was bash, and
+/// in mintty, whose windows run bash. Elsewhere, terminals start the tab's
+/// shell with the code in a variable, or type it in.
 fn runs_in_bash(tab: &TabToOpen, terminal: &TerminalRef) -> bool {
-    !tab.run.is_empty()
+    cfg!(windows)
+        && !tab.run.is_empty()
         && (tab
             .shell
             .as_deref()

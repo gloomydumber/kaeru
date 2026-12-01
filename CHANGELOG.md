@@ -12,8 +12,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - fish: `kaeru init fish` prints the snippet for fish 3.1 and later, and `kaeru install` adds
   `kaeru init fish | source` to `config.fish` when fish is installed. On Linux, `kaeru install`
-  also adds bash's line to `~/.bashrc`. kaeru doesn't know Linux terminals yet, so it tracks no
-  tabs there so far.
+  also adds bash's line to `~/.bashrc`.
+- Linux: kaeru tracks the tabs of GNOME Terminal, kitty, WezTerm and Ghostty, in bash, zsh and
+  fish, and after the terminal closes, it reopens them in their folders, with their agent
+  sessions resumed. GNOME Terminal and WezTerm get them back as tabs, and kitty and Ghostty as
+  windows, because those don't let other programs open tabs. A reopened tab starts your shell,
+  which runs the resume command at its first prompt, from the `KAERU_RUN` variable.
 
 ### Changed
 

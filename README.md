@@ -30,7 +30,9 @@ or 蛙, "frog". In Japan, a frog charm is a wish for a safe return.
 
 **Status:** kaeru is in early development. It works on Windows: in Windows Terminal with
 PowerShell or Git Bash, in Git Bash's own windows, and in Warp. On macOS, it works in Terminal,
-iTerm2, Ghostty and Warp, with zsh. The [roadmap](#roadmap) shows what comes next.
+iTerm2, Ghostty and Warp, with zsh. On Linux, it works in GNOME Terminal, kitty, WezTerm and
+Ghostty, with bash, zsh and fish, so far as tested without a real Linux desktop. The
+[roadmap](#roadmap) shows what comes next.
 
 ## How it works
 
@@ -92,6 +94,9 @@ the others. Ghostty brings back its own tabs too, but without saying which they 
 `kaeru doctor` asks you to set `window-save-state = never` in Ghostty's config, which leaves
 that to kaeru.
 
+On Linux, GNOME Terminal and WezTerm bring back tabs as tabs of the window that shows the list.
+kitty and Ghostty don't let other programs open tabs, so there each tab comes back as a window.
+
 When Warp crashes on Windows, the programs in its tabs keep running without a window. Then the
 tab says that its session still runs without a window, and `kaeru resume` ends that hidden
 session first and resumes it in the tab.
@@ -101,7 +106,8 @@ The details are in [docs/architecture.md](docs/architecture.md).
 ## Install
 
 kaeru works on Windows, in Windows Terminal with PowerShell or Git Bash, in Git Bash's own
-windows and in Warp, and on macOS, in Terminal, iTerm2, Ghostty and Warp with zsh.
+windows and in Warp, on macOS, in Terminal, iTerm2, Ghostty and Warp with zsh, and on Linux, in
+GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
 
 1. Install kaeru. On macOS, run:
 
@@ -131,9 +137,8 @@ windows and in Warp, and on macOS, in Terminal, iTerm2, Ghostty and Warp with zs
    adds each one:
    - a line in your PowerShell profile, and in Git Bash's `~/.bashrc` when you have Git Bash,
      which tells kaeru about each new tab and keeps track of its folder (on macOS, the line
-     goes in `~/.zshrc`, and in fish's `config.fish` when you have fish; on Linux, it goes in
-     `~/.bashrc` too, but kaeru doesn't know the terminals there yet, as the
-     [roadmap](#roadmap) shows);
+     goes in `~/.zshrc`, and in fish's `config.fish` when you have fish; on Linux, in
+     `~/.bashrc`, `~/.zshrc` and `config.fish`, for the shells you have);
    - a `SessionStart` hook for each agent you use, Claude Code and Codex, which tells kaeru
      which conversation runs in which tab. It keeps a copy of each agent's file as it was.
 
@@ -190,7 +195,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M2 | Git Bash (mintty) and bash | done |
 | M3 | Warp: resume agent sessions in the tabs that Warp brings back | done |
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | done |
-| M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | in progress: fish is built, the terminals are next |
+| M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | in progress: built, tests on a real Linux desktop with real agents are next |
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a
 tab was running, split panes, and more package managers (winget, which is in review, and Homebrew).

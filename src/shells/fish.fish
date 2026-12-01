@@ -28,6 +28,12 @@ function __kaeru_init
     set -l output (command kaeru shell start --pid $fish_pid)
     # Exit code 3: tabs are waiting, and this tab is the one that asks.
     test $status -eq 3; and set -g __kaeru_ask 1
+    # A tab that kaeru reopened gets the code that resumes its session from
+    # KAERU_RUN, which kaeru shell start has seen, and runs it at the first
+    # prompt, once config.fish has set everything up. Programs started in
+    # the tab don't inherit it.
+    set -g __kaeru_run "$KAERU_RUN"
+    set -e KAERU_RUN
     set -g __kaeru_cwd_file "$output"
     test -n "$__kaeru_cwd_file"; or return
     # Programs in this tab, such as an agent and its hook, learn the tab's
@@ -46,6 +52,11 @@ function __kaeru_init
             # Exit code 4: every tab came back in this window, so this new
             # tab, which only showed the picker, is one too many.
             test $status -eq 4; and exit 0
+        end
+        if test -n "$__kaeru_run"
+            set -l code $__kaeru_run
+            set -g __kaeru_run
+            eval $code
         end
         # Once the file is gone, as when kaeru forgot the tab, it stays gone
         # until the folder changes.

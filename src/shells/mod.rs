@@ -21,7 +21,7 @@ use crate::os;
 use crate::procs::system::SystemTable;
 use crate::procs::{self, ProcInfo, ProcessTable};
 use crate::store::{self, Reviewed, Store, StoredNote};
-use crate::terminals::{self, Env, Restores};
+use crate::terminals::{self, Env, Restores, TabToOpen};
 
 /// The PowerShell snippet. It is plain ASCII, because PowerShell reads what
 /// `kaeru init` prints in the console's code page.
@@ -253,7 +253,8 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
                 .then(|| note.terminal().map(|terminal| terminal.adapter.as_str()))
                 .flatten();
             let askable = askable(reviewed, restored);
-            offer(store, &askable, &config, runs_a_command(command_line))?
+            let runs = runs_a_command(command_line) || std::env::var_os(RUN_VAR).is_some();
+            offer(store, &askable, &config, runs)?
         }
         None => false,
     };
@@ -452,6 +453,33 @@ fn offer(
 /// The start of the name of each file that kaeru writes for bash to bring
 /// back a tab with its agent session.
 const RUN_FILE_PREFIX: &str = "kaeru-run-";
+
+/// The variable that gives the shell of a reopened tab the code that goes
+/// to the tab's folder and resumes its agent session. The snippet takes it
+/// out of the environment and runs the code at the first prompt.
+pub const RUN_VAR: &str = "KAERU_RUN";
+
+/// Returns the command that a terminal starts in a reopened tab that runs
+/// something: the tab's shell, through `env`, with [`RUN_VAR`] set to the
+/// code that runs it, so that the tab is the shell you use, with your
+/// startup files, which then runs the code as if you typed it. Returns
+/// `None` when the tab runs nothing, or when its shell isn't bash, zsh or
+/// fish, whose snippets run the code.
+pub fn shell_with_run(tab: &TabToOpen) -> Option<Vec<String>> {
+    if tab.run.is_empty() {
+        return None;
+    }
+    let name = tab.shell.as_deref()?;
+    let shell = match name {
+        "bash" => Shell::Bash,
+        "zsh" => Shell::Zsh,
+        "fish" => Shell::Fish,
+        _ => return None,
+    };
+    let program = tab.shell_exe.clone().unwrap_or_else(|| name.to_string());
+    let code = run_code(shell, &tab.cwd, &tab.run);
+    Some(vec!["env".into(), format!("{RUN_VAR}={code}"), program])
+}
 
 /// How long kaeru keeps the files it wrote for bash. bash reads a file once,
 /// when its tab starts, so an old one is done.
@@ -960,6 +988,78 @@ mod tests {
         assert!(lines.next().is_some_and(|line| line.ends_with("tab.cwd")));
     }
 
+    /// Writes the `KAERU_RUN` code for `shell` that goes to the folder
+    /// `it's here` in `dir`, which it makes, and prints the folder, to the
+    /// file `dir/code`, where the test shell reads it from.
+    fn write_run_code(dir: &Path, shell: Shell) {
+        std::fs::create_dir(dir.join("it's here")).unwrap();
+        let code = run_code(shell, "it's here", &["pwd".into()]);
+        std::fs::write(dir.join("code"), code).unwrap();
+    }
+
+    #[test]
+    fn the_bash_prompt_runs_the_code_of_a_reopened_tab_once() {
+        let Some(bash) = test_bash() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        write_run_code(dir.path(), Shell::Bash);
+        let script = format!(
+            "export {RUN_VAR}=\"$(cat code)\"; . ./snippet.sh; eval \"$PROMPT_COMMAND\"; \
+             eval \"$PROMPT_COMMAND\"; echo \"left: ${{{RUN_VAR}-none}}\""
+        );
+        let shown = run_bash_snippet_with(&bash, dir.path(), "", &script);
+        let lines: Vec<&str> = shown.lines().collect();
+        assert_eq!(lines.len(), 2, "{shown}");
+        assert!(lines[0].ends_with("/it's here"), "{shown}");
+        assert_eq!(lines[1], "left: none");
+    }
+
+    #[test]
+    fn the_zsh_prompt_runs_the_code_of_a_reopened_tab_once() {
+        let Some(zsh) = test_zsh() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        write_run_code(dir.path(), Shell::Zsh);
+        let script = format!(
+            "export {RUN_VAR}=\"$(cat code)\"; . ./snippet.zsh; __kaeru_precmd; \
+             __kaeru_precmd; echo \"left: ${{{RUN_VAR}-none}}\""
+        );
+        let shown = run_zsh_snippet_with(&zsh, dir.path(), "", &script);
+        let lines: Vec<&str> = shown.lines().collect();
+        assert_eq!(lines.len(), 2, "{shown}");
+        assert!(lines[0].ends_with("/it's here"), "{shown}");
+        assert_eq!(lines[1], "left: none");
+    }
+
+    #[test]
+    fn a_reopened_tab_starts_its_shell_with_the_code_to_run() {
+        let tab = |shell: &str, run: &[&str]| TabToOpen {
+            title: "api-server".into(),
+            cwd: "/home/demo/code/api-server".into(),
+            profile: None,
+            shell: Some(shell.into()),
+            run: run.iter().map(|word| word.to_string()).collect(),
+            shell_exe: None,
+            rcfile: None,
+        };
+        let resume = ["claude", "--resume", "00000000-0000-4000-8000-000000000001"];
+        assert_eq!(
+            shell_with_run(&tab("zsh", &resume)).unwrap(),
+            [
+                "env",
+                "KAERU_RUN=cd -- /home/demo/code/api-server && claude --resume \
+                 00000000-0000-4000-8000-000000000001",
+                "zsh"
+            ]
+        );
+        let mut in_fish = tab("fish", &resume);
+        in_fish.shell_exe = Some("/usr/bin/fish".into());
+        let started = shell_with_run(&in_fish).unwrap();
+        assert_eq!(started.last().map(String::as_str), Some("/usr/bin/fish"));
+        // A tab that runs nothing starts the terminal's own shell, and kaeru
+        // doesn't know how to hand the code to other shells.
+        assert!(shell_with_run(&tab("bash", &[])).is_none());
+        assert!(shell_with_run(&tab("powershell", &resume)).is_none());
+    }
+
     /// Returns a zsh to test the snippet with, the one that macOS ships, or
     /// `None` when there is none, as on most Linux and Windows machines.
     fn test_zsh() -> Option<std::path::PathBuf> {
@@ -1108,6 +1208,22 @@ mod tests {
         );
         // Other commands run kaeru as they are.
         assert!(lines.next().is_some_and(|line| line.ends_with("tab.cwd")));
+    }
+
+    #[test]
+    fn the_fish_prompt_runs_the_code_of_a_reopened_tab_once() {
+        let Some(fish) = test_fish() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        write_run_code(dir.path(), Shell::Fish);
+        let script = format!(
+            "set -gx {RUN_VAR} (string collect <code); source snippet.fish; \
+             emit fish_prompt; emit fish_prompt; set -q {RUN_VAR}; or echo 'left: none'"
+        );
+        let shown = run_fish_snippet_with(&fish, dir.path(), "", &script);
+        let lines: Vec<&str> = shown.lines().collect();
+        assert_eq!(lines.len(), 2, "{shown}");
+        assert!(lines[0].ends_with("/it's here"), "{shown}");
+        assert_eq!(lines[1], "left: none");
     }
 
     // fish keeps the last command's status for the prompt around the

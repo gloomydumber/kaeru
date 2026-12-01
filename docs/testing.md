@@ -29,6 +29,10 @@ the one you work in.
   `"warning.confirmCloseAllTabs": false`, so that it closes without asking.
 - macOS: each terminal app runs once, so test a terminal while you work in another one, such as
   iTerm2 while you work in Terminal, and quit the one you test only.
+- Linux: test a terminal while you work in another one, such as kitty while you work in GNOME
+  Terminal. A separate WSL distribution or virtual machine keeps the test away from your own
+  setup, and a virtual X display, such as Xvfb, runs the terminals without windows on your
+  screen.
 
 ### Windows Terminal
 
@@ -157,4 +161,23 @@ tab, `claude` is the real Claude Code.
 5. End Ghostty from your other terminal, as a crash would: `pkill -9 -x ghostty`. Start Ghostty:
    it brings no tab back by itself, and its first tab shows the list. Press Enter, as in step 4.
 6. Run `false` in a tab with a prompt theme that shows failures, such as starship. The prompt
+   shows the failure.
+
+### Linux terminals
+
+Run this in GNOME Terminal, kitty, WezTerm and Ghostty, and in each of bash, zsh and fish in one
+of them.
+
+1. Run `kaeru install`, and let it add its line to your shell's startup file. Open a new tab:
+   `kaeru doctor` says that the tab is tracked.
+2. Open three tabs: A in some folder, B with Claude Code in another folder, with one message
+   sent, and C, a plain shell. Close C, then run `kaeru list` in A: it no longer shows C.
+3. End the terminal from your other terminal, as a crash would, such as
+   `pkill -9 -x kitty`. `kaeru list` there shows A and B waiting, with B as Claude Code.
+4. Start the terminal. Its first tab shows the list with A and B. Press Enter: A comes back in
+   its folder, B comes back with `claude --resume`, and the list's tab closes. In GNOME Terminal
+   and WezTerm, they come back as tabs of that window; in kitty and Ghostty, as windows.
+5. In B, quit Claude Code. `kaeru list` shows B as a plain shell.
+6. Quit the terminal normally, and start it again: the list shows the tabs, as in step 4.
+7. Run `false` in a tab with a prompt theme that shows failures, such as starship. The prompt
    shows the failure.

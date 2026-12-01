@@ -1,15 +1,17 @@
-//! Ghostty, on macOS. It runs all of its windows and tabs in one `ghostty`
-//! process, which starts each tab's shell through `login`, and it sets
-//! `TERM_PROGRAM=ghostty` in the tab. It brings back its own tabs after a
-//! crash, or a quit that keeps windows, but it gives a tab's shell no id that
-//! would tell kaeru which tab came back, so kaeru reopens Ghostty's tabs
-//! itself, and `kaeru doctor` says how to turn Ghostty's own restore off.
+//! Ghostty, on macOS and Linux. It runs all of its windows and tabs in one
+//! `ghostty` process, and it sets `TERM_PROGRAM=ghostty` in the tab. On
+//! macOS, it starts each tab's shell through `login`, and on Linux, through
+//! `/bin/sh -c`. On macOS, it brings back its own tabs after a crash, or a
+//! quit that keeps windows, but it gives a tab's shell no id that would tell
+//! kaeru which tab came back, so kaeru reopens Ghostty's tabs itself, and
+//! `kaeru doctor` says how to turn Ghostty's own restore off. On Linux,
+//! Ghostty doesn't bring back its tabs.
 
 use std::path::Path;
 
 use anyhow::Result;
 
-use super::{Env, TabToOpen, TerminalAdapter, applescript};
+use super::{Env, TabToOpen, TerminalAdapter, applescript, launch};
 use crate::engine::rules::TerminalShape;
 use crate::procs::ProcInfo;
 use crate::shells;
@@ -31,18 +33,24 @@ impl TerminalAdapter for Ghostty {
     }
 
     fn find(&self, env: &Env, lineage: &[ProcInfo]) -> Option<ProcInfo> {
-        // kaeru opens Ghostty's tabs only on macOS so far, so elsewhere it
-        // doesn't track them, to avoid offering tabs that it can't reopen.
-        if cfg!(target_os = "macos") {
+        // kaeru opens Ghostty's tabs only on macOS and Linux so far, so
+        // elsewhere it doesn't track them, to avoid offering tabs that it
+        // can't reopen.
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
             ghostty_of(env, lineage)
         } else {
             None
         }
     }
 
-    fn reopen(&self, _exe: Option<&Path>, tabs: &[TabToOpen]) -> Result<()> {
+    fn reopen(&self, exe: Option<&Path>, tabs: &[TabToOpen]) -> Result<()> {
         for tab in tabs {
-            applescript::run(NEW_TAB, &new_tab_arguments(tab))?;
+            if cfg!(target_os = "macos") {
+                applescript::run(NEW_TAB, &new_tab_arguments(tab))?;
+            } else {
+                let program = exe.unwrap_or(Path::new("ghostty"));
+                launch::start(program, &new_window_arguments(tab))?;
+            }
         }
         Ok(())
     }
@@ -51,7 +59,8 @@ impl TerminalAdapter for Ghostty {
 /// Returns the Ghostty process from a shell's lineage (nearest first), or
 /// `None` when the shell isn't a tab of Ghostty. Programs started from a tab
 /// inherit `TERM_PROGRAM`, so the variable alone doesn't make a shell a tab.
-/// A tab's shell is started by `login`, which Ghostty started.
+/// A tab's shell is started by `login` on macOS, and by `sh` on Linux, which
+/// Ghostty started.
 fn ghostty_of(env: &Env, lineage: &[ProcInfo]) -> Option<ProcInfo> {
     if env.get("TERM_PROGRAM").map(String::as_str) != Some("ghostty") {
         return None;
@@ -59,7 +68,7 @@ fn ghostty_of(env: &Env, lineage: &[ProcInfo]) -> Option<ProcInfo> {
     let is_terminal = |process: &ProcInfo| process.name == "ghostty";
     match lineage.get(1) {
         Some(parent) if is_terminal(parent) => Some(parent.clone()),
-        Some(parent) if parent.name == "login" => lineage
+        Some(parent) if parent.name == "login" || parent.name == "sh" => lineage
             .get(2)
             .filter(|process| is_terminal(process))
             .cloned(),
@@ -103,6 +112,20 @@ fn new_tab_arguments(tab: &TabToOpen) -> Vec<String> {
     vec![tab.cwd.clone(), typed]
 }
 
+/// Returns the arguments of `ghostty` that open one tab as a window, on
+/// Linux, in the tab's folder. Ghostty opens tabs only from its own menus
+/// and keys there, so each tab comes back as a window. `-e` comes last,
+/// because Ghostty takes everything after it as the command.
+fn new_window_arguments(tab: &TabToOpen) -> Vec<String> {
+    let mut args = vec![format!("--working-directory={}", tab.cwd)];
+    let command = launch::command(tab);
+    if !command.is_empty() {
+        args.push("-e".into());
+        args.extend(command);
+    }
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,7 +155,39 @@ mod tests {
         let tracked = Ghostty
             .find(&tab_env(), &lineage(&tab_table(), 40))
             .is_some();
-        assert_eq!(tracked, cfg!(target_os = "macos"));
+        assert_eq!(tracked, cfg!(any(target_os = "macos", target_os = "linux")));
+    }
+
+    #[test]
+    fn on_linux_the_ghostty_that_started_a_tab_s_sh_is_the_terminal() {
+        let table = FakeTable::new(&[
+            (40, Some(30), "bash", Some(400)),
+            (30, Some(20), "sh", Some(300)),
+            (20, Some(1), "ghostty", Some(200)),
+        ]);
+        let found = ghostty_of(&tab_env(), &lineage(&table, 40));
+        assert_eq!(found.map(|process| process.pid), Some(20));
+    }
+
+    #[test]
+    fn on_linux_a_tab_opens_as_a_window_with_its_agent_session() {
+        let folder = "/home/demo/code/web ui";
+        let mut agent = tab(folder, &["claude", "--resume", ID]);
+        agent.shell = Some("bash".into());
+        assert_eq!(
+            new_window_arguments(&agent),
+            [
+                format!("--working-directory={folder}"),
+                "-e".into(),
+                "env".into(),
+                format!("KAERU_RUN=cd -- '{folder}' && claude --resume {ID}"),
+                "bash".into(),
+            ]
+        );
+        assert_eq!(
+            new_window_arguments(&tab(folder, &[])),
+            [format!("--working-directory={folder}")]
+        );
     }
 
     #[test]
