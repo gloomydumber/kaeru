@@ -188,7 +188,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | done |
 | M2 | Git Bash (mintty) and bash | done |
 | M3 | Warp: resume agent sessions in the tabs that Warp brings back | done |
-| M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | in progress: built, tests with real agents are next |
+| M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | done |
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | planned |
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a
