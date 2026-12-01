@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-01
+
 ### Added
 
 - Warp: kaeru tracks Warp's tabs, and when Warp brings a tab back by itself after it closed,
@@ -91,7 +93,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - Building kaeru needs Rust 1.89 or newer.
 
-[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/gloomydumber/kaeru/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/gloomydumber/kaeru/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/gloomydumber/kaeru/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/gloomydumber/kaeru/releases/tag/v0.1.0
