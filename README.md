@@ -86,6 +86,12 @@ Run `kaeru resume` in that tab to continue the session there. kaeru doesn't ask 
 when the tab opens, because Warp is still setting the tab up then, and could answer the
 question by accident.
 
+On macOS, Terminal and iTerm2 bring back their own tabs only sometimes, such as after a crash
+or a restart that reopens windows. Their tabs that come back say the same, and kaeru reopens
+the others. Ghostty brings back its own tabs too, but without saying which they are, so
+`kaeru doctor` asks you to set `window-save-state = never` in Ghostty's config, which leaves
+that to kaeru.
+
 When Warp crashes on Windows, the programs in its tabs keep running without a window. Then the
 tab says that its session still runs without a window, and `kaeru resume` ends that hidden
 session first and resumes it in the tab.
@@ -94,10 +100,17 @@ The details are in [docs/architecture.md](docs/architecture.md).
 
 ## Install
 
-kaeru works on Windows so far: in Windows Terminal with PowerShell or Git Bash, and in Git
-Bash's own windows.
+kaeru works on Windows, in Windows Terminal with PowerShell or Git Bash, in Git Bash's own
+windows and in Warp, and on macOS, in Terminal, iTerm2 and Ghostty with zsh.
 
-1. Install kaeru. In PowerShell, run:
+1. Install kaeru. On macOS, run:
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -LsSf https://github.com/gloomydumber/kaeru/releases/latest/download/kaeru-installer.sh | sh
+   ```
+
+   It downloads `kaeru` from the latest [release](https://github.com/gloomydumber/kaeru/releases)
+   and puts it in `~/.cargo/bin`, which it adds to your PATH. On Windows, run this in PowerShell:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -c "irm https://github.com/gloomydumber/kaeru/releases/latest/download/kaeru-installer.ps1 | iex"
@@ -112,7 +125,8 @@ Bash's own windows.
      `scoop bucket add gloomydumber https://github.com/gloomydumber/scoop-bucket`, then
      `scoop install gloomydumber/kaeru`.
    - With Rust: `cargo install kaeru --locked` builds it.
-   - Download the zip from the release page, and put `kaeru.exe` in any folder on your PATH.
+   - Download the archive for your system from the release page, and put `kaeru` or
+     `kaeru.exe` in any folder on your PATH.
 2. Run `kaeru install`. To learn about your tabs, kaeru needs two things, and it asks before it
    adds each one:
    - a line in your PowerShell profile, and in Git Bash's `~/.bashrc` when you have Git Bash,
@@ -151,7 +165,8 @@ commands for you, so you never need to type them: `kaeru init`, `kaeru shell sta
 
 Run `kaeru options` to see and change them, or press `o` in the list. In Git Bash's own window,
 run `winpty kaeru options`, because the list needs a Windows console there. They are kept in
-`%APPDATA%\kaeru\config.toml`.
+`%APPDATA%\kaeru\config.toml` on Windows, and in
+`~/Library/Application Support/kaeru/config.toml` on macOS.
 
 | Option | In `config.toml` | Default | What it does |
 |---|---|---|---|
