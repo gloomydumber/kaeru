@@ -1604,11 +1604,15 @@ mod tests {
         save_tab(&store, "iterm2", 30, "tab-b", false);
         save_tab(&store, "windows-terminal", 50, "tab-c", false);
         let reviewed = review_with_nothing_running(&store);
+        // The notes started at the same time, so the order they are read in
+        // depends on the file system.
         let adapters = |notes: &[Reviewed]| -> Vec<String> {
-            notes
+            let mut adapters: Vec<String> = notes
                 .iter()
                 .filter_map(|reviewed| Some(reviewed.stored.note.terminal()?.adapter.clone()))
-                .collect()
+                .collect();
+            adapters.sort();
+            adapters
         };
         assert_eq!(
             adapters(&askable(reviewed.clone(), None)),
