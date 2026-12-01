@@ -179,7 +179,9 @@ fn check_this_tab(report: &mut Report, store: &Store) {
                     settings.display()
                 ));
             }
-            if terminal.adapter == "ghostty"
+            // Ghostty brings back its own tabs only on macOS.
+            if cfg!(target_os = "macos")
+                && terminal.adapter == "ghostty"
                 && let Some(problem) = terminal
                     .exe
                     .as_deref()

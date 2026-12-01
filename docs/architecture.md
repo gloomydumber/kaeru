@@ -531,7 +531,8 @@ On Linux, Ghostty starts each tab's shell through `/bin/sh -c`, which stays as t
 parent, so the adapter walks past `sh` as it walks past `login` on macOS. Ghostty doesn't bring
 back its tabs on Linux, and gives other programs no way to open a tab, so kaeru brings back each
 Ghostty tab as a window, with `ghostty --working-directory=<folder>`, followed by `-e` and the
-tab's command for a tab that ran an agent (see [Tabs on Linux](#tabs-on-linux)).
+tab's command for a tab that ran an agent (see [Tabs on Linux](#tabs-on-linux)). Ghostty's
+`window-save-state` has no effect on Linux, so `kaeru doctor` checks it only on macOS.
 
 ### Tabs on Linux
 
