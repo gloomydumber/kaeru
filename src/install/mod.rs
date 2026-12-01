@@ -15,6 +15,8 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use ratatui::crossterm::queue;
+use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use serde_json::{Value, json};
 
 use crate::agents::{claude, codex};
@@ -74,9 +76,150 @@ fn hook_files() -> Vec<HookFile> {
     files
 }
 
+/// What happened to one part of the setup, which `kaeru install` prints as a
+/// colored label, as `kaeru doctor` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    /// It was set up already.
+    Ok,
+    /// kaeru set it up now.
+    Added,
+    /// You answered no.
+    Skipped,
+    /// Something is worth knowing.
+    Note,
+    /// Something needs fixing.
+    Problem,
+}
+
+impl Outcome {
+    /// Returns the label, as printed before the part's name.
+    fn label(self) -> &'static str {
+        match self {
+            Outcome::Ok => "ok",
+            Outcome::Added => "added",
+            Outcome::Skipped => "skipped",
+            Outcome::Note => "note",
+            Outcome::Problem => "problem",
+        }
+    }
+
+    /// Returns the label's color.
+    fn color(self) -> Color {
+        match self {
+            Outcome::Ok | Outcome::Added => Color::Green,
+            Outcome::Skipped | Outcome::Note => Color::Yellow,
+            Outcome::Problem => Color::Red,
+        }
+    }
+}
+
+/// What `kaeru install` set up, printed one line per part: a label, the
+/// part's name in a column, and what that means.
+struct Checklist {
+    /// Whether the labels are printed in color.
+    color: bool,
+    /// How wide the column of names is.
+    width: usize,
+    /// How many parts there are, how many are set up, and how many kaeru set
+    /// up now.
+    parts: usize,
+    set_up: usize,
+    added: usize,
+}
+
+impl Checklist {
+    /// Returns an empty checklist whose column of names fits `names`. It
+    /// prints in color when the output is a terminal and `NO_COLOR` doesn't
+    /// turn colors off.
+    fn new(names: &[&str]) -> Self {
+        Self {
+            color: crate::tui::colors_wanted() && io::stdout().is_terminal(),
+            width: name_column(names),
+            parts: 0,
+            set_up: 0,
+            added: 0,
+        }
+    }
+
+    /// Prints the line of a part, and counts it.
+    fn part(&mut self, outcome: Outcome, name: &str, text: &str) {
+        self.parts += 1;
+        if matches!(outcome, Outcome::Ok | Outcome::Added) {
+            self.set_up += 1;
+        }
+        if outcome == Outcome::Added {
+            self.added += 1;
+        }
+        self.line(outcome, name, text);
+    }
+
+    /// Prints a line that isn't counted as a part, such as a note.
+    fn line(&self, outcome: Outcome, name: &str, text: &str) {
+        let label = format!("{:<9}", outcome.label());
+        let rest = format!("{name:<width$}{text}\n", width = self.width);
+        let mut out = io::stdout().lock();
+        // A line that can't be printed is lost, as with println.
+        let _ = if self.color {
+            queue!(
+                out,
+                SetForegroundColor(outcome.color()),
+                Print(label),
+                ResetColor,
+                Print(rest)
+            )
+        } else {
+            queue!(out, Print(label), Print(rest))
+        };
+        let _ = out.flush();
+    }
+}
+
+/// Returns how wide the column of names is: the longest name and two spaces.
+fn name_column(names: &[&str]) -> usize {
+    names
+        .iter()
+        .map(|name| name.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 2
+}
+
+/// Returns the line that ends `kaeru install`, after `parts` parts, of which
+/// `set_up` are set up, `added` of them now.
+fn summary(parts: usize, set_up: usize, added: usize) -> String {
+    let check = "Open a new tab and run kaeru doctor to check it.";
+    if set_up < parts {
+        format!("Set up {set_up} of {parts}. To add the rest, run kaeru install again. {check}")
+    } else if added == 0 {
+        format!("Everything was set up already. {check}")
+    } else {
+        format!("Everything is set up. {check}")
+    }
+}
+
+/// Returns what a profile that loads kaeru means, for its line.
+fn loads_kaeru(kind: profile::Kind) -> &'static str {
+    match kind {
+        profile::Kind::PowerShell => "the profile loads kaeru",
+        profile::Kind::Bash => "~/.bashrc loads kaeru",
+        profile::Kind::Zsh => "~/.zshrc loads kaeru",
+        profile::Kind::Fish => "config.fish loads kaeru",
+    }
+}
+
+/// Prints the question about one part: its name, what kaeru would change,
+/// and in which file, with the home folder written as `~`.
+fn explain(name: &str, change: &str, path: &Path) {
+    println!(
+        "\n{name}: {change}\n  {}",
+        crate::tui::home_as_tilde(&path.display().to_string())
+    );
+}
+
 /// Sets kaeru up, for `kaeru install`: the line in each PowerShell profile
 /// and in Git Bash's `~/.bashrc`, and a hook for each agent. It starts with
-/// kaeru's frog, and asks before each change.
+/// kaeru's frog, asks before each change, and prints a line for each part.
 ///
 /// # Errors
 ///
@@ -86,62 +229,77 @@ pub fn install() -> Result<()> {
     require_terminal("kaeru install")?;
     crate::tui::greet()?;
     let profiles = profile::profiles();
+    let files = hook_files();
+    let names: Vec<&str> = profiles
+        .iter()
+        .map(|profile| profile.shell)
+        .chain(files.iter().map(|file| file.agent))
+        .collect();
+    let mut list = Checklist::new(&names);
     if profiles.is_empty() {
-        println!("kaeru install found no shell that it sets up: PowerShell, bash, zsh or fish.");
+        list.line(
+            Outcome::Note,
+            "Shells",
+            "none that kaeru sets up: PowerShell, bash, zsh or fish",
+        );
     }
     for profile in &profiles {
-        install_profile(profile)?;
+        install_profile(&mut list, profile)?;
     }
-    for file in hook_files() {
+    for file in &files {
         if !file.agent_is_set_up() {
-            println!(
-                "{} isn't set up on this computer, so it gets no hook.",
-                file.agent
-            );
+            list.line(Outcome::Note, file.agent, "isn't set up on this computer");
             continue;
         }
         if file.command == CODEX_HOOK
             && let Some(config) = codex_config_with_hooks()
         {
-            explain_codex_config(&config);
+            explain_codex_config(&mut list, &config);
             continue;
         }
-        if install_hook(&file)? && file.command == CODEX_HOOK {
-            println!(
-                "Codex runs a new hook only after you trust it. The next time you start Codex, \
-                 it asks about this one, {CODEX_HOOK_NAME:?}: trust it."
+        if install_hook(&mut list, file)? && file.command == CODEX_HOOK {
+            list.line(
+                Outcome::Note,
+                file.agent,
+                &format!("trust the hook {CODEX_HOOK_NAME:?} when Codex asks about it"),
             );
         }
     }
-    if hook_files()
+    if files
         .iter()
         .any(|file| file.command == CODEX_HOOK && file.agent_is_set_up())
     {
-        install_codex_no_daemon()?;
+        install_codex_no_daemon(&mut list)?;
     }
-    println!("\nOpen a new tab and run kaeru doctor to check the setup.");
+    println!("\n{}", summary(list.parts, list.set_up, list.added));
     Ok(())
 }
 
 /// Asks whether the tabs that kaeru tracks should start Codex with
-/// `--no-daemon`, and keeps the answer in kaeru's options.
-fn install_codex_no_daemon() -> Result<()> {
+/// `--no-daemon`, and keeps the answer in kaeru's options. It is a choice,
+/// not a part that has to be set up, so it isn't counted.
+fn install_codex_no_daemon(list: &mut Checklist) -> Result<()> {
     let store = Store::open()?;
     let mut config = store.config();
+    let started = "tracked tabs start it with --no-daemon";
     if config.codex_no_daemon {
-        println!("Tabs that kaeru tracks start Codex with --no-daemon already.");
+        list.line(Outcome::Ok, "Codex", started);
         return Ok(());
     }
     println!(
-        "\nCodex runs its sessions in a shared background server, so its hooks can't tell which \
-         tab a session runs in, and kaeru works it out from when and where the session started. \
-         Started with --no-daemon, a session runs in its tab, and kaeru knows exactly where it \
-         is. Codex's remote control needs the background server, so those sessions can't use it."
+        "\nCodex: started with --no-daemon, a session runs in its tab, so kaeru knows exactly \
+         where it is.\n  Codex's remote control doesn't work in those sessions."
     );
-    if ask("Start Codex with --no-daemon in the tabs that kaeru tracks?")? {
+    if ask("  Start Codex with --no-daemon in the tabs that kaeru tracks?")? {
         config.codex_no_daemon = true;
         store.save_config(&config)?;
-        println!("Done. The tabs that you open from now on start Codex this way.");
+        list.line(Outcome::Added, "Codex", started);
+    } else {
+        list.line(
+            Outcome::Skipped,
+            "Codex",
+            "kaeru works out a session's tab from when and where it started",
+        );
     }
     Ok(())
 }
@@ -203,26 +361,31 @@ pub fn uninstall() -> Result<()> {
     Ok(())
 }
 
-/// Adds kaeru's lines to a shell profile, after asking.
-fn install_profile(profile: &Profile) -> Result<()> {
+/// Adds kaeru's lines to a shell profile, after asking, and prints its line.
+fn install_profile(list: &mut Checklist, profile: &Profile) -> Result<()> {
     let bytes = read_or_empty(&profile.path)?;
+    let loads = loads_kaeru(profile.kind);
     if profile::has_line(&bytes, profile.kind)? {
-        println!("The {} profile loads kaeru already.", profile.shell);
+        list.part(Outcome::Ok, profile.shell, loads);
     } else {
-        println!(
-            "\nkaeru adds these lines to the end of the {} profile, {}:\n    {}\n    {}",
+        explain(
             profile.shell,
-            profile.path.display(),
-            profile::COMMENT,
-            profile.kind.line()
+            "kaeru adds 2 lines to the end of",
+            &profile.path,
         );
-        if ask("Add them?")? {
+        if ask("  Add them?")? {
             write_file(&profile.path, &profile::add_line(&bytes, profile.kind)?)?;
-            println!("Added.");
+            list.part(Outcome::Added, profile.shell, loads);
+        } else {
+            list.part(
+                Outcome::Skipped,
+                profile.shell,
+                "kaeru won't know about its tabs",
+            );
         }
     }
     if let Some(problem) = bash_profile_problem(profile) {
-        println!("{problem}");
+        list.line(Outcome::Problem, profile.shell, &problem);
     }
     Ok(())
 }
@@ -246,21 +409,30 @@ fn bash_profile_problem(profile: &Profile) -> Option<String> {
     })
 }
 
-/// Adds kaeru's hook to an agent's hook file, after asking, and returns
-/// whether it did. It keeps a copy of the file as it was, next to it.
-fn install_hook(file: &HookFile) -> Result<bool> {
+/// Adds kaeru's hook to an agent's hook file, after asking, prints its line,
+/// and returns whether it added the hook. It keeps a copy of the file as it
+/// was, next to it.
+fn install_hook(list: &mut Checklist, file: &HookFile) -> Result<bool> {
     let mut root = read_json(&file.path)?;
+    let runs = "runs kaeru's hook";
     if hooks::has_hook(&root, file.command) {
-        println!("{} runs kaeru's hook already.", file.agent);
+        list.part(Outcome::Ok, file.agent, runs);
         return Ok(false);
     }
-    println!(
-        "\nkaeru adds a SessionStart hook that runs {:?} to {}'s {}.",
-        file.command,
+    explain(
         file.agent,
-        file.path.display()
+        &format!(
+            "kaeru adds a SessionStart hook that runs {:?} to",
+            file.command
+        ),
+        &file.path,
     );
-    if !ask("Add it?")? {
+    if !ask("  Add it?")? {
+        list.part(
+            Outcome::Skipped,
+            file.agent,
+            "no hook, so its sessions won't come back",
+        );
         return Ok(false);
     }
     hooks::add_hook(&mut root, file.command, file.name)
@@ -268,12 +440,12 @@ fn install_hook(file: &HookFile) -> Result<bool> {
     if file.path.exists() {
         fs::copy(&file.path, backup_of(&file.path))?;
         println!(
-            "The file as it was is kept as {}.",
-            backup_of(&file.path).display()
+            "  The file as it was is kept as {}.",
+            crate::tui::home_as_tilde(&backup_of(&file.path).display().to_string())
         );
     }
     write_json(&file.path, &root)?;
-    println!("Added.");
+    list.part(Outcome::Added, file.agent, runs);
     Ok(true)
 }
 
@@ -306,21 +478,23 @@ fn declares_hooks(config: &str) -> bool {
 }
 
 /// Tells you how to add kaeru's hook to a Codex `config.toml` that declares
-/// hooks itself.
-fn explain_codex_config(config: &Path) {
+/// hooks itself, and prints its line.
+fn explain_codex_config(list: &mut Checklist, config: &Path) {
     if fs::read_to_string(config).is_ok_and(|text| text.contains(CODEX_HOOK)) {
-        println!(
-            "Codex runs kaeru's hook already, from {}.",
-            config.display()
-        );
+        list.part(Outcome::Ok, "Codex", "runs kaeru's hook, from config.toml");
         return;
     }
     println!(
-        "\nCodex declares hooks in {} already, and it warns when hooks.json has hooks too. \
+        "\nCodex: declares hooks in {} already, and warns when hooks.json has hooks too. \
          Add this to it yourself, and trust the hook when Codex asks about it:\n\n\
          [[hooks.SessionStart]]\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\n\
          command = {CODEX_HOOK:?}\nstatusMessage = {CODEX_HOOK_NAME:?}\n",
-        config.display()
+        crate::tui::home_as_tilde(&config.display().to_string())
+    );
+    list.part(
+        Outcome::Skipped,
+        "Codex",
+        "add the hook to config.toml yourself, as shown above",
     );
 }
 
@@ -434,6 +608,32 @@ fn on_path(program: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_summary_says_how_much_is_set_up() {
+        assert!(summary(4, 4, 0).starts_with("Everything was set up already."));
+        assert!(summary(4, 4, 2).starts_with("Everything is set up."));
+        assert!(summary(4, 3, 1).starts_with("Set up 3 of 4."));
+        assert!(summary(4, 3, 1).ends_with("run kaeru doctor to check it."));
+    }
+
+    #[test]
+    fn names_line_up_in_a_column() {
+        assert_eq!(
+            name_column(&["Git Bash", "Windows PowerShell", "Codex"]),
+            20
+        );
+        assert_eq!(name_column(&[]), 2);
+    }
+
+    #[test]
+    fn labels_have_the_doctor_s_colors() {
+        assert_eq!(Outcome::Ok.color(), Color::Green);
+        assert_eq!(Outcome::Added.color(), Color::Green);
+        assert_eq!(Outcome::Skipped.color(), Color::Yellow);
+        assert_eq!(Outcome::Problem.color(), Color::Red);
+        assert!(Outcome::Skipped.label().len() < 9);
+    }
 
     #[test]
     fn codex_s_trust_records_declare_no_hooks() {

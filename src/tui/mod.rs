@@ -799,7 +799,7 @@ fn folder_name(cwd: &str) -> &str {
 
 /// Returns a folder's path with the home folder written as `~`, which makes
 /// it shorter.
-fn home_as_tilde(cwd: &str) -> String {
+pub fn home_as_tilde(cwd: &str) -> String {
     let Some(home) = dirs::home_dir() else {
         return cwd.into();
     };
