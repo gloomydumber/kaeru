@@ -388,7 +388,6 @@ const RUN_FILE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// and terminals on macOS start bash, or `~/.bashrc` when there are none,
 /// then goes to the folder and runs the command.
 pub fn bash_run_script(cwd: &str, run: &[String]) -> String {
-    let words: Vec<String> = run.iter().map(|word| bash_word(word)).collect();
     format!(
         "# kaeru wrote this file, for bash to read instead of ~/.bashrc when it\n\
          # brings back a tab with its agent session. kaeru deletes it later.\n\
@@ -403,10 +402,57 @@ pub fn bash_run_script(cwd: &str, run: &[String]) -> String {
          done\n\
          [ -z \"$__kaeru_login\" ] && [ -f ~/.bashrc ] && . ~/.bashrc\n\
          unset __kaeru_login __kaeru_file\n\
-         cd -- {} && {}\n",
-        bash_word(cwd),
+         {}\n",
+        bash_run_line(cwd, run)
+    )
+}
+
+/// Returns the bash line that goes to the folder, then runs the command.
+pub fn bash_run_line(cwd: &str, run: &[String]) -> String {
+    let words: Vec<String> = run.iter().map(|word| bash_word(word)).collect();
+    format!("cd -- {} && {}", bash_word(cwd), words.join(" "))
+}
+
+/// Returns the PowerShell lines that go to the folder, then run the command.
+/// Words that aren't plain are quoted.
+pub fn powershell_run_lines(cwd: &str, run: &[String]) -> String {
+    let words: Vec<String> = run.iter().map(|word| powershell_word(word)).collect();
+    format!(
+        "Set-Location -LiteralPath '{}'\n& {}",
+        cwd.replace('\'', "''"),
         words.join(" ")
     )
+}
+
+/// Returns one word of a PowerShell command line: as it is when it holds only
+/// letters, digits, `-`, `_` and `.`, and in single quotes otherwise.
+fn powershell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "''"))
+    }
+}
+
+/// Returns the code that `shell` runs to go to the folder and run the
+/// command. The snippet's `kaeru` function runs it for `kaeru resume`.
+///
+/// # Errors
+///
+/// Fails for a shell whose snippet is not built yet.
+pub fn run_code(shell: Shell, cwd: &str, run: &[String]) -> Result<String> {
+    match shell {
+        Shell::Powershell => Ok(powershell_run_lines(cwd, run)),
+        Shell::Bash => Ok(bash_run_line(cwd, run)),
+        _ => bail!(
+            "`kaeru init {}` is not built yet. See the roadmap in README.md.",
+            shell.name()
+        ),
+    }
 }
 
 /// Returns one word of a bash command line: as it is when it holds only
@@ -637,11 +683,21 @@ mod tests {
     /// prints. bash runs no prompt in `-c` mode, so the script calls the
     /// prompt command itself.
     fn run_bash_snippet(bash: &Path, dir: &Path, script: &str) -> String {
+        run_bash_snippet_with(bash, dir, "", script)
+    }
+
+    /// Runs `script` as [`run_bash_snippet`] does, with `first` at the start
+    /// of the stand-in for `kaeru`, so that it can answer some commands
+    /// itself.
+    fn run_bash_snippet_with(bash: &Path, dir: &Path, first: &str, script: &str) -> String {
         let cwd_file = dir.join("tab.cwd");
         let stand_in = dir.join("kaeru");
         std::fs::write(
             &stand_in,
-            format!("#!/bin/sh\nprintf '%s\n' '{}'\n", cwd_file.display()),
+            format!(
+                "#!/bin/sh\n{first}\nprintf '%s\n' '{}'\n",
+                cwd_file.display()
+            ),
         )
         .unwrap();
         #[cfg(unix)]
@@ -748,6 +804,33 @@ mod tests {
     }
 
     #[test]
+    fn the_bash_function_runs_the_code_that_kaeru_resume_prints() {
+        let Some(bash) = test_bash() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("it's here")).unwrap();
+        let answer = format!(
+            "if [ \"$*\" = 'resume --shell bash' ]; then\n\
+             echo 'Resuming the session' >&2\n\
+             printf '%s\\n' {}\n\
+             exit 0\nfi",
+            bash_word(&bash_run_line("it's here", &["pwd".into()]))
+        );
+        let shown = run_bash_snippet_with(
+            &bash,
+            dir.path(),
+            &answer,
+            ". ./snippet.sh; kaeru resume; kaeru list",
+        );
+        let mut lines = shown.lines();
+        assert!(
+            lines.next().is_some_and(|pwd| pwd.ends_with("/it's here")),
+            "{shown}"
+        );
+        // Other commands run kaeru as they are.
+        assert!(lines.next().is_some_and(|line| line.ends_with("tab.cwd")));
+    }
+
+    #[test]
     fn the_codex_function_comes_only_with_its_option() {
         let plain = powershell_snippet(&Config::default());
         assert!(!plain.contains("function global:codex"));
@@ -816,11 +899,19 @@ mod tests {
     /// starts in an interactive console, so the test lifts that check.
     #[cfg(windows)]
     fn prompt_after(commands: &str) -> String {
+        run_powershell_snippet("", &format!("{commands}\nprompt"))
+    }
+
+    /// Runs the PowerShell snippet as [`prompt_after`] does, then `commands`,
+    /// with `first` at the start of the stand-in for `kaeru`, so that it can
+    /// answer some commands itself, and returns what it all printed.
+    #[cfg(windows)]
+    fn run_powershell_snippet(first: &str, commands: &str) -> String {
         let dir = tempfile::tempdir().unwrap();
         let cwd_file = dir.path().join("tab.cwd");
         std::fs::write(
             dir.path().join("kaeru.cmd"),
-            format!("@echo {}\r\n", cwd_file.display()),
+            format!("@echo off\r\n{first}\r\necho {}\r\n", cwd_file.display()),
         )
         .unwrap();
         let snippet = POWERSHELL.replace(
@@ -829,7 +920,7 @@ mod tests {
         );
         let script = format!(
             "$env:PATH = '{};' + $env:SystemRoot + '\\System32'\n\
-             function global:prompt {{ \"theme sees $?\" }}\n{snippet}\n{commands}\nprompt",
+             function global:prompt {{ \"theme sees $?\" }}\n{snippet}\n{commands}",
             dir.path().display()
         );
         let powershell = std::path::Path::new(&std::env::var("SystemRoot").unwrap())
@@ -845,6 +936,42 @@ mod tests {
             .output()
             .unwrap();
         String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_powershell_function_runs_the_code_that_kaeru_resume_prints() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("it's here");
+        std::fs::create_dir(&folder).unwrap();
+        // The stand-in echoes each line of the code, with ^ before &, which
+        // cmd.exe would read as a second command.
+        let code = powershell_run_lines(
+            &folder.display().to_string(),
+            &["Convert-Path".into(), ".".into()],
+        );
+        let echoes: Vec<String> = code
+            .lines()
+            .map(|line| format!("echo {}", line.replace('&', "^&")))
+            .collect();
+        let answer = format!(
+            "if not \"%~1 %~2 %~3\"==\"resume --shell powershell\" goto other\r\n\
+             echo Resuming the session 1>&2\r\n{}\r\nexit /b 0\r\n:other",
+            echoes.join("\r\n")
+        );
+        let shown = run_powershell_snippet(&answer, "kaeru resume\nkaeru list");
+        let mut lines = shown.lines();
+        assert_eq!(
+            lines.next().map(str::trim),
+            Some(folder.display().to_string().as_str()),
+            "{shown}"
+        );
+        // Other commands run kaeru as they are.
+        assert!(
+            lines
+                .next()
+                .is_some_and(|line| line.trim().ends_with("tab.cwd"))
+        );
     }
 
     #[cfg(windows)]

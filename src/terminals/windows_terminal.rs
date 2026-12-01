@@ -183,28 +183,9 @@ fn quote(value: &str) -> String {
 }
 
 /// Returns the PowerShell script that a tab runs: it goes to the folder, then
-/// runs the command. Words that aren't plain are quoted.
+/// runs the command.
 fn tab_script(cwd: &str, run: &[String]) -> String {
-    let words: Vec<String> = run.iter().map(|word| powershell_word(word)).collect();
-    format!(
-        "Set-Location -LiteralPath '{}'\n& {}",
-        cwd.replace('\'', "''"),
-        words.join(" ")
-    )
-}
-
-/// Returns one word of a PowerShell command line: as it is when it holds only
-/// letters, digits, `-`, `_` and `.`, and in single quotes otherwise.
-fn powershell_word(word: &str) -> String {
-    let plain = !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    if plain {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "''"))
-    }
+    crate::shells::powershell_run_lines(cwd, run)
 }
 
 /// Returns text as UTF-16 bytes, low byte first, which is how

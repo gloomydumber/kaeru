@@ -20,7 +20,7 @@ use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Seen, Tab};
 use crate::os;
 use crate::procs::{self, system::SystemTable};
-use crate::shells;
+use crate::shells::{self, Shell};
 use crate::store::{self, Store, StoredNote};
 use crate::terminals::{self, Env, TabToOpen};
 use picker::{Choice, Entry, Picker};
@@ -420,11 +420,27 @@ pub fn greet() -> io::Result<()> {
 /// up, which a question would read as its answer, so a restored tab only says
 /// that you can run `kaeru resume`.
 ///
+/// With `shell`, kaeru prints the code that resumes the session for that
+/// shell to run, and its messages go to stderr. The snippet's `kaeru`
+/// function runs `kaeru resume` that way, so that the session runs in the
+/// tab's shell, as if you typed its command, and no kaeru process waits
+/// while it runs. A kaeru that waits would keep its own file in use, and on
+/// Windows, an update can't replace a file that is in use.
+///
 /// # Errors
 ///
 /// Fails when the state folder or the session id can't be read, or the
 /// agent can't be started.
-pub fn resume() -> Result<ExitCode> {
+pub fn resume(shell: Option<Shell>) -> Result<ExitCode> {
+    // What the shell runs goes to stdout, so with a shell, the messages for
+    // you go to stderr, which the shell shows.
+    let say = |message: String| {
+        if shell.is_some() {
+            eprintln!("{message}");
+        } else {
+            println!("{message}");
+        }
+    };
     let store = Store::open()?;
     let config = store.config();
     let mut table = SystemTable::snapshot();
@@ -435,7 +451,7 @@ pub fn resume() -> Result<ExitCode> {
         .map(|(_, terminal)| terminal)
         .filter(|terminal| terminal.tab_id.is_some())
     else {
-        println!("This isn't a tab that its terminal restored, so no session waits in it.");
+        say("This isn't a tab that its terminal restored, so no session waits in it.".into());
         return Ok(ExitCode::SUCCESS);
     };
     let reviewed = store::review(&store, &table, &session, config.single_window_close);
@@ -456,7 +472,7 @@ pub fn resume() -> Result<ExitCode> {
             .then(|| (reviewed.stored.clone(), note.clone(), orphan))
     });
     let Some((stored, note, orphan)) = found else {
-        println!("No agent session waits to be resumed in this tab.");
+        say("No agent session waits to be resumed in this tab.".into());
         return Ok(ExitCode::SUCCESS);
     };
     let Some(agent) = Agent::from_id(&note.agent) else {
@@ -470,15 +486,23 @@ pub fn resume() -> Result<ExitCode> {
             table.end(shell);
         }
         std::thread::sleep(PAUSE);
-        println!(
+        say(format!(
             "Ended the {} session that ran without a window.",
             agent.name()
-        );
+        ));
     }
     store.remove(&stored);
     let note = &note;
     let words = agent.resume_command(note);
-    println!("Resuming the {} session: {}", agent.name(), words.join(" "));
+    say(format!(
+        "Resuming the {} session: {}",
+        agent.name(),
+        words.join(" ")
+    ));
+    if let Some(shell) = shell {
+        println!("{}", shells::run_code(shell, &note.cwd, &words)?);
+        return Ok(ExitCode::SUCCESS);
+    }
     let status = command_for(&words)?
         .current_dir(&note.cwd)
         .status()

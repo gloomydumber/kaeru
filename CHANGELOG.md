@@ -8,6 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Fixed
+
+- `kaeru resume` runs the session's resume command in the tab's shell, as if you typed it, and
+  exits, so that no kaeru process waits while the session runs. Before, updating kaeru failed
+  on Windows while a resumed session was open, because the waiting kaeru kept its file in use.
+  Open shells get this with their next start.
+
 ## [0.1.3] - 2026-12-01
 
 ### Added

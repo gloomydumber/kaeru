@@ -18,6 +18,29 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and
         [Console]::OutputEncoding = $__kaeru_encoding
         Remove-Variable -Name __kaeru_encoding
     }
+    # kaeru resume prints the code that resumes the session, and this runs it
+    # here, as if you typed it, so that no kaeru process waits while the
+    # session runs. A kaeru that waits keeps its file in use, which an update
+    # can't replace on Windows. Other commands run kaeru as they are.
+    function global:kaeru {
+        $kaeru = Get-Command -Name kaeru -CommandType Application -ErrorAction Stop |
+            Select-Object -First 1
+        if ($args.Count -ne 1 -or $args[0] -ne 'resume') {
+            & $kaeru.Source @args
+            return
+        }
+        $encoding = [Console]::OutputEncoding
+        try {
+            # kaeru prints the folder, which can hold any character, as UTF-8.
+            [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+            $code = (& $kaeru.Source resume --shell powershell) -join "`n"
+        } finally {
+            [Console]::OutputEncoding = $encoding
+        }
+        if ($code) {
+            Invoke-Expression -Command $code
+        }
+    }
     if ($global:__kaeru_cwd_file) {
         # The prompt writes the folder to the tab's .cwd file when it changes,
         # and touches the file at every prompt, without starting a process.

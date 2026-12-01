@@ -126,7 +126,7 @@ that bash starts, such as an agent, keeps an intact lineage up to that bash.
 ## Tracking a tab
 
 `kaeru init <shell>` prints a snippet for the shell, and one line in the shell's profile or rc
-file loads it, the same way zoxide and starship are set up. The snippet does two things:
+file loads it, the same way zoxide and starship are set up. The snippet does three things:
 
 1. When the shell starts, it runs `kaeru shell start` once. kaeru writes the tab's note, and if
    tabs are waiting and nobody has been asked about them yet, the tab shows the picker at its
@@ -134,6 +134,11 @@ file loads it, the same way zoxide and starship are set up. The snippet does two
 2. Whenever the folder changes, the shell writes it to the note's `.cwd` file itself, so that no
    process starts on each prompt. At the other prompts it only updates the file's time, so the
    file's time says when the prompt last showed.
+3. It adds a `kaeru` function, which runs kaeru as it is, except for `kaeru resume`. For that,
+   it runs `kaeru resume --shell <shell>`, which prints the code that goes to the session's
+   folder and runs its resume command, and the shell runs that code, as if you typed it. So no
+   kaeru process waits while the session runs. A kaeru that waits keeps its own file in use, and
+   on Windows, updating kaeru can't replace a file that is in use.
 
 In PowerShell, the snippet wraps the `prompt` function. In bash, it puts a function first in
 `PROMPT_COMMAND`, so that prompt themes that set `PROMPT_COMMAND` before it, such as starship,
@@ -274,8 +279,10 @@ and the adapter reports it (`tab_id`) and says that the terminal restores its ta
    from the terminal's run before, whose terminal process is gone. The old shell note is done.
    When an agent session ran in the tab, its note stays, and the tab prints one line: that it
    had a session, and that `kaeru resume` resumes it.
-3. `kaeru resume`, which you run in the tab, starts the agent's resume command in the tab, as a
-   process of its own with the tab's console, and deletes the note.
+3. `kaeru resume`, which you run in the tab, deletes the note and runs the agent's resume
+   command in the tab's shell, through the snippet's `kaeru` function (see
+   [Tracking a tab](#tracking-a-tab)). Without the function, kaeru starts the command itself,
+   as a process of its own with the tab's console, and waits for it.
 4. Waiting notes whose tabs didn't come back two minutes after the terminal started never
    will, so the next tab that starts forgets them.
 

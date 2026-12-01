@@ -50,7 +50,11 @@ enum Command {
         event: ShellEvent,
     },
     /// Resume this tab's agent session, after the terminal restored the tab
-    Resume,
+    Resume {
+        /// Print the code that resumes it for this shell, which runs it
+        #[arg(long, value_enum, hide = true)]
+        shell: Option<shells::Shell>,
+    },
     /// Called by an agent's hook, not by you
     #[command(hide = true)]
     Hook {
@@ -95,7 +99,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Uninstall) => install::uninstall().map(|()| ExitCode::SUCCESS),
         Some(Command::Doctor) => install::doctor(),
         Some(Command::Options) => tui::options().map(|()| ExitCode::SUCCESS),
-        Some(Command::Resume) => tui::resume(),
+        Some(Command::Resume { shell }) => tui::resume(shell),
         Some(Command::Init { shell }) => shells::print_init(shell).map(|()| ExitCode::SUCCESS),
         Some(Command::Shell {
             event: ShellEvent::Start { pid, parent },

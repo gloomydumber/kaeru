@@ -26,6 +26,21 @@ __kaeru_init() {
             read -r parent <"/proc/$PPID/winpid"
         fi
     fi
+    # kaeru resume prints the code that resumes the session, and this runs it
+    # here, as if you typed it, so that no kaeru process waits while the
+    # session runs. A kaeru that waits keeps its file in use, which an update
+    # can't replace on Windows. Other commands run kaeru as they are.
+    kaeru() {
+        if [ "$#" -ne 1 ] || [ "$1" != resume ]; then
+            command kaeru "$@"
+            return
+        fi
+        local code
+        code=$(command kaeru resume --shell bash) || return
+        if [ -n "$code" ]; then
+            eval "$code"
+        fi
+    }
     output=$(command kaeru shell start --pid "$__kaeru_pid" ${parent:+--parent "$parent"})
     # Exit code 3: tabs are waiting, and this tab is the one that asks. 5: the
     # same, in a terminal that gives Windows programs no console, as mintty,
