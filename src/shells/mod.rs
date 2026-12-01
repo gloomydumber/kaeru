@@ -877,6 +877,21 @@ mod tests {
     /// zsh runs no prompt in `-c` mode, so the script calls the precmd
     /// function itself.
     fn run_zsh_snippet_with(zsh: &Path, dir: &Path, first: &str, script: &str) -> String {
+        write_zsh_snippet(dir, first);
+        let output = std::process::Command::new(zsh)
+            .args(["-f", "-i", "-c"])
+            .arg(format!("cd \"$1\" && PATH=\"$PWD:$PATH\" && {script}"))
+            .arg("zsh")
+            .arg(dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    /// Writes the zsh snippet to `dir`, and a stand-in for `kaeru` that
+    /// tracks the tab in `dir/tab.cwd`, with `first` at its start, so that
+    /// it can answer some commands itself.
+    fn write_zsh_snippet(dir: &Path, first: &str) {
         let cwd_file = dir.join("tab.cwd");
         let stand_in = dir.join("kaeru");
         std::fs::write(
@@ -893,14 +908,59 @@ mod tests {
             std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         std::fs::write(dir.join("snippet.zsh"), ZSH).unwrap();
-        let output = std::process::Command::new(zsh)
-            .args(["-f", "-i", "-c"])
-            .arg(format!("cd \"$1\" && PATH=\"$PWD:$PATH\" && {script}"))
-            .arg("zsh")
-            .arg(dir)
-            .output()
+    }
+
+    /// Waits up to ten seconds for a file to exist, and returns whether it
+    /// does.
+    #[cfg(target_os = "macos")]
+    fn appears(file: &Path) -> bool {
+        (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            file.exists()
+        })
+    }
+
+    // A terminal that goes away hangs up the program in the tab, and zsh can
+    // run its precmd functions once more after that program ended. macOS's
+    // `script` gives zsh a terminal, as a tab has, and ending `script` hangs
+    // it up. In a tab, zsh runs under login, which leads the terminal's
+    // session and gets the hangup in zsh's place, so here sh does that.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_prompt_after_the_terminal_hung_up_doesn_t_count() {
+        use std::io::Write;
+
+        let Some(zsh) = test_zsh() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        write_zsh_snippet(dir.path(), "");
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut script = std::process::Command::new("script")
+            .args(["-q", "/dev/null", "/bin/sh", "-c", "\"$0\" -f -i; :"])
+            .arg(&zsh)
+            .current_dir(dir.path())
+            .env("PATH", path)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
             .unwrap();
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
+        let mut input = script.stdin.take().unwrap();
+        writeln!(input, ". ./snippet.zsh").unwrap();
+        let cwd_file = dir.path().join("tab.cwd");
+        let started = dir.path().join("started");
+        assert!(appears(&cwd_file), "the first prompt wrote the folder");
+        writeln!(input, ": >started; sleep 60").unwrap();
+        assert!(appears(&started), "the command runs");
+        let written = std::fs::metadata(&cwd_file).unwrap().modified().unwrap();
+        script.kill().unwrap();
+        script.wait().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let after = std::fs::metadata(&cwd_file).unwrap().modified().unwrap();
+        assert_eq!(after, written, "the prompt after the hangup counted");
     }
 
     #[test]

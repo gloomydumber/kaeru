@@ -202,7 +202,11 @@ message has no conversation file), the agent starts fresh. If the agent ended bu
 open, the tab comes back as a plain shell. kaeru knows the agent ended when the tab's prompt
 showed again after the agent started, from the time of the tab's `.cwd` file, because the shell
 shows its prompt only once the agent no longer runs. Start times are whole seconds, so the
-prompt must have shown at least two seconds after the agent started.
+prompt must have shown at least two seconds after the agent started. A terminal that goes away
+hangs up the program in each tab, and the agent ends with it. The shell can then run its prompt
+function once more before it ends too, although that prompt never shows. So the zsh snippet
+leaves the file alone when it can no longer open the terminal, `/dev/tty`, to avoid taking an
+agent that the terminal ended for one that you quit.
 
 ### Codex's shared server
 

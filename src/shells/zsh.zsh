@@ -8,7 +8,9 @@ __kaeru_init() {
     [[ -o interactive ]] || return
     # Loaded once, also when ~/.zshrc runs again in the same shell.
     (( ${+__kaeru_cwd_file} )) && return
-    typeset -g __kaeru_cwd_file= __kaeru_ask= __kaeru_last_cwd=
+    typeset -g __kaeru_cwd_file= __kaeru_ask= __kaeru_last_cwd= __kaeru_tty=
+    # Whether the shell has a terminal, as a tab's shell has.
+    { : </dev/tty } 2>/dev/null && __kaeru_tty=1
     # kaeru resume prints the code that resumes the session, and this runs it
     # here, as if you typed it, so that no kaeru process waits while the
     # session runs. A kaeru that waits keeps its file in use, which an update
@@ -45,6 +47,13 @@ __kaeru_precmd() {
     # Prompt themes and other precmd functions see whether the last command
     # failed, from $?, which this function's own commands would reset.
     local last=$?
+    # When the terminal goes away, it hangs up the program that runs in the
+    # tab, and the shell can get here once more before it ends too. That
+    # prompt never shows, so it doesn't count: an agent that the terminal
+    # ended didn't end by itself.
+    if [[ -n $__kaeru_tty ]] && ! { : </dev/tty } 2>/dev/null; then
+        return $last
+    fi
     if [[ -n $__kaeru_ask ]]; then
         # The picker waits for the user, so it shows at the first prompt and
         # not while ~/.zshrc runs.
