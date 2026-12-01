@@ -8,6 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- fish: `kaeru init fish` prints the snippet for fish 3.1 and later, and `kaeru install` adds
+  `kaeru init fish | source` to `config.fish` when fish is installed. On Linux, `kaeru install`
+  also adds bash's line to `~/.bashrc`. kaeru doesn't know Linux terminals yet, so it tracks no
+  tabs there so far.
+
 ### Changed
 
 - `kaeru doctor` shows its labels in color: `ok` in green, `problem` in red and `note` in

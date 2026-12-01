@@ -130,8 +130,9 @@ windows and in Warp, and on macOS, in Terminal, iTerm2, Ghostty and Warp with zs
 2. Run `kaeru install`. To learn about your tabs, kaeru needs two things, and it asks before it
    adds each one:
    - a line in your PowerShell profile, and in Git Bash's `~/.bashrc` when you have Git Bash,
-     which tells kaeru about each new tab and keeps track of its folder (on macOS and Linux,
-     the line goes in `~/.zshrc`; on Linux, kaeru doesn't know the terminals yet, as the
+     which tells kaeru about each new tab and keeps track of its folder (on macOS, the line
+     goes in `~/.zshrc`, and in fish's `config.fish` when you have fish; on Linux, it goes in
+     `~/.bashrc` too, but kaeru doesn't know the terminals there yet, as the
      [roadmap](#roadmap) shows);
    - a `SessionStart` hook for each agent you use, Claude Code and Codex, which tells kaeru
      which conversation runs in which tab. It keeps a copy of each agent's file as it was.
@@ -189,7 +190,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M2 | Git Bash (mintty) and bash | done |
 | M3 | Warp: resume agent sessions in the tabs that Warp brings back | done |
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | done |
-| M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | planned |
+| M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | in progress: fish is built, the terminals are next |
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a
 tab was running, split panes, and more package managers (winget, which is in review, and Homebrew).

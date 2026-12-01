@@ -87,9 +87,7 @@ pub fn install() -> Result<()> {
     crate::tui::greet()?;
     let profiles = profile::profiles();
     if profiles.is_empty() {
-        println!(
-            "kaeru install sets up PowerShell on Windows so far. See the roadmap in README.md."
-        );
+        println!("kaeru install found no shell that it sets up: PowerShell, bash, zsh or fish.");
     }
     for profile in &profiles {
         install_profile(profile)?;
@@ -229,10 +227,10 @@ fn install_profile(profile: &Profile) -> Result<()> {
     Ok(())
 }
 
-/// Returns what is wrong when Git Bash wouldn't run kaeru's line in
+/// Returns what is wrong when bash wouldn't run kaeru's line in
 /// `~/.bashrc`: its `~/.bash_profile`, which login shells read instead,
-/// doesn't read `~/.bashrc`. When there is no `~/.bash_profile`, Git Bash
-/// writes one that does.
+/// doesn't read `~/.bashrc`. Git Bash and some terminals start login shells.
+/// When there is no `~/.bash_profile`, Git Bash writes one that does.
 fn bash_profile_problem(profile: &Profile) -> Option<String> {
     if profile.kind != profile::Kind::Bash {
         return None;
@@ -241,7 +239,7 @@ fn bash_profile_problem(profile: &Profile) -> Option<String> {
     let text = fs::read_to_string(&bash_profile).ok()?;
     (!profile::reads_bashrc(&text)).then(|| {
         format!(
-            "{} doesn't read ~/.bashrc, and Git Bash reads only that file, so add this line to \
+            "{} doesn't read ~/.bashrc, and login shells, such as Git Bash's, read only that file, so add this line to \
              it:\n    test -f ~/.bashrc && . ~/.bashrc",
             bash_profile.display()
         )

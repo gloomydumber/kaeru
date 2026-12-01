@@ -22,6 +22,10 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # The snippet tests run real shells, and skip a shell that is missing.
+      - name: Install zsh and fish
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh fish
       - name: Format
         run: cargo fmt --all --check
       - name: Lint

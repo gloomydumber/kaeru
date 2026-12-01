@@ -100,7 +100,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Doctor) => install::doctor(),
         Some(Command::Options) => tui::options().map(|()| ExitCode::SUCCESS),
         Some(Command::Resume { shell }) => tui::resume(shell),
-        Some(Command::Init { shell }) => shells::print_init(shell).map(|()| ExitCode::SUCCESS),
+        Some(Command::Init { shell }) => {
+            shells::print_init(shell);
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Command::Shell {
             event: ShellEvent::Start { pid, parent },
         }) => Ok(shells::start(pid, parent)),

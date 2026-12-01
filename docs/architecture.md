@@ -89,8 +89,9 @@ adapter for a made-up terminal. It is compiled with the tests, and you copy it w
 ### `src/shells/`
 
 The snippets that `kaeru init <shell>` prints, one per shell (`powershell.ps1`, `bash.sh`,
-`zsh.zsh`), and the `codex` function that the `codex-no-daemon` option adds to each
-(`powershell-codex.ps1`, and `bash-codex.sh`, which runs in bash and zsh).
+`zsh.zsh`, `fish.fish`), and the `codex` function that the `codex-no-daemon` option adds to
+each (`powershell-codex.ps1`, `bash-codex.sh`, which runs in bash and zsh, and
+`fish-codex.fish`).
 
 ### `src/agents/`
 
@@ -105,8 +106,8 @@ The picker and its options screen (`picker.rs`), reopening the tabs that the use
 
 ### `src/install/`
 
-`kaeru install` and `kaeru uninstall`, with the shell profiles, PowerShell's, Git Bash's and
-zsh's (`profile.rs`), and the agents' hook files (`hooks.rs`), and `kaeru doctor` (`doctor.rs`).
+`kaeru install` and `kaeru uninstall`, with the shell profiles, PowerShell's, bash's, zsh's
+and fish's (`profile.rs`), and the agents' hook files (`hooks.rs`), and `kaeru doctor` (`doctor.rs`).
 
 ### `tests/`
 
@@ -159,6 +160,14 @@ kaeru reads that as `C:\code`. The bash snippet runs in bash 3.2 and later, the 
 ships. In zsh, the snippet adds a `precmd` function with `add-zsh-hook`, so that other `precmd`
 functions, such as prompt themes, keep working, and it also returns the last command's status.
 bash and zsh write the file with `>|`, which writes even when the `noclobber` option is on.
+In fish, the snippet handles the `fish_prompt` event, and fish keeps the last command's status
+for the prompt around event handlers. fish's `>` always writes, because fish has no
+`noclobber`. The fish snippet needs fish 3.1 or later.
+
+`kaeru install` adds the line to `~/.bashrc` on Linux, to `~/.zshrc` (or the one in
+`ZDOTDIR`) when zsh is installed, and to fish's `config.fish` (in `XDG_CONFIG_HOME`, by default
+`~/.config/fish/`) when fish is installed. The line in `config.fish` is
+`kaeru init fish | source`.
 
 kaeru writes notes only for tabs of terminals that it has an adapter for, because only those can
 be reopened. A shell inside another program in a tab, such as a nested shell or an editor,
@@ -209,7 +218,10 @@ prompt must have shown at least two seconds after the agent started. A terminal 
 hangs up the program in each tab, and the agent ends with it. The shell can then run its prompt
 function once more before it ends too, although that prompt never shows. So the zsh snippet
 leaves the file alone when it can no longer open the terminal, `/dev/tty`, to avoid taking an
-agent that the terminal ended for one that you quit.
+agent that the terminal ended for one that you quit. On macOS, this happens because `login`,
+not the shell, leads the tab's session and gets the hangup. On Linux, the terminals start the
+shell directly, the shell gets the hangup itself and ends at once, and bash ran no prompt after
+a hangup in kitty, WezTerm, GNOME Terminal or Ghostty, so the bash snippet has no such check.
 
 ### Codex's shared server
 

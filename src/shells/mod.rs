@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
 use crate::agents::{Agent, codex};
 use crate::engine::config::Config;
@@ -43,6 +43,13 @@ const BASH_CODEX: &str = include_str!("bash-codex.sh");
 
 /// The zsh snippet.
 const ZSH: &str = include_str!("zsh.zsh");
+
+/// The fish snippet, for fish 3.1 and later.
+const FISH: &str = include_str!("fish.fish");
+
+/// The fish function that starts Codex with `--no-daemon`, which the fish
+/// snippet ends with when the `codex-no-daemon` option is on.
+const FISH_CODEX: &str = include_str!("fish-codex.fish");
 
 /// The exit code of `kaeru shell start` that tells the snippet to show the
 /// picker.
@@ -90,47 +97,20 @@ pub enum Shell {
     Fish,
 }
 
-impl Shell {
-    /// Returns the shell's name, as `kaeru init` takes it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Shell::Powershell => "powershell",
-            Shell::Bash => "bash",
-            Shell::Zsh => "zsh",
-            Shell::Fish => "fish",
-        }
-    }
-}
-
 /// Prints the snippet for `shell`, as the user's options want it.
-///
-/// # Errors
-///
-/// Fails for a shell whose snippet is not built yet.
-pub fn print_init(shell: Shell) -> Result<()> {
+pub fn print_init(shell: Shell) {
     let config = || {
         Store::open()
             .map(|store| store.config())
             .unwrap_or_default()
     };
-    match shell {
-        Shell::Powershell => {
-            print!("{}", powershell_snippet(&config()));
-            Ok(())
-        }
-        Shell::Bash => {
-            print!("{}", bash_snippet(&config()));
-            Ok(())
-        }
-        Shell::Zsh => {
-            print!("{}", zsh_snippet(&config()));
-            Ok(())
-        }
-        Shell::Fish => bail!(
-            "`kaeru init {}` is not built yet. See the roadmap in README.md.",
-            shell.name()
-        ),
-    }
+    let snippet = match shell {
+        Shell::Powershell => powershell_snippet(&config()),
+        Shell::Bash => bash_snippet(&config()),
+        Shell::Zsh => zsh_snippet(&config()),
+        Shell::Fish => fish_snippet(&config()),
+    };
+    print!("{snippet}");
 }
 
 /// Returns the PowerShell snippet: the part that tracks the tab and, when the
@@ -158,6 +138,18 @@ fn bash_snippet(config: &Config) -> String {
 /// Returns the zsh snippet, with the same Codex function as bash's.
 fn zsh_snippet(config: &Config) -> String {
     with_codex_function(ZSH, config)
+}
+
+/// Returns the fish snippet, followed by fish's function that starts Codex
+/// with `--no-daemon` when the `codex-no-daemon` option is on.
+fn fish_snippet(config: &Config) -> String {
+    let mut snippet = FISH.to_string();
+    if config.codex_no_daemon {
+        snippet.push_str(
+            &FISH_CODEX.replace("KAERU_ONE_OFF_COMMANDS", &codex::ONE_OFF_COMMANDS.join(" ")),
+        );
+    }
+    snippet
 }
 
 /// Returns `snippet`, followed by the function that starts Codex with
@@ -528,19 +520,38 @@ fn powershell_word(word: &str) -> String {
 
 /// Returns the code that `shell` runs to go to the folder and run the
 /// command. The snippet's `kaeru` function runs it for `kaeru resume`.
-///
-/// # Errors
-///
-/// Fails for a shell whose snippet is not built yet.
-pub fn run_code(shell: Shell, cwd: &str, run: &[String]) -> Result<String> {
+pub fn run_code(shell: Shell, cwd: &str, run: &[String]) -> String {
     match shell {
-        Shell::Powershell => Ok(powershell_run_lines(cwd, run)),
+        Shell::Powershell => powershell_run_lines(cwd, run),
         // zsh reads bash's quoting the same way.
-        Shell::Bash | Shell::Zsh => Ok(bash_run_line(cwd, run)),
-        Shell::Fish => bail!(
-            "`kaeru init {}` is not built yet. See the roadmap in README.md.",
-            shell.name()
-        ),
+        Shell::Bash | Shell::Zsh => bash_run_line(cwd, run),
+        Shell::Fish => fish_run_line(cwd, run),
+    }
+}
+
+/// Returns the fish line that goes to the folder, then runs the command, if
+/// there is one.
+pub fn fish_run_line(cwd: &str, run: &[String]) -> String {
+    let cd = format!("cd -- {}", fish_word(cwd));
+    if run.is_empty() {
+        return cd;
+    }
+    let words: Vec<String> = run.iter().map(|word| fish_word(word)).collect();
+    format!("{cd} && {}", words.join(" "))
+}
+
+/// Returns one word of a fish command line: as it is when it holds only
+/// letters, digits and `-_./:=@%+,`, and in single quotes otherwise, where
+/// fish reads a backslash before a quote or a backslash as an escape.
+fn fish_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\\', r"\\").replace('\'', r"\'"))
     }
 }
 
@@ -755,11 +766,6 @@ mod tests {
     fn the_powershell_snippet_is_ascii_and_starts_the_tab() {
         assert!(POWERSHELL.is_ascii());
         assert!(POWERSHELL.contains("kaeru shell start --pid $PID"));
-    }
-
-    #[test]
-    fn other_snippets_are_not_built_yet() {
-        assert!(print_init(Shell::Fish).is_err());
     }
 
     #[test]
@@ -983,6 +989,14 @@ mod tests {
     /// tracks the tab in `dir/tab.cwd`, with `first` at its start, so that
     /// it can answer some commands itself.
     fn write_zsh_snippet(dir: &Path, first: &str) {
+        write_stand_in(dir, first);
+        std::fs::write(dir.join("snippet.zsh"), ZSH).unwrap();
+    }
+
+    /// Writes a stand-in for `kaeru` to `dir`, which tracks the tab in
+    /// `dir/tab.cwd`, with `first` at its start, so that it can answer some
+    /// commands itself.
+    fn write_stand_in(dir: &Path, first: &str) {
         let cwd_file = dir.join("tab.cwd");
         let stand_in = dir.join("kaeru");
         std::fs::write(
@@ -998,7 +1012,150 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        std::fs::write(dir.join("snippet.zsh"), ZSH).unwrap();
+    }
+
+    /// Returns a fish to test the snippet with, or `None` when there is
+    /// none, as on Windows.
+    fn test_fish() -> Option<std::path::PathBuf> {
+        [
+            "/usr/bin/fish",
+            "/bin/fish",
+            "/usr/local/bin/fish",
+            "/opt/homebrew/bin/fish",
+        ]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|fish| fish.is_file())
+    }
+
+    /// Runs `script`, which loads the snippet, in an interactive fish that
+    /// reads no config files, with the stand-in `kaeru` of
+    /// [`write_stand_in`] first on the PATH. fish draws no prompt in `-c`
+    /// mode, so the script sends the prompt's event itself.
+    fn run_fish_snippet_with(fish: &Path, dir: &Path, first: &str, script: &str) -> String {
+        write_stand_in(dir, first);
+        std::fs::write(dir.join("snippet.fish"), FISH).unwrap();
+        let output = std::process::Command::new(fish)
+            .args(["--no-config", "-i", "-c"])
+            .arg(format!(
+                "cd $argv[1]; and set -gx PATH $PWD $PATH; and {script}"
+            ))
+            .arg(dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn the_fish_snippet_is_ascii_and_starts_the_tab() {
+        assert!(FISH.is_ascii() && FISH_CODEX.is_ascii());
+        assert!(FISH.contains("kaeru shell start --pid $fish_pid"));
+        let with_codex = fish_snippet(&Config {
+            codex_no_daemon: true,
+            ..Config::default()
+        });
+        assert!(with_codex.starts_with(FISH));
+        assert!(with_codex.contains("function codex"));
+        assert!(!with_codex.contains("KAERU_ONE_OFF_COMMANDS"));
+        assert!(!fish_snippet(&Config::default()).contains("function codex"));
+    }
+
+    #[test]
+    fn the_fish_prompt_writes_the_folder_and_loads_once() {
+        let Some(fish) = test_fish() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let calls = dir.path().join("calls");
+        let shown = run_fish_snippet_with(
+            &fish,
+            dir.path(),
+            &format!("echo \"$*\" >>'{}'", calls.display()),
+            "source snippet.fish; source snippet.fish; emit fish_prompt; echo $KAERU_SHELL_PID",
+        );
+        assert!(shown.parse::<u32>().is_ok(), "{shown}");
+        let calls = std::fs::read_to_string(calls).unwrap();
+        assert_eq!(calls.lines().count(), 1, "loaded once: {calls}");
+        let written = std::fs::read_to_string(dir.path().join("tab.cwd")).unwrap();
+        assert_eq!(
+            PathBuf::from(written.trim()).canonicalize().unwrap(),
+            dir.path().canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn the_fish_function_runs_the_code_that_kaeru_resume_prints() {
+        let Some(fish) = test_fish() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("it's \\here")).unwrap();
+        let answer = format!(
+            "if [ \"$*\" = 'resume --shell fish' ]; then\n\
+             echo 'Resuming the session' >&2\n\
+             printf '%s\\n' {}\n\
+             exit 0\nfi",
+            bash_word(&fish_run_line("it's \\here", &["pwd".into()]))
+        );
+        let shown = run_fish_snippet_with(
+            &fish,
+            dir.path(),
+            &answer,
+            "source snippet.fish; kaeru resume; kaeru list",
+        );
+        let mut lines = shown.lines();
+        assert!(
+            lines
+                .next()
+                .is_some_and(|pwd| pwd.ends_with("/it's \\here")),
+            "{shown}"
+        );
+        // Other commands run kaeru as they are.
+        assert!(lines.next().is_some_and(|line| line.ends_with("tab.cwd")));
+    }
+
+    // fish keeps the last command's status for the prompt around the
+    // snippet's prompt function. Only a real prompt shows that, so this runs
+    // fish with a terminal from util-linux's script, as on Linux.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_fish_prompt_sees_the_last_command_s_status() {
+        use std::io::Write;
+
+        let Some(fish) = test_fish() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        write_stand_in(dir.path(), "");
+        std::fs::write(dir.path().join("snippet.fish"), FISH).unwrap();
+        let prompts = dir.path().join("prompts");
+        let config = format!(
+            "set -gx PATH {dir} $PATH\nsource {dir}/snippet.fish\n\
+             function fish_prompt\n echo $status >>{prompts}\n echo '> '\nend\n",
+            dir = dir.path().display(),
+            prompts = prompts.display()
+        );
+        let config_file = dir.path().join("config.fish");
+        std::fs::write(&config_file, config).unwrap();
+        let Ok(mut script) = std::process::Command::new("script")
+            .args(["-q", "-c"])
+            .arg(format!(
+                "{} --no-config -i -C 'source {}'",
+                fish.display(),
+                config_file.display()
+            ))
+            .arg("/dev/null")
+            .current_dir(dir.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            return;
+        };
+        let mut input = script.stdin.take().unwrap();
+        writeln!(input, "false").unwrap();
+        writeln!(input, "true").unwrap();
+        writeln!(input, "exit").unwrap();
+        drop(input);
+        script.wait().unwrap();
+        let seen = std::fs::read_to_string(prompts).unwrap_or_default();
+        let seen: Vec<&str> = seen.lines().collect();
+        assert_eq!(seen, ["0", "1", "0"], "the prompt sees $status");
     }
 
     /// Waits up to ten seconds for a file to exist, and returns whether it

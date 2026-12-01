@@ -515,7 +515,7 @@ pub fn resume(shell: Option<Shell>) -> Result<ExitCode> {
         words.join(" ")
     ));
     if let Some(shell) = shell {
-        println!("{}", shells::run_code(shell, &note.cwd, &words)?);
+        println!("{}", shells::run_code(shell, &note.cwd, &words));
         return Ok(ExitCode::SUCCESS);
     }
     let status = command_for(&words)?

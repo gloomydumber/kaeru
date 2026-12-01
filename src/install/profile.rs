@@ -1,6 +1,7 @@
-//! Shell profiles: PowerShell's profiles, Git Bash's `~/.bashrc` and zsh's
-//! `~/.zshrc`, where they are, and adding the line that loads kaeru's
-//! snippet, or taking it out again, without touching anything else.
+//! Shell profiles: PowerShell's profiles, bash's `~/.bashrc`, zsh's
+//! `~/.zshrc` and fish's `config.fish`, where they are, and adding the line
+//! that loads kaeru's snippet, or taking it out again, without touching
+//! anything else.
 //!
 //! The lines are changed byte by byte, so that a profile keeps its encoding,
 //! whatever code page it was saved in. Only a UTF-16 profile is decoded.
@@ -17,6 +18,9 @@ pub const BASH_LINE: &str = "eval \"$(kaeru init bash)\"";
 
 /// The line that loads kaeru's snippet in zsh.
 pub const ZSH_LINE: &str = "eval \"$(kaeru init zsh)\"";
+
+/// The line that loads kaeru's snippet in fish.
+pub const FISH_LINE: &str = "kaeru init fish | source";
 
 /// The comment that `kaeru install` puts above the line, in either shell.
 pub const COMMENT: &str =
@@ -52,6 +56,8 @@ pub enum Kind {
     Bash,
     /// A zsh rc file, with Unix line endings.
     Zsh,
+    /// fish's `config.fish`, with Unix line endings.
+    Fish,
 }
 
 impl Kind {
@@ -61,6 +67,7 @@ impl Kind {
             Kind::PowerShell => LINE,
             Kind::Bash => BASH_LINE,
             Kind::Zsh => ZSH_LINE,
+            Kind::Fish => FISH_LINE,
         }
     }
 
@@ -68,7 +75,7 @@ impl Kind {
     fn newline(self) -> &'static str {
         match self {
             Kind::PowerShell => "\r\n",
-            Kind::Bash | Kind::Zsh => "\n",
+            Kind::Bash | Kind::Zsh | Kind::Fish => "\n",
         }
     }
 }
@@ -89,18 +96,36 @@ pub struct Profile {
 /// PowerShell 7 when that is installed, and `~/.bashrc` when Git Bash is
 /// installed. The PowerShell profiles are in the Documents folder, wherever
 /// Windows keeps it, which is where PowerShell's `$PROFILE` points. On other
-/// systems, it is `~/.zshrc` when zsh is installed, as it is on macOS.
+/// systems, they are `~/.zshrc` when zsh is installed, as it is on macOS,
+/// fish's `config.fish` when fish is installed, and on Linux, `~/.bashrc`.
 pub fn profiles() -> Vec<Profile> {
     if !cfg!(windows) {
-        return super::on_path("zsh")
-            .and(zsh_rc())
-            .map(|path| Profile {
+        let mut found = Vec::new();
+        if cfg!(target_os = "linux")
+            && super::on_path("bash").is_some()
+            && let Some(home) = dirs::home_dir()
+        {
+            found.push(Profile {
+                shell: "bash",
+                path: home.join(".bashrc"),
+                kind: Kind::Bash,
+            });
+        }
+        if let Some(path) = super::on_path("zsh").and(zsh_rc()) {
+            found.push(Profile {
                 shell: "zsh",
                 path,
                 kind: Kind::Zsh,
-            })
-            .into_iter()
-            .collect();
+            });
+        }
+        if let Some(path) = super::on_path("fish").and(fish_config()) {
+            found.push(Profile {
+                shell: "fish",
+                path,
+                kind: Kind::Fish,
+            });
+        }
+        return found;
     }
     let mut found = Vec::new();
     if let Some(documents) = dirs::document_dir() {
@@ -141,6 +166,16 @@ fn zsh_rc() -> Option<PathBuf> {
         .filter(|folder| folder.is_absolute())
         .or_else(dirs::home_dir)
         .map(|folder| folder.join(".zshrc"))
+}
+
+/// Returns the `config.fish` that fish reads: in `XDG_CONFIG_HOME` when it
+/// is set, and in `~/.config` otherwise.
+fn fish_config() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .or_else(|| dirs::home_dir().map(|home| home.join(".config")))
+        .map(|folder| folder.join("fish").join("config.fish"))
 }
 
 /// Returns the home folder that Git Bash uses: `HOME` when it is set to a
@@ -361,6 +396,22 @@ mod tests {
         assert!(has_line(&added, Kind::Zsh).unwrap());
         assert!(!has_line(&added, Kind::Bash).unwrap());
         assert_eq!(remove_line(&added, Kind::Zsh).unwrap(), b"setopt autocd\n");
+    }
+
+    #[test]
+    fn a_config_fish_gets_fish_s_line_with_unix_line_endings() {
+        let added = add_line(b"set -g fish_greeting\n", Kind::Fish).unwrap();
+        let text = String::from_utf8(added.clone()).unwrap();
+        assert_eq!(
+            text,
+            format!("set -g fish_greeting\n{COMMENT}\n{FISH_LINE}\n")
+        );
+        assert!(has_line(&added, Kind::Fish).unwrap());
+        assert!(!has_line(&added, Kind::Zsh).unwrap());
+        assert_eq!(
+            remove_line(&added, Kind::Fish).unwrap(),
+            b"set -g fish_greeting\n"
+        );
     }
 
     #[test]
