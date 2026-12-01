@@ -1,9 +1,13 @@
 //! The thin layer that calls the OS directly. It holds the only `unsafe` code
 //! in kaeru, and every `unsafe` block has a `SAFETY` comment.
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(target_os = "macos")]
+pub use macos::process_basics;
 #[cfg(windows)]
 pub use windows::{has_console_input, session_id};
 

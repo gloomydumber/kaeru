@@ -16,6 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 ### Fixed
 
 - bash: the prompt saves the tab's folder also when the `noclobber` option is on.
+- macOS: kaeru follows a tab's processes past `login`, which runs as root and which terminals
+  start each tab's shell with, up to the terminal. Before, it stopped at `login`.
 
 ## [0.1.4] - 2026-12-01
 

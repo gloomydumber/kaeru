@@ -93,21 +93,40 @@ impl ProcessTable for SystemTable {
             .iter()
             .map(|argument| argument.to_string_lossy().into_owned())
             .collect();
+        let parent = process.parent().map(Pid::as_u32);
+        // sysinfo reports start times in whole seconds, and 0 when it can't
+        // inspect the process.
+        let (parent, started_ms) = match process.start_time() {
+            0 => not_inspected(pid).unwrap_or((parent, None)),
+            seconds => (parent, Some(seconds * 1000)),
+        };
         Some(ProcInfo {
             pid,
-            parent: process.parent().map(Pid::as_u32),
+            parent,
             name: process.name().to_string_lossy().into_owned(),
             exe: process.exe().map(Path::to_path_buf),
-            // sysinfo reports start times in whole seconds, and 0 when it
-            // can't read them.
-            started_ms: Some(process.start_time())
-                .filter(|&seconds| seconds > 0)
-                .map(|seconds| seconds * 1000),
+            started_ms,
             command_line: (!arguments.is_empty()).then(|| arguments.join(" ")),
             arguments,
             cwd: process.cwd().map(Path::to_path_buf),
         })
     }
+}
+
+/// Returns the parent and the start time of a process that sysinfo can't
+/// inspect, from the OS. On macOS, sysinfo can't inspect a process of
+/// another user, such as `login`, which runs as root and starts each
+/// terminal tab's shell, so without this a tab's lineage would end there.
+#[cfg(target_os = "macos")]
+fn not_inspected(pid: u32) -> Option<(Option<u32>, Option<u64>)> {
+    crate::os::process_basics(pid).map(|basics| (basics.parent, basics.started_ms))
+}
+
+/// Returns `None`: on this OS, the OS tells nothing more about a process
+/// that sysinfo can't inspect.
+#[cfg(not(target_os = "macos"))]
+fn not_inspected(_pid: u32) -> Option<(Option<u32>, Option<u64>)> {
+    None
 }
 
 #[cfg(test)]
@@ -129,6 +148,24 @@ mod tests {
         assert!(me.exe.is_some());
         assert!(me.command_line.is_some());
         assert!(!me.arguments.is_empty());
+    }
+
+    // launchd, the first process, runs as root, and so do the login
+    // programs between a terminal and its tabs' shells.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn processes_of_other_users_have_a_parent_and_a_start_time() {
+        let table = SystemTable::snapshot();
+        assert!(table.get(1).unwrap().started_ms.is_some());
+        for (pid, process) in table.system.processes() {
+            let pid = pid.as_u32();
+            // A process that ended since the snapshot is skipped.
+            if pid > 1 && process.start_time() == 0 && crate::os::process_basics(pid).is_some() {
+                let found = table.get(pid).unwrap();
+                assert!(found.parent.is_some(), "{found:?}");
+                assert!(found.started_ms.is_some(), "{found:?}");
+            }
+        }
     }
 
     #[test]

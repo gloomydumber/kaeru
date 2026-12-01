@@ -666,6 +666,7 @@ dependencies = [
  "anyhow",
  "clap",
  "dirs",
+ "libc",
  "ratatui",
  "regex",
  "serde",

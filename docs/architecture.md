@@ -65,8 +65,9 @@ whether a process in a note still runs. Both work on the `ProcessTable` trait, w
 
 The thin layer that calls the OS directly, and the only place with `unsafe` code. It holds the
 session id that tells whether the computer restarted or you signed out (see
-[Restarts and sign-outs](#restarts-and-sign-outs)), and on Windows, whether kaeru's input is a
-console, which the picker needs.
+[Restarts and sign-outs](#restarts-and-sign-outs)), on Windows, whether kaeru's input is a
+console, which the picker needs, and on macOS, the parent and the start time of a process that
+sysinfo can't inspect (see [Process identity](#process-identity)).
 
 ### `src/store/`
 
@@ -122,6 +123,12 @@ ends, so the program's recorded parent is gone. mintty starts its bash that way,
 `/proc/<pid>/winpid`. So the bash snippet passes its parent to `kaeru shell start --parent`, and
 kaeru follows the parent's lineage after the shell (`procs::with_parent`). A Windows program
 that bash starts, such as an agent, keeps an intact lineage up to that bash.
+
+On macOS, terminals start each tab's shell through `login`, which runs as root, so a tab's
+lineage is the shell, `login`, and then the terminal. sysinfo reads a process's parent and start
+time with a call that works only for the user's own processes, so for a process that it can't
+inspect, such as `login`, kaeru reads them with the calls that `ps` uses, which work for every
+process (`os::process_basics`). Without them, the lineage would end at `login`.
 
 ## Tracking a tab
 
