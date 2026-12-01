@@ -142,7 +142,9 @@ windows and in Warp, and on macOS, in Terminal, iTerm2, Ghostty and Warp with zs
    started. Codex's remote control needs that server, so the sessions started this way can't
    use it.
 3. If you use Codex, start it. It asks about the new kaeru hook: trust it, because Codex runs a
-   new hook only after you trust it. Codex's `/hooks` lists it too.
+   new hook only after you trust it. Codex's `/hooks` lists it too. Codex runs the hook at a
+   session's first message, so kaeru learns about a Codex session once you sent one; until
+   then, its tab comes back as a plain shell. Claude Code runs its hook as soon as it starts.
 4. Open a new tab and run `kaeru doctor`. It checks the setup and says what to fix.
 
 ## Commands
