@@ -962,7 +962,7 @@ mod tests {
         let shown = run_powershell_snippet(&answer, "kaeru resume\nkaeru list");
         let mut lines = shown.lines();
         // Only the end of the path, because the temporary folder can be
-        // written in its short form, such as C:\Users\RUNNER~1\....
+        // written in its short form, with names such as DEMO~1.
         let end = format!(
             r"{}\it's here",
             dir.path().file_name().unwrap().to_string_lossy()
