@@ -21,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   each in its folder and with its agent session resumed. Ghostty brings back its own tabs after
   a crash too, without saying which they are, so `kaeru doctor` asks you to set
   `window-save-state = never` in Ghostty's config.
+- Release binaries for macOS, for Apple silicon and Intel Macs, with an installer script that
+  puts `kaeru` in `~/.cargo/bin`.
 
 ### Fixed
 
