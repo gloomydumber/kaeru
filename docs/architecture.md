@@ -384,8 +384,12 @@ and says to run it through `winpty`.
 
 ### Warp
 
-Warp runs all of its windows and tabs in one `warp.exe` process, starts each tab's shell as a
-direct child of it, and sets `TERM_PROGRAM=WarpTerminal` in the tab. It also sets
+On Windows, Warp runs all of its windows and tabs in one `warp.exe` process, and starts each
+tab's shell as a direct child of it. On macOS, Warp's app starts a terminal server, the same
+program run as `stable terminal-server --parent-pid=<app>`, which starts the shells, and both
+are named after Warp's channel, such as `stable`. So the adapter takes a program of a `Warp`
+app on macOS for Warp, and the terminal server is the terminal's process in kaeru's notes. Warp
+sets `TERM_PROGRAM=WarpTerminal` in the tab. It also sets
 `WARP_TERMINAL_SESSION_UUID`, an id for the tab, which it keeps in its own database together
 with the tab's folder, and which stays the same when Warp restores the tab after it closed or
 crashed. Warp restores its tabs by itself, so kaeru resumes their agent sessions in them, as
@@ -395,9 +399,10 @@ ids, a while after they change, so a tab opened just before a crash can come bac
 with a new id, and without its session.
 
 Warp starts PowerShell with `-NoProfile` and a `-Command` of its own, and then sends the shell
-the rest of its setup as input, which also loads your profile, and with it kaeru's line. Warp
-builds the shell's `PATH` from the one Windows keeps for the user, not from the program that
-started Warp. These facts are checked on Windows; on macOS and Linux they are (verify).
+the rest of its setup as input, which also loads your profile, and with it kaeru's line. On
+Windows, Warp builds the shell's `PATH` from the one Windows keeps for the user, not from the
+program that started Warp. On macOS, the shell gets the environment of the program that started
+Warp, as in the other terminals there. On Linux, these facts are (verify).
 
 How Warp ends decides whether its tabs' programs end with it, checked on Windows:
 
@@ -407,6 +412,10 @@ How Warp ends decides whether its tabs' programs end with it, checked on Windows
 | `taskkill /F /T`, which ends Warp and everything it started | end |
 | Warp crashes, or only its process is ended, as `Stop-Process` does | run on without a window, as orphans |
 | The computer restarts, or you sign out | end, as every process does |
+
+On macOS, the tabs' programs end in every case, because the terminal server ends together with
+Warp's app, even when the app crashes or is ended with `kill -9`. Warp then brings back its
+tabs, with the same ids, when it starts again.
 
 ### Tabs on macOS
 

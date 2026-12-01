@@ -30,7 +30,7 @@ or 蛙, "frog". In Japan, a frog charm is a wish for a safe return.
 
 **Status:** kaeru is in early development. It works on Windows: in Windows Terminal with
 PowerShell or Git Bash, in Git Bash's own windows, and in Warp. On macOS, it works in Terminal,
-iTerm2 and Ghostty, with zsh. The [roadmap](#roadmap) shows what comes next.
+iTerm2, Ghostty and Warp, with zsh. The [roadmap](#roadmap) shows what comes next.
 
 ## How it works
 
@@ -101,7 +101,7 @@ The details are in [docs/architecture.md](docs/architecture.md).
 ## Install
 
 kaeru works on Windows, in Windows Terminal with PowerShell or Git Bash, in Git Bash's own
-windows and in Warp, and on macOS, in Terminal, iTerm2 and Ghostty with zsh.
+windows and in Warp, and on macOS, in Terminal, iTerm2, Ghostty and Warp with zsh.
 
 1. Install kaeru. On macOS, run:
 
