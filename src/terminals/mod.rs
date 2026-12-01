@@ -1,6 +1,7 @@
 //! Terminal adapters: one small module per terminal app.
 //! docs/adding-a-terminal.md explains how to add one.
 
+pub mod apple_terminal;
 mod applescript;
 #[cfg(test)]
 mod example;
@@ -124,6 +125,7 @@ pub fn all() -> Vec<Box<dyn TerminalAdapter>> {
         Box::new(warp::Warp),
         Box::new(iterm2::ITerm2),
         Box::new(ghostty::Ghostty),
+        Box::new(apple_terminal::AppleTerminal),
     ]
 }
 

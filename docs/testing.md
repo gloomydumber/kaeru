@@ -100,6 +100,25 @@ tab, `claude` is the real Claude Code.
    `Stop-Process -Name warp -Force`. The first tab says that its session still runs without a
    window. `kaeru resume` ends the hidden Claude Code and resumes the session in the tab.
 
+### Terminal
+
+1. Run `kaeru install`, and let it add its line to `~/.zshrc`. Open a new Terminal window:
+   `kaeru doctor` says that the tab of Terminal is tracked.
+2. Open three tabs: A in some folder, B with Claude Code in another folder, with one message
+   sent, and C, a plain shell. Close C, then run `kaeru list` in A: it no longer shows C.
+3. Quit Terminal with Cmd+Q, and answer Terminate if it asks. `kaeru list` in your other
+   terminal shows A and B waiting, with B as Claude Code.
+4. Start Terminal. Its new window shows the list with A and B. Press Enter: A comes back in its
+   folder and B with `claude --resume`, each as a window of its own.
+5. Make Terminal keep its windows when it quits: restart the Mac with "Reopen windows when
+   logging back in" checked, or quit with Option+Cmd+Q. When Terminal brings back A and B by
+   itself, B says that it had a Claude Code session, and no window shows the list. Run
+   `kaeru resume` in B: the session comes back.
+6. End Terminal from your other terminal, as a crash would: `pkill -9 -x Terminal`. Start
+   Terminal: it brings back its windows, and B says that it had a session, as in step 5.
+7. Run `false` in a tab with a prompt theme that shows failures, such as starship. The prompt
+   shows the failure.
+
 ### iTerm2
 
 1. Run `kaeru install`, and let it add its line to `~/.zshrc`. Open a new iTerm2 tab:

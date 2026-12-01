@@ -29,8 +29,8 @@ The name is Japanese. kaeru can be written 帰る, "to go home", 返る, "to ret
 or 蛙, "frog". In Japan, a frog charm is a wish for a safe return.
 
 **Status:** kaeru is in early development. It works on Windows: in Windows Terminal with
-PowerShell or Git Bash, in Git Bash's own windows, and in Warp. On macOS, it works in iTerm2 and
-Ghostty, with zsh, so far. The [roadmap](#roadmap) shows what comes next.
+PowerShell or Git Bash, in Git Bash's own windows, and in Warp. On macOS, it works in Terminal,
+iTerm2 and Ghostty, with zsh. The [roadmap](#roadmap) shows what comes next.
 
 ## How it works
 
@@ -117,7 +117,7 @@ Bash's own windows.
    adds each one:
    - a line in your PowerShell profile, and in Git Bash's `~/.bashrc` when you have Git Bash,
      which tells kaeru about each new tab and keeps track of its folder (on macOS and Linux,
-     the line goes in `~/.zshrc`, and kaeru knows only some of their terminals yet, as the
+     the line goes in `~/.zshrc`; on Linux, kaeru doesn't know the terminals yet, as the
      [roadmap](#roadmap) shows);
    - a `SessionStart` hook for each agent you use, Claude Code and Codex, which tells kaeru
      which conversation runs in which tab. It keeps a copy of each agent's file as it was.
@@ -171,7 +171,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | done |
 | M2 | Git Bash (mintty) and bash | done |
 | M3 | Warp: resume agent sessions in the tabs that Warp brings back | done |
-| M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | in progress: zsh, iTerm2 and Ghostty are built, Terminal is next |
+| M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | in progress: built, tests with real agents are next |
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | planned |
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a

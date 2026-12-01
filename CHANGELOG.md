@@ -12,6 +12,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - zsh: `kaeru init zsh` prints the snippet for `~/.zshrc`, and `kaeru install` adds it on macOS
   and Linux.
+- Terminal on macOS: kaeru tracks its tabs, and after you quit Terminal, it reopens them, each
+  as a window in its folder, with its agent session resumed. When Terminal brings windows back
+  by itself, as after a crash or a restart that reopens windows, a tab that had an agent
+  session says so, and `kaeru resume` continues the session there.
 - iTerm2 on macOS: kaeru tracks its tabs, and after you quit iTerm2, it reopens them, each in its
   folder and with its agent session resumed. When iTerm2 brings tabs back by itself, as after a
   restart that reopens windows, a tab that had an agent session says so, and `kaeru resume`

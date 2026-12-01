@@ -25,9 +25,9 @@ Each terminal's adapter knows the terminal's shape:
 - Single window: each window is its own process with one shell, as in Git Bash (mintty) and the
   classic Windows console.
 
-On macOS, a terminal app usually keeps running after you close its last window (verify), so
-there the whole terminal goes away only when you quit the app with Cmd+Q. On Windows, closing
-the last window, for example with Alt+F4, quits Windows Terminal.
+On macOS, a terminal app keeps running after you close its last window, as Terminal, iTerm2 and
+Ghostty do, so there the whole terminal goes away only when you quit the app with Cmd+Q. On Windows,
+closing the last window, for example with Alt+F4, quits Windows Terminal.
 
 A note that records no terminal is treated like a single window. A process that exists
 but can't be inspected, for example because it runs elevated, counts as running, to avoid
@@ -80,7 +80,8 @@ and deletes the notes of closed tabs.
 One adapter per terminal app, behind the `TerminalAdapter` trait, and `detect`, which finds the
 terminal a shell runs in. `windows_terminal.rs` is the adapter for Windows Terminal, and
 `mintty.rs` the one for mintty, the terminal of Git Bash, `warp.rs` the one for Warp,
-`iterm2.rs` the one for iTerm2, and `ghostty.rs` the one for Ghostty. `applescript.rs` runs the
+`iterm2.rs` the one for iTerm2, `ghostty.rs` the one for Ghostty, and `apple_terminal.rs` the
+one for Terminal, the terminal that comes with macOS. `applescript.rs` runs the
 AppleScript that the adapters of macOS terminals open tabs with. `example.rs` is a complete
 adapter for a made-up terminal. It is compiled with the tests, and you copy it when
 [adding a terminal](adding-a-terminal.md).
@@ -281,15 +282,15 @@ about waiting tabs. Windows Terminal and mintty both bring back bash tabs this w
 
 ### Terminals that restore their own tabs
 
-Some terminals reopen their own tabs after they closed or the computer restarted. Warp always
-does. iTerm2 does only after some ways of closing, such as at a restart that reopens windows, but
-not after you quit it. Ghostty does after a crash, or a restart that reopens windows, unless its
-`window-save-state` is `never`. Windows Terminal does when "Open windows from a previous
-session" is on.
-They bring back the tab and its folder, but not the programs that ran in it, so an agent session
-in the tab is gone. When such a terminal gives a restored tab the same id as before, and the
-adapter reports it (`tab_id`) and says that the terminal restores its tabs, always or sometimes
-(`restores_its_own_tabs`), kaeru resumes the agent session there instead of reopening the tab:
+Some terminals reopen their own tabs after they closed or the computer restarted. Warp always does.
+Terminal and iTerm2 do only after some ways of closing, such as a crash or a restart that reopens
+windows, but not after you quit them. Ghostty does after a crash, or a restart that reopens windows,
+unless its `window-save-state` is `never`. Windows Terminal does when "Open windows from a previous
+session" is on. They bring back the tab and its folder, but not the programs that ran in it, so an
+agent session in the tab is gone. When such a terminal gives a restored tab the same id as before,
+and the adapter reports it (`tab_id`) and says that the terminal restores its tabs, always or
+sometimes (`restores_its_own_tabs`), kaeru resumes the agent session there instead of reopening the
+tab:
 
 1. kaeru leaves out of the picker the tabs that the terminal brings back itself: every waiting
    tab of a terminal that always does, and of a terminal that only sometimes does, the tabs that
@@ -321,7 +322,8 @@ processes on one conversation would get in each other's way, and then resumes it
 kaeru ends a process only when its id and start time still match the note, so that it never
 ends another process that got the same id. On macOS, a terminal that ends hangs up its tabs, and
 their programs end with them, except in iTerm2, whose server keeps them running for iTerm2 to
-take back (see [iTerm2](#iterm2)). On Linux, the same is expected (verify). The rule is the same
+take back (see [iTerm2](#iterm2)). In one test, a program that didn't read its input outlived a
+Terminal that quit (verify). On Linux, the same is expected (verify). The rule is the same
 on every system, so no part of it depends on the OS.
 
 kaeru prints a line instead of asking "resume it?", because while a terminal restores a tab, it
@@ -415,8 +417,9 @@ adapters open tabs with AppleScript, through `osascript`. Each script is fixed, 
 it needs, such as the folder, are passed to it as arguments, so that no value is ever quoted
 inside a script (`terminals::applescript`). When kaeru runs in a tab of the terminal that it
 opens a tab in, as the picker usually does, that terminal runs the script on itself, which
-macOS allows without asking. Opening tabs of another terminal makes macOS ask you once to allow
-it, under Privacy and Security, Automation (verify).
+macOS allows without asking. Opening tabs of another terminal makes macOS ask you once whether
+the terminal that kaeru runs in may control the other one, which Privacy and Security,
+Automation, then lists.
 
 A reopened tab starts your login shell, as the terminal's own tabs do, and kaeru types one line
 into it, as if you typed it: `cd -- <folder>`, and for a tab that ran an agent, then
@@ -427,6 +430,24 @@ it is a shell to type in. zsh has no `--rcfile`, so the way bash tabs come back 
 typed line works the same in zsh and bash. It also goes into the shell's history. The new tab's
 shell starts while the picker holds its lock, so it doesn't ask about waiting tabs (see
 [Asking once](#asking-once)).
+
+### Terminal
+
+Terminal, the terminal that comes with macOS, runs all of its windows and tabs in one `Terminal`
+process, which starts each tab's shell through `login`. It sets `TERM_PROGRAM=Apple_Terminal`
+and `TERM_SESSION_ID`, an id for the tab, which Apple's `/etc/zshrc_Apple_Terminal` uses to save
+each tab's history. When Terminal brings its windows back by itself, after a crash or a quit
+that keeps windows, as at a restart that reopens windows, each tab keeps its id and its folder,
+so kaeru resumes agent sessions in those tabs (see
+[Terminals that restore their own tabs](#terminals-that-restore-their-own-tabs)). After you
+quit it with Cmd+Q, it opens a new window when it starts again, and kaeru offers the tabs there.
+When a tab still runs a program, Terminal asks whether to terminate it before it quits.
+
+Terminal's AppleScript has no command that opens a tab, only `do script`, which opens a window
+and types a line into its shell. So kaeru brings back each Terminal tab as a window of its own,
+with the tab's line (see [Tabs on macOS](#tabs-on-macos)). When the window that showed the list
+closes its shell, Terminal keeps the window open, showing that the process completed, unless
+its profile closes windows when the shell exits.
 
 ### iTerm2
 
