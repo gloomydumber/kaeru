@@ -298,7 +298,10 @@ adapter reports it (`tab_id`) and says that the terminal restores its tabs, alwa
    from the terminal's run before, whose terminal process is gone. The old shell note is done.
    When an agent session ran in the tab, its note stays, and the tab prints one line: that it
    had a session, and that `kaeru resume` resumes it. The tab doesn't ask about the terminal's
-   other waiting tabs, because the terminal may be bringing them back at the same moment.
+   other waiting tabs, because the terminal may be bringing them back at the same moment. A tab
+   of the terminal that has nothing to take over, such as one that kaeru had forgotten, may
+   still ask, so the picker waits until the terminal has run for five seconds before it looks at
+   the waiting tabs, which gives the tabs that come back time to take over their notes.
 3. `kaeru resume`, which you run in the tab, deletes the note and runs the agent's resume
    command in the tab's shell, through the snippet's `kaeru` function (see
    [Tracking a tab](#tracking-a-tab)). Without the function, kaeru starts the command itself,

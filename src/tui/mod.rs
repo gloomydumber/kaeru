@@ -56,7 +56,18 @@ const PAUSE: Duration = Duration::from_secs(1);
 pub fn pick() -> Result<ExitCode> {
     let store = Store::open()?;
     let config = store.config();
+    let env: Env = std::env::vars().collect();
     let mut table = SystemTable::snapshot();
+    // A terminal that brings back its own tabs may still be starting them,
+    // and each of them takes over its notes as it starts.
+    let lineage = table.lineage(std::process::id());
+    if let Some((_, terminal)) = terminals::tab_of(&terminals::all(), &env, &lineage) {
+        let wait = shells::restore_settle(&terminal, shells::now_ms());
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+            table = SystemTable::snapshot();
+        }
+    }
     let session = os::session_id()?;
     let reviewed = store::review(&store, &table, &session, config.single_window_close);
     let waiting: Vec<StoredNote> = reviewed
@@ -75,7 +86,12 @@ pub fn pick() -> Result<ExitCode> {
         for stored in &waiting {
             store.remove(stored);
         }
-        println!("No tabs are waiting to come back. To change the options, run kaeru options.");
+        // A new tab that showed the list by itself found the tabs gone
+        // meanwhile, as when their terminal brought them back itself, and
+        // has nothing to say.
+        if !env.contains_key(NEW_TAB_VAR) {
+            println!("No tabs are waiting to come back. To change the options, run kaeru options.");
+        }
         return Ok(ExitCode::SUCCESS);
     }
     let entries: Vec<Entry> = tabs.iter().map(entry).collect();
@@ -106,7 +122,6 @@ pub fn pick() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let to_open = in_opening_order(&tabs, &picker.checked);
-    let env: Env = std::env::vars().collect();
     let shells: Vec<ShellNote> = store
         .notes()
         .into_iter()

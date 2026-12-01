@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::agents::{Agent, codex};
 use crate::engine::config::Config;
-use crate::engine::note::{Note, ShellNote};
+use crate::engine::note::{Note, ShellNote, TerminalRef};
 use crate::engine::rules::Liveness;
 use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Seen};
@@ -368,8 +368,27 @@ fn claim(
     claimed
 }
 
+/// How long after a terminal that brings back its own tabs started the
+/// picker waits before it looks at the waiting tabs. The terminal starts the
+/// tabs it brings back all at once, and each takes over its notes when its
+/// shell has read its startup files, which can take a few seconds.
+const RESTORE_SETTLE_MS: u64 = 5_000;
+
+/// Returns how long the picker waits, in a tab of `terminal`, before it
+/// looks at the waiting tabs, so that the tabs that the terminal is bringing
+/// back by itself have taken over their notes, and the picker doesn't offer
+/// them again. It doesn't wait in a terminal that never brings back its own
+/// tabs, or that started long enough ago.
+pub fn restore_settle(terminal: &TerminalRef, now_ms: u64) -> Duration {
+    if terminals::restores_its_own_tabs(&terminal.adapter) == Restores::Never {
+        return Duration::ZERO;
+    }
+    let age = now_ms.saturating_sub(terminal.process.started_ms);
+    Duration::from_millis(RESTORE_SETTLE_MS.saturating_sub(age))
+}
+
 /// Returns the time now, in milliseconds since the Unix epoch.
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -1623,6 +1642,18 @@ mod tests {
             adapters(&askable(reviewed, Some("iterm2"))),
             ["windows-terminal"]
         );
+    }
+
+    #[test]
+    fn the_picker_waits_for_a_terminal_that_is_bringing_back_its_tabs() {
+        let restoring = tab_in("iterm2", "tab-a", 40_000);
+        assert_eq!(
+            restore_settle(&restoring, 41_000),
+            Duration::from_millis(4_000)
+        );
+        assert_eq!(restore_settle(&restoring, 60_000), Duration::ZERO);
+        let never = tab_in("windows-terminal", "tab-a", 40_000);
+        assert_eq!(restore_settle(&never, 41_000), Duration::ZERO);
     }
 
     #[test]
