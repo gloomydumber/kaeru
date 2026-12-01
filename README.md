@@ -34,6 +34,40 @@ iTerm2, Ghostty and Warp, with zsh. On Linux, it works in GNOME Terminal, kitty,
 Ghostty, with bash, zsh and fish, so far as tested without a real Linux desktop. The
 [roadmap](#roadmap) shows what comes next.
 
+## Why kaeru
+
+A terminal closes more often than you plan: an update restarts the computer, the terminal
+crashes, or you quit it by accident. With one tab, that costs a few seconds. With ten tabs in
+different projects, several of them running coding agents in the middle of long conversations,
+it costs much more: you have to remember which folders were open, open each one again, and find
+out which conversation belonged to which project.
+
+Some terminals bring back their own tabs, but that doesn't solve it:
+
+- It depends on the terminal. Each one restores tabs in its own way, in its own cases, and often
+  only when a setting is on. Some bring back tabs after a crash but not after you quit, or the
+  other way around.
+- Many terminals don't restore tabs at all. Each terminal has its own design, and some leave
+  this out on purpose, to stay small and fast. That is a fair choice, so it may never come to
+  them.
+- A terminal that restores its tabs brings back at most the folder and the text on the screen.
+  The program that ran there is gone, so an agent tab comes back as an empty prompt, and the
+  conversation, with everything the agent knew about your work, stays behind.
+- Your terminal can change. If you use more than one terminal, or switch to a new one, you have
+  to learn and set up its restore all over again.
+
+kaeru solves this outside the terminal, so it works the same way everywhere:
+
+- It brings back agent sessions, not only tabs. Each agent tab comes back with the same
+  conversation, resumed with the agent's own command, so you continue where you stopped.
+- It works in many terminals, shells and systems, with the same list and the same keys.
+- It brings back only what you lost. A tab you closed yourself stays closed; only the tabs that
+  went away with their whole terminal are offered again, and you choose which ones come back.
+- It stays out of your way. There is no program running in the background: a line in your shell
+  profile and a hook in each agent tell kaeru what it needs, and it keeps small notes on disk.
+- It works with the terminal you already like. Where a terminal restores its own tabs, kaeru
+  leaves the tabs to it and only resumes the agent sessions in them.
+
 ## How it works
 
 When you open your terminal again, the first new tab lists the tabs that were open:
@@ -173,8 +207,9 @@ commands for you, so you never need to type them: `kaeru init`, `kaeru shell sta
 
 Run `kaeru options` to see and change them, or press `o` in the list. In Git Bash's own window,
 run `winpty kaeru options`, because the list needs a Windows console there. They are kept in
-`%APPDATA%\kaeru\config.toml` on Windows, and in
-`~/Library/Application Support/kaeru/config.toml` on macOS.
+`%APPDATA%\kaeru\config.toml` on Windows, in
+`~/Library/Application Support/kaeru/config.toml` on macOS, and in `~/.config/kaeru/config.toml`
+on Linux.
 
 | Option | In `config.toml` | Default | What it does |
 |---|---|---|---|
@@ -195,7 +230,9 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M2 | Git Bash (mintty) and bash | done |
 | M3 | Warp: resume agent sessions in the tabs that Warp brings back | done |
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | done |
-| M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | in progress: built, tests on a real Linux desktop with real agents are next |
+| M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | done, tested without a real Linux desktop (verify) |
+| M6 | The list and messages: easier to read and use, on Windows first, then macOS and Linux | planned |
+| M7 | Popular add-ons of each shell and terminal, one at a time, such as Oh My Zsh, Powerlevel10k, Oh My Posh and starship | planned |
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a
 tab was running, split panes, and more package managers (winget, which is in review, and Homebrew).
