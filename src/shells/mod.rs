@@ -961,9 +961,14 @@ mod tests {
         );
         let shown = run_powershell_snippet(&answer, "kaeru resume\nkaeru list");
         let mut lines = shown.lines();
-        assert_eq!(
-            lines.next().map(str::trim),
-            Some(folder.display().to_string().as_str()),
+        // Only the end of the path, because the temporary folder can be
+        // written in its short form, such as C:\Users\RUNNER~1\....
+        let end = format!(
+            r"{}\it's here",
+            dir.path().file_name().unwrap().to_string_lossy()
+        );
+        assert!(
+            lines.next().is_some_and(|line| line.trim().ends_with(&end)),
             "{shown}"
         );
         // Other commands run kaeru as they are.
