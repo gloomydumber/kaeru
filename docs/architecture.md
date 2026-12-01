@@ -108,7 +108,10 @@ The picker and its options screen (`picker.rs`), reopening the tabs that the use
 tadpole (`frog.rs`): each frame is drawn at 20 frames a second from a small scene of lit, rounded
 shapes, not from stored pictures, with Braille characters, which have two by four dots each, so
 that edges are finer than whole characters. It plays only where it can look right: in a
-terminal, with colors on, and with room for it. Elsewhere, the frog is drawn in characters.
+terminal, with colors on, and with room for it. Elsewhere, the frog is drawn in characters. The
+animation writes its escape codes itself, so that it also plays in mintty, where a Windows program
+has no console. There, kaeru takes mintty's default width of 80 columns, and no key can skip the
+animation, since reading single keys needs a console.
 
 ### `src/install/`
 

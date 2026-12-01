@@ -418,11 +418,21 @@ const TAGLINE: &str = "Your tabs come back after the terminal closes.";
 pub fn greet() -> io::Result<()> {
     let color = colors_wanted() && io::stdout().is_terminal();
     let size = terminal::size().unwrap_or((0, 0));
+    let term_program = std::env::var("TERM_PROGRAM").ok();
+    // A terminal that can't do what the animation needs gets the frog drawn
+    // in characters.
     if color && can_draw() && fits_the_animation(size) {
-        let full_color = full_color(std::env::var("TERM_PROGRAM").ok().as_deref());
-        // A terminal that can't do what the animation needs gets the frog
-        // drawn in characters.
-        if animate_frog(size.0, full_color).is_ok() {
+        let full_color = full_color(term_program.as_deref());
+        if animate_frog(size.0, full_color, true).is_ok() {
+            return Ok(());
+        }
+    } else if color && term_program.as_deref() == Some("mintty") && !can_draw() {
+        // mintty, such as Git Bash's own window, shows the animation, but a
+        // Windows program there has no console to learn the window's size
+        // or read single keys from. So kaeru takes mintty's own default
+        // width, and the animation plays to its end.
+        let columns = mintty_columns(std::env::var("COLUMNS").ok().as_deref());
+        if animate_frog(columns, true, false).is_ok() {
             return Ok(());
         }
     }
@@ -455,84 +465,112 @@ fn fits_the_animation((columns, rows): (u16, u16)) -> bool {
     columns >= frog::COLUMNS + 2 && rows > frog::ROWS + 1
 }
 
+/// Returns how wide a mintty window is taken to be: `COLUMNS` when the shell
+/// exports it, and otherwise mintty's default of 80 columns.
+fn mintty_columns(columns: Option<&str>) -> u16 {
+    columns
+        .and_then(|columns| columns.trim().parse().ok())
+        .unwrap_or(80)
+}
+
 /// Returns whether the terminal, named by `TERM_PROGRAM`, shows any color of
 /// red, green and blue. macOS Terminal shows only 256 colors.
 fn full_color(term_program: Option<&str>) -> bool {
     term_program != Some("Apple_Terminal")
 }
 
+/// Adds a command's escape code to a text. The animation writes escape codes
+/// itself, so that it also works where there is no Windows console for
+/// crossterm to call instead, as in mintty.
+fn put(text: &mut String, command: impl ratatui::crossterm::Command) {
+    // Writing to a String can't fail.
+    let _ = command.write_ansi(text);
+}
+
 /// Plays the frog's animation where the cursor is, and leaves the last frame,
 /// with kaeru's name and what it does next to the frog, or below it when the
-/// terminal, `columns` wide, is too narrow. Keys are read raw while it plays,
-/// so that any key, Ctrl+C too, skips to the end.
-fn animate_frog(columns: u16, full_color: bool) -> io::Result<()> {
+/// terminal, `columns` wide, is too narrow. With `keys`, keys are read raw
+/// while it plays, so that any key, Ctrl+C too, skips to the end.
+fn animate_frog(columns: u16, full_color: bool, keys: bool) -> io::Result<()> {
     let mut out = io::stdout().lock();
     let rows = frog::ROWS;
-    // Room for the frog first, so that drawing it never scrolls the screen.
-    for _ in 0..rows {
-        queue!(out, Print("\n"))?;
+    if keys {
+        // Through crossterm first, which turns on escape codes in a Windows
+        // console.
+        queue!(out, cursor::Hide)?;
     }
-    queue!(out, cursor::MoveUp(rows), cursor::Hide)?;
+    // Room for the frog first, so that drawing it never scrolls the screen.
+    let mut text = "\n".repeat(usize::from(rows));
+    put(&mut text, cursor::MoveUp(rows));
+    put(&mut text, cursor::Hide);
+    out.write_all(text.as_bytes())?;
     out.flush()?;
-    terminal::enable_raw_mode()?;
-    let played = play(&mut out, full_color);
-    let _ = terminal::disable_raw_mode();
+    if keys {
+        terminal::enable_raw_mode()?;
+    }
+    let played = play(&mut out, full_color, keys);
+    if keys {
+        let _ = terminal::disable_raw_mode();
+    }
     let side = frog::COLUMNS + 2;
     let beside = usize::from(columns) >= usize::from(side) + TAGLINE.len();
-    let mut finish = || -> io::Result<()> {
-        if beside {
-            // The name and the tagline go in the middle rows.
-            queue!(
-                out,
-                cursor::MoveDown(rows / 2 - 1),
-                cursor::MoveToColumn(side),
-                SetForegroundColor(Color::DarkGreen),
-                SetAttribute(Attribute::Bold),
-                Print("kaeru"),
-                SetAttribute(Attribute::Reset),
-                ResetColor,
-                cursor::MoveDown(1),
-                cursor::MoveToColumn(side),
-                Print(TAGLINE),
-                cursor::MoveDown(rows - rows / 2),
-            )?;
-        } else {
-            queue!(out, cursor::MoveDown(rows))?;
-        }
-        queue!(out, cursor::MoveToColumn(0), cursor::Show)?;
-        if !beside {
-            queue!(out, Print(format!("kaeru: {TAGLINE}\n")))?;
-        }
-        queue!(out, Print("\n"))?;
-        out.flush()
-    };
-    let finished = finish();
+    let mut text = String::new();
+    if beside {
+        // The name and the tagline go in the middle rows.
+        put(&mut text, cursor::MoveDown(rows / 2 - 1));
+        put(&mut text, cursor::MoveToColumn(side));
+        put(&mut text, SetForegroundColor(Color::DarkGreen));
+        put(&mut text, SetAttribute(Attribute::Bold));
+        text.push_str("kaeru");
+        put(&mut text, SetAttribute(Attribute::Reset));
+        put(&mut text, ResetColor);
+        put(&mut text, cursor::MoveDown(1));
+        put(&mut text, cursor::MoveToColumn(side));
+        text.push_str(TAGLINE);
+        put(&mut text, cursor::MoveDown(rows - rows / 2));
+    } else {
+        put(&mut text, cursor::MoveDown(rows));
+    }
+    put(&mut text, cursor::MoveToColumn(0));
+    put(&mut text, cursor::Show);
+    if !beside {
+        text.push_str(&format!("kaeru: {TAGLINE}\n"));
+    }
+    text.push('\n');
+    let finished = out.write_all(text.as_bytes()).and_then(|()| out.flush());
     played.and(finished)
 }
 
-/// Draws the frames of the frog's animation at 20 a second until the last one,
-/// or until a key is pressed, which shows the last one at once. The cursor
-/// starts and ends at the frog's top left.
-fn play(out: &mut impl Write, full_color: bool) -> io::Result<()> {
+/// Draws the frames of the frog's animation at 20 a second until the last
+/// one. With `keys`, a key shows the last one at once. The cursor starts and
+/// ends at the frog's top left.
+fn play(out: &mut impl Write, full_color: bool, keys: bool) -> io::Result<()> {
     let started = Instant::now();
     loop {
         let t = started.elapsed().as_secs_f64();
-        draw_frame(out, &frog::frame(t.min(frog::LENGTH)), full_color)?;
+        let frame = frame_text(&frog::frame(t.min(frog::LENGTH)), full_color);
+        out.write_all(frame.as_bytes())?;
+        out.flush()?;
         if t >= frog::LENGTH {
             return Ok(());
         }
-        if event::poll(frog::FRAME)?
+        if !keys {
+            std::thread::sleep(frog::FRAME);
+        } else if event::poll(frog::FRAME)?
             && let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press
         {
-            return draw_frame(out, &frog::frame(frog::LENGTH), full_color);
+            let last = frame_text(&frog::frame(frog::LENGTH), full_color);
+            out.write_all(last.as_bytes())?;
+            return out.flush();
         }
     }
 }
 
-/// Draws one frame of the frog's animation, row by row, from the cursor, and
-/// moves the cursor back to where it started.
-fn draw_frame(out: &mut impl Write, cells: &[frog::Cell], full_color: bool) -> io::Result<()> {
+/// Returns one frame of the frog's animation as text with escape codes: it
+/// draws the rows from the cursor down, and moves the cursor back to where
+/// it started.
+fn frame_text(cells: &[frog::Cell], full_color: bool) -> String {
     let paint = |rgb: [u8; 3]| {
         if full_color {
             Color::Rgb {
@@ -545,31 +583,32 @@ fn draw_frame(out: &mut impl Write, cells: &[frog::Cell], full_color: bool) -> i
         }
     };
     let rows: Vec<&[frog::Cell]> = cells.chunks(usize::from(frog::COLUMNS)).collect();
+    let mut text = String::new();
     for (index, row) in rows.iter().enumerate() {
-        queue!(out, cursor::MoveToColumn(0))?;
+        put(&mut text, cursor::MoveToColumn(0));
         for cell in *row {
             if cell.dots == 0 {
-                queue!(out, ResetColor, Print(' '))?;
+                put(&mut text, ResetColor);
+                text.push(' ');
                 continue;
             }
-            let bg = cell.bg.map_or(Color::Reset, paint);
-            queue!(
-                out,
-                SetBackgroundColor(bg),
-                SetForegroundColor(paint(cell.fg)),
-                Print(cell.symbol())
-            )?;
+            put(
+                &mut text,
+                SetBackgroundColor(cell.bg.map_or(Color::Reset, paint)),
+            );
+            put(&mut text, SetForegroundColor(paint(cell.fg)));
+            text.push(cell.symbol());
         }
-        queue!(out, ResetColor)?;
+        put(&mut text, ResetColor);
         if index + 1 < rows.len() {
-            queue!(out, cursor::MoveDown(1))?;
+            put(&mut text, cursor::MoveDown(1));
         }
     }
     let up = u16::try_from(rows.len().saturating_sub(1)).unwrap_or(0);
     if up > 0 {
-        queue!(out, cursor::MoveUp(up))?;
+        put(&mut text, cursor::MoveUp(up));
     }
-    out.flush()
+    text
 }
 
 /// Resumes, in this tab, the agent session that ran in it before its
@@ -946,6 +985,25 @@ mod tests {
         assert!(fits_the_animation((80, 24)));
         assert!(!fits_the_animation((frog::COLUMNS, 24)));
         assert!(!fits_the_animation((80, frog::ROWS)));
+    }
+
+    #[test]
+    fn mintty_is_taken_to_be_as_wide_as_its_default() {
+        assert_eq!(mintty_columns(None), 80);
+        assert_eq!(mintty_columns(Some("120")), 120);
+        assert_eq!(mintty_columns(Some("wide")), 80);
+    }
+
+    #[test]
+    fn a_frame_is_drawn_with_escape_codes_and_returns_the_cursor() {
+        let text = frame_text(&frog::frame(frog::LENGTH), true);
+        // It starts at the left, draws in true color, and moves back up.
+        assert!(text.starts_with("\x1b[1G"));
+        assert!(text.contains("\x1b[38;2;"));
+        assert!(text.ends_with(&format!("\x1b[{}A", frog::ROWS - 1)));
+        assert!(text.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
+        let few = frame_text(&frog::frame(frog::LENGTH), false);
+        assert!(few.contains("\x1b[38;5;") && !few.contains("\x1b[38;2;"));
     }
 
     #[test]

@@ -11,8 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 ### Changed
 
 - `kaeru install` starts with a tadpole that turns into kaeru's frog, drawn at 20 frames a second.
-  Any key skips to the end. Without colors, or where the terminal is too small, the frog is
-  drawn in characters as before.
+  Any key skips to the end, except in Git Bash's own window, where it plays to the end. Without
+  colors, or where the terminal is too small, the frog is drawn in characters as before.
 - `kaeru install` prints one line for each part it sets up, with a colored label as in
   `kaeru doctor`: `ok` when it was set up already, `added` or `skipped` after it asks, and a
   summary at the end. Its questions are shorter, with paths starting at `~`.
