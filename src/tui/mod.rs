@@ -1,17 +1,21 @@
 //! What kaeru shows you: the picker, which `kaeru` and the first new tab after
 //! the terminal closed show, what `kaeru list` prints, and the frog that
-//! `kaeru install` starts with.
+//! `kaeru install` starts with, which grows from a tadpole.
 
+mod frog;
 mod picker;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
-use ratatui::crossterm::queue;
-use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
+use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::style::{
+    Attribute, Color, Print, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor,
+};
+use ratatui::crossterm::{cursor, queue, terminal};
 
 use crate::agents::Agent;
 use crate::engine::note::{Note, ShellNote, TerminalRef};
@@ -389,6 +393,7 @@ pub fn list() -> Result<()> {
 
 /// kaeru's frog, line by line, with the text to its right: kaeru's name and
 /// what it does. The frog's lines have one width, so that the text lines up.
+/// It shows where the animated frog can't.
 const GREETING: [(&str, &str); 4] = [
     ("   (o)____(o)  ", " kaeru"),
     (
@@ -399,15 +404,28 @@ const GREETING: [(&str, &str); 4] = [
     ("  \\__________/ ", ""),
 ];
 
-/// Prints kaeru's frog, with kaeru's name and what it does to its right,
-/// which `kaeru install` shows first. The frog is in the terminal's green,
-/// unless colors are off or the output isn't a terminal.
+/// What kaeru does, in one line, which shows next to the animated frog.
+const TAGLINE: &str = "Your tabs come back after the terminal closes.";
+
+/// Shows kaeru's frog, with kaeru's name and what it does, which `kaeru
+/// install` starts with. In a terminal that can show it, a tadpole turns
+/// into the frog, and any key skips to the end. Otherwise, the frog is drawn in
+/// characters, in the terminal's green unless colors are off.
 ///
 /// # Errors
 ///
 /// Fails when standard output can't be written to.
 pub fn greet() -> io::Result<()> {
     let color = colors_wanted() && io::stdout().is_terminal();
+    let size = terminal::size().unwrap_or((0, 0));
+    if color && can_draw() && fits_the_animation(size) {
+        let full_color = full_color(std::env::var("TERM_PROGRAM").ok().as_deref());
+        // A terminal that can't do what the animation needs gets the frog
+        // drawn in characters.
+        if animate_frog(size.0, full_color).is_ok() {
+            return Ok(());
+        }
+    }
     let mut out = io::stdout().lock();
     for (frog, text) in GREETING {
         let frog = if text.is_empty() {
@@ -428,6 +446,129 @@ pub fn greet() -> io::Result<()> {
         queue!(out, Print(text), Print("\n"))?;
     }
     queue!(out, Print("\n"))?;
+    out.flush()
+}
+
+/// Returns whether a terminal of `(columns, rows)` has room for the animated
+/// frog, with a line below it.
+fn fits_the_animation((columns, rows): (u16, u16)) -> bool {
+    columns >= frog::COLUMNS + 2 && rows > frog::ROWS + 1
+}
+
+/// Returns whether the terminal, named by `TERM_PROGRAM`, shows any color of
+/// red, green and blue. macOS Terminal shows only 256 colors.
+fn full_color(term_program: Option<&str>) -> bool {
+    term_program != Some("Apple_Terminal")
+}
+
+/// Plays the frog's animation where the cursor is, and leaves the last frame,
+/// with kaeru's name and what it does next to the frog, or below it when the
+/// terminal, `columns` wide, is too narrow. Keys are read raw while it plays,
+/// so that any key, Ctrl+C too, skips to the end.
+fn animate_frog(columns: u16, full_color: bool) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    let rows = frog::ROWS;
+    // Room for the frog first, so that drawing it never scrolls the screen.
+    for _ in 0..rows {
+        queue!(out, Print("\n"))?;
+    }
+    queue!(out, cursor::MoveUp(rows), cursor::Hide)?;
+    out.flush()?;
+    terminal::enable_raw_mode()?;
+    let played = play(&mut out, full_color);
+    let _ = terminal::disable_raw_mode();
+    let side = frog::COLUMNS + 2;
+    let beside = usize::from(columns) >= usize::from(side) + TAGLINE.len();
+    let mut finish = || -> io::Result<()> {
+        if beside {
+            // The name and the tagline go in the middle rows.
+            queue!(
+                out,
+                cursor::MoveDown(rows / 2 - 1),
+                cursor::MoveToColumn(side),
+                SetForegroundColor(Color::DarkGreen),
+                SetAttribute(Attribute::Bold),
+                Print("kaeru"),
+                SetAttribute(Attribute::Reset),
+                ResetColor,
+                cursor::MoveDown(1),
+                cursor::MoveToColumn(side),
+                Print(TAGLINE),
+                cursor::MoveDown(rows - rows / 2),
+            )?;
+        } else {
+            queue!(out, cursor::MoveDown(rows))?;
+        }
+        queue!(out, cursor::MoveToColumn(0), cursor::Show)?;
+        if !beside {
+            queue!(out, Print(format!("kaeru: {TAGLINE}\n")))?;
+        }
+        queue!(out, Print("\n"))?;
+        out.flush()
+    };
+    let finished = finish();
+    played.and(finished)
+}
+
+/// Draws the frames of the frog's animation at 20 a second until the last one,
+/// or until a key is pressed, which shows the last one at once. The cursor
+/// starts and ends at the frog's top left.
+fn play(out: &mut impl Write, full_color: bool) -> io::Result<()> {
+    let started = Instant::now();
+    loop {
+        let t = started.elapsed().as_secs_f64();
+        draw_frame(out, &frog::frame(t.min(frog::LENGTH)), full_color)?;
+        if t >= frog::LENGTH {
+            return Ok(());
+        }
+        if event::poll(frog::FRAME)?
+            && let Event::Key(key) = event::read()?
+            && key.kind == KeyEventKind::Press
+        {
+            return draw_frame(out, &frog::frame(frog::LENGTH), full_color);
+        }
+    }
+}
+
+/// Draws one frame of the frog's animation, row by row, from the cursor, and
+/// moves the cursor back to where it started.
+fn draw_frame(out: &mut impl Write, cells: &[frog::Cell], full_color: bool) -> io::Result<()> {
+    let paint = |rgb: [u8; 3]| {
+        if full_color {
+            Color::Rgb {
+                r: rgb[0],
+                g: rgb[1],
+                b: rgb[2],
+            }
+        } else {
+            Color::AnsiValue(frog::to_256(rgb))
+        }
+    };
+    let rows: Vec<&[frog::Cell]> = cells.chunks(usize::from(frog::COLUMNS)).collect();
+    for (index, row) in rows.iter().enumerate() {
+        queue!(out, cursor::MoveToColumn(0))?;
+        for cell in *row {
+            if cell.dots == 0 {
+                queue!(out, ResetColor, Print(' '))?;
+                continue;
+            }
+            let bg = cell.bg.map_or(Color::Reset, paint);
+            queue!(
+                out,
+                SetBackgroundColor(bg),
+                SetForegroundColor(paint(cell.fg)),
+                Print(cell.symbol())
+            )?;
+        }
+        queue!(out, ResetColor)?;
+        if index + 1 < rows.len() {
+            queue!(out, cursor::MoveDown(1))?;
+        }
+    }
+    let up = u16::try_from(rows.len().saturating_sub(1)).unwrap_or(0);
+    if up > 0 {
+        queue!(out, cursor::MoveUp(up))?;
+    }
     out.flush()
 }
 
@@ -798,6 +939,20 @@ mod tests {
     fn the_frog_lines_have_one_width_so_that_the_text_lines_up() {
         let width = GREETING[0].0.len();
         assert!(GREETING.iter().all(|(frog, _)| frog.len() == width));
+    }
+
+    #[test]
+    fn the_frog_is_animated_only_where_it_fits() {
+        assert!(fits_the_animation((80, 24)));
+        assert!(!fits_the_animation((frog::COLUMNS, 24)));
+        assert!(!fits_the_animation((80, frog::ROWS)));
+    }
+
+    #[test]
+    fn macos_terminal_gets_256_colors() {
+        assert!(!full_color(Some("Apple_Terminal")));
+        assert!(full_color(Some("iTerm.app")));
+        assert!(full_color(None));
     }
 
     #[test]

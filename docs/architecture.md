@@ -104,7 +104,11 @@ session that Codex's shared server runs.
 ### `src/tui/`
 
 The picker and its options screen (`picker.rs`), reopening the tabs that the user picks, what
-`kaeru list` prints, and the frog that `kaeru install` starts with.
+`kaeru list` prints, and the frog that `kaeru install` starts with. The frog grows from a
+tadpole (`frog.rs`): each frame is drawn at 20 frames a second from a small scene of lit, rounded
+shapes, not from stored pictures, with Braille characters, which have two by four dots each, so
+that edges are finer than whole characters. It plays only where it can look right: in a
+terminal, with colors on, and with room for it. Elsewhere, the frog is drawn in characters.
 
 ### `src/install/`
 

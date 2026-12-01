@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Changed
+
+- `kaeru install` starts with a tadpole that turns into kaeru's frog, drawn at 20 frames a second.
+  Any key skips to the end. Without colors, or where the terminal is too small, the frog is
+  drawn in characters as before.
+
 ## [0.1.6] - 2026-12-01
 
 ### Added
