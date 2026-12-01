@@ -1,6 +1,6 @@
-//! Shell profiles: PowerShell's profiles and Git Bash's `~/.bashrc`, where
-//! they are, and adding the line that loads kaeru's snippet, or taking it
-//! out again, without touching anything else.
+//! Shell profiles: PowerShell's profiles, Git Bash's `~/.bashrc` and zsh's
+//! `~/.zshrc`, where they are, and adding the line that loads kaeru's
+//! snippet, or taking it out again, without touching anything else.
 //!
 //! The lines are changed byte by byte, so that a profile keeps its encoding,
 //! whatever code page it was saved in. Only a UTF-16 profile is decoded.
@@ -14,6 +14,9 @@ pub const LINE: &str = "Invoke-Expression (& kaeru init powershell | Out-String)
 
 /// The line that loads kaeru's snippet in bash.
 pub const BASH_LINE: &str = "eval \"$(kaeru init bash)\"";
+
+/// The line that loads kaeru's snippet in zsh.
+pub const ZSH_LINE: &str = "eval \"$(kaeru init zsh)\"";
 
 /// The comment that `kaeru install` puts above the line, in either shell.
 pub const COMMENT: &str =
@@ -47,6 +50,8 @@ pub enum Kind {
     PowerShell,
     /// A bash rc file, with Unix line endings, which bash needs.
     Bash,
+    /// A zsh rc file, with Unix line endings.
+    Zsh,
 }
 
 impl Kind {
@@ -55,6 +60,7 @@ impl Kind {
         match self {
             Kind::PowerShell => LINE,
             Kind::Bash => BASH_LINE,
+            Kind::Zsh => ZSH_LINE,
         }
     }
 
@@ -62,7 +68,7 @@ impl Kind {
     fn newline(self) -> &'static str {
         match self {
             Kind::PowerShell => "\r\n",
-            Kind::Bash => "\n",
+            Kind::Bash | Kind::Zsh => "\n",
         }
     }
 }
@@ -78,14 +84,23 @@ pub struct Profile {
     pub kind: Kind,
 }
 
-/// Returns the profiles that `kaeru install` sets up: the current user's
-/// console profile of Windows PowerShell, and of PowerShell 7 when that is
-/// installed, and `~/.bashrc` when Git Bash is installed. The PowerShell
-/// profiles are in the Documents folder, wherever Windows keeps it, which is
-/// where PowerShell's `$PROFILE` points.
+/// Returns the profiles that `kaeru install` sets up. On Windows, they are
+/// the current user's console profile of Windows PowerShell, and of
+/// PowerShell 7 when that is installed, and `~/.bashrc` when Git Bash is
+/// installed. The PowerShell profiles are in the Documents folder, wherever
+/// Windows keeps it, which is where PowerShell's `$PROFILE` points. On other
+/// systems, it is `~/.zshrc` when zsh is installed, as it is on macOS.
 pub fn profiles() -> Vec<Profile> {
     if !cfg!(windows) {
-        return Vec::new();
+        return super::on_path("zsh")
+            .and(zsh_rc())
+            .map(|path| Profile {
+                shell: "zsh",
+                path,
+                kind: Kind::Zsh,
+            })
+            .into_iter()
+            .collect();
     }
     let mut found = Vec::new();
     if let Some(documents) = dirs::document_dir() {
@@ -116,6 +131,16 @@ pub fn profiles() -> Vec<Profile> {
         });
     }
     found
+}
+
+/// Returns the `.zshrc` that zsh reads: in `ZDOTDIR` when it is set, and in
+/// the home folder otherwise.
+fn zsh_rc() -> Option<PathBuf> {
+    std::env::var_os("ZDOTDIR")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .or_else(dirs::home_dir)
+        .map(|folder| folder.join(".zshrc"))
 }
 
 /// Returns the home folder that Git Bash uses: `HOME` when it is set to a
@@ -326,6 +351,16 @@ mod tests {
             remove_line(&added, Kind::Bash).unwrap(),
             b"alias ll='ls -l'\n"
         );
+    }
+
+    #[test]
+    fn a_zshrc_gets_zsh_s_line_with_unix_line_endings() {
+        let added = add_line(b"setopt autocd\n", Kind::Zsh).unwrap();
+        let text = String::from_utf8(added.clone()).unwrap();
+        assert_eq!(text, format!("setopt autocd\n{COMMENT}\n{ZSH_LINE}\n"));
+        assert!(has_line(&added, Kind::Zsh).unwrap());
+        assert!(!has_line(&added, Kind::Bash).unwrap());
+        assert_eq!(remove_line(&added, Kind::Zsh).unwrap(), b"setopt autocd\n");
     }
 
     #[test]

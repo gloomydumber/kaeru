@@ -8,6 +8,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- zsh: `kaeru init zsh` prints the snippet for `~/.zshrc`, and `kaeru install` adds it on macOS
+  and Linux. kaeru doesn't know the terminals there yet, so it doesn't track their tabs yet.
+
+### Fixed
+
+- bash: the prompt saves the tab's folder also when the `noclobber` option is on.
+
 ## [0.1.4] - 2026-12-01
 
 ### Fixed

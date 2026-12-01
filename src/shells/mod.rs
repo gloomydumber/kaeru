@@ -37,8 +37,12 @@ const POWERSHELL_CODEX: &str = include_str!("powershell-codex.ps1");
 const BASH: &str = include_str!("bash.sh");
 
 /// The bash function that starts Codex with `--no-daemon`, which the bash
-/// snippet ends with when the `codex-no-daemon` option is on.
+/// and zsh snippets end with when the `codex-no-daemon` option is on. It
+/// runs in both shells.
 const BASH_CODEX: &str = include_str!("bash-codex.sh");
+
+/// The zsh snippet.
+const ZSH: &str = include_str!("zsh.zsh");
 
 /// The exit code of `kaeru shell start` that tells the snippet to show the
 /// picker.
@@ -118,7 +122,11 @@ pub fn print_init(shell: Shell) -> Result<()> {
             print!("{}", bash_snippet(&config()));
             Ok(())
         }
-        _ => bail!(
+        Shell::Zsh => {
+            print!("{}", zsh_snippet(&config()));
+            Ok(())
+        }
+        Shell::Fish => bail!(
             "`kaeru init {}` is not built yet. See the roadmap in README.md.",
             shell.name()
         ),
@@ -144,7 +152,18 @@ fn powershell_snippet(config: &Config) -> String {
 /// `codex-no-daemon` option is on, the function that starts Codex with
 /// `--no-daemon`.
 fn bash_snippet(config: &Config) -> String {
-    let mut snippet = BASH.to_string();
+    with_codex_function(BASH, config)
+}
+
+/// Returns the zsh snippet, with the same Codex function as bash's.
+fn zsh_snippet(config: &Config) -> String {
+    with_codex_function(ZSH, config)
+}
+
+/// Returns `snippet`, followed by the function that starts Codex with
+/// `--no-daemon` when the `codex-no-daemon` option is on.
+fn with_codex_function(snippet: &str, config: &Config) -> String {
+    let mut snippet = snippet.to_string();
     if config.codex_no_daemon {
         snippet.push_str(&BASH_CODEX.replace(
             "KAERU_ONE_OFF_COMMANDS",
@@ -447,8 +466,9 @@ fn powershell_word(word: &str) -> String {
 pub fn run_code(shell: Shell, cwd: &str, run: &[String]) -> Result<String> {
     match shell {
         Shell::Powershell => Ok(powershell_run_lines(cwd, run)),
-        Shell::Bash => Ok(bash_run_line(cwd, run)),
-        _ => bail!(
+        // zsh reads bash's quoting the same way.
+        Shell::Bash | Shell::Zsh => Ok(bash_run_line(cwd, run)),
+        Shell::Fish => bail!(
             "`kaeru init {}` is not built yet. See the roadmap in README.md.",
             shell.name()
         ),
@@ -648,7 +668,20 @@ mod tests {
 
     #[test]
     fn other_snippets_are_not_built_yet() {
-        assert!(print_init(Shell::Zsh).is_err());
+        assert!(print_init(Shell::Fish).is_err());
+    }
+
+    #[test]
+    fn the_zsh_snippet_is_ascii_and_starts_the_tab() {
+        assert!(ZSH.is_ascii());
+        assert!(ZSH.contains("kaeru shell start --pid $$"));
+        let with_codex = zsh_snippet(&Config {
+            codex_no_daemon: true,
+            ..Config::default()
+        });
+        assert!(with_codex.starts_with(ZSH));
+        assert!(with_codex.contains("codex() {"));
+        assert!(!zsh_snippet(&Config::default()).contains("codex() {"));
     }
 
     #[test]
@@ -820,6 +853,103 @@ mod tests {
             dir.path(),
             &answer,
             ". ./snippet.sh; kaeru resume; kaeru list",
+        );
+        let mut lines = shown.lines();
+        assert!(
+            lines.next().is_some_and(|pwd| pwd.ends_with("/it's here")),
+            "{shown}"
+        );
+        // Other commands run kaeru as they are.
+        assert!(lines.next().is_some_and(|line| line.ends_with("tab.cwd")));
+    }
+
+    /// Returns a zsh to test the snippet with, the one that macOS ships, or
+    /// `None` when there is none, as on most Linux and Windows machines.
+    fn test_zsh() -> Option<std::path::PathBuf> {
+        ["/bin/zsh", "/usr/bin/zsh"]
+            .iter()
+            .map(std::path::PathBuf::from)
+            .find(|zsh| zsh.is_file())
+    }
+
+    /// Runs `script`, which loads the snippet, in an interactive zsh that
+    /// reads no startup files, as [`run_bash_snippet_with`] does in bash.
+    /// zsh runs no prompt in `-c` mode, so the script calls the precmd
+    /// function itself.
+    fn run_zsh_snippet_with(zsh: &Path, dir: &Path, first: &str, script: &str) -> String {
+        let cwd_file = dir.join("tab.cwd");
+        let stand_in = dir.join("kaeru");
+        std::fs::write(
+            &stand_in,
+            format!(
+                "#!/bin/sh\n{first}\nprintf '%s\n' '{}'\n",
+                cwd_file.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(dir.join("snippet.zsh"), ZSH).unwrap();
+        let output = std::process::Command::new(zsh)
+            .args(["-f", "-i", "-c"])
+            .arg(format!("cd \"$1\" && PATH=\"$PWD:$PATH\" && {script}"))
+            .arg("zsh")
+            .arg(dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn the_zsh_prompt_writes_the_folder_and_loads_once() {
+        let Some(zsh) = test_zsh() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let shown = run_zsh_snippet_with(
+            &zsh,
+            dir.path(),
+            "",
+            ". ./snippet.zsh; . ./snippet.zsh; __kaeru_precmd; print -r -- $precmd_functions",
+        );
+        assert_eq!(shown, "__kaeru_precmd", "one precmd function, once");
+        let written = std::fs::read_to_string(dir.path().join("tab.cwd")).unwrap();
+        assert_eq!(
+            PathBuf::from(written.trim()).canonicalize().unwrap(),
+            dir.path().canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn the_zsh_precmd_keeps_the_last_command_s_status() {
+        let Some(zsh) = test_zsh() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let shown = |command: &str| {
+            let script = format!(". ./snippet.zsh; {command}; __kaeru_precmd; echo \"sees $?\"");
+            run_zsh_snippet_with(&zsh, dir.path(), "", &script)
+        };
+        assert_eq!(shown("false"), "sees 1");
+        assert_eq!(shown("true"), "sees 0");
+    }
+
+    #[test]
+    fn the_zsh_function_runs_the_code_that_kaeru_resume_prints() {
+        let Some(zsh) = test_zsh() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("it's here")).unwrap();
+        let answer = format!(
+            "if [ \"$*\" = 'resume --shell zsh' ]; then\n\
+             echo 'Resuming the session' >&2\n\
+             printf '%s\\n' {}\n\
+             exit 0\nfi",
+            bash_word(&bash_run_line("it's here", &["pwd".into()]))
+        );
+        let shown = run_zsh_snippet_with(
+            &zsh,
+            dir.path(),
+            &answer,
+            ". ./snippet.zsh; kaeru resume; kaeru list",
         );
         let mut lines = shown.lines();
         assert!(

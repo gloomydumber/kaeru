@@ -116,7 +116,9 @@ Bash's own windows.
 2. Run `kaeru install`. To learn about your tabs, kaeru needs two things, and it asks before it
    adds each one:
    - a line in your PowerShell profile, and in Git Bash's `~/.bashrc` when you have Git Bash,
-     which tells kaeru about each new tab and keeps track of its folder;
+     which tells kaeru about each new tab and keeps track of its folder (on macOS and Linux,
+     the line goes in `~/.zshrc`, but kaeru doesn't know their terminals yet, as the
+     [roadmap](#roadmap) shows);
    - a `SessionStart` hook for each agent you use, Claude Code and Codex, which tells kaeru
      which conversation runs in which tab. It keeps a copy of each agent's file as it was.
 
@@ -169,7 +171,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | done |
 | M2 | Git Bash (mintty) and bash | done |
 | M3 | Warp: resume agent sessions in the tabs that Warp brings back | done |
-| M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | planned |
+| M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | in progress: zsh is built, the terminals are next |
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | planned |
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a

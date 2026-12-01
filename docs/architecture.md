@@ -84,9 +84,9 @@ copy it when [adding a terminal](adding-a-terminal.md).
 
 ### `src/shells/`
 
-The snippets that `kaeru init <shell>` prints, one per shell (`powershell.ps1`, `bash.sh`), and
-the `codex` function that the `codex-no-daemon` option adds to each (`powershell-codex.ps1`,
-`bash-codex.sh`).
+The snippets that `kaeru init <shell>` prints, one per shell (`powershell.ps1`, `bash.sh`,
+`zsh.zsh`), and the `codex` function that the `codex-no-daemon` option adds to each
+(`powershell-codex.ps1`, and `bash-codex.sh`, which runs in bash and zsh).
 
 ### `src/agents/`
 
@@ -101,8 +101,8 @@ The picker and its options screen (`picker.rs`), reopening the tabs that the use
 
 ### `src/install/`
 
-`kaeru install` and `kaeru uninstall`, with the shell profiles, PowerShell's and Git Bash's
-(`profile.rs`), and the agents' hook files (`hooks.rs`), and `kaeru doctor` (`doctor.rs`).
+`kaeru install` and `kaeru uninstall`, with the shell profiles, PowerShell's, Git Bash's and
+zsh's (`profile.rs`), and the agents' hook files (`hooks.rs`), and `kaeru doctor` (`doctor.rs`).
 
 ### `tests/`
 
@@ -146,7 +146,9 @@ keep working, and it sets `$?` back when it returns, so that they still see whet
 command failed. bash writes the file with `pwd` redirected to it, because `$(pwd)` would start
 a subshell. In Git Bash, it uses `pwd -W`, which prints the Windows path, such as `C:/code`, and
 kaeru reads that as `C:\code`. The bash snippet runs in bash 3.2 and later, the bash that macOS
-ships.
+ships. In zsh, the snippet adds a `precmd` function with `add-zsh-hook`, so that other `precmd`
+functions, such as prompt themes, keep working, and it also returns the last command's status.
+bash and zsh write the file with `>|`, which writes even when the `noclobber` option is on.
 
 kaeru writes notes only for tabs of terminals that it has an adapter for, because only those can
 be reopened. A shell inside another program in a tab, such as a nested shell or an editor,

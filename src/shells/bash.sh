@@ -88,11 +88,12 @@ __kaeru_prompt() {
         # which only showed the picker, is one too many.
         [ $? -eq 4 ] && exit 0
     fi
-    # pwd writes to the file itself, because $(pwd) would start a subshell.
-    # Once the file is gone, as when kaeru forgot the tab, it stays gone
-    # until the folder changes.
+    # pwd writes to the file itself, because $(pwd) would start a subshell,
+    # and >| writes even when the noclobber option is on. Once the file is
+    # gone, as when kaeru forgot the tab, it stays gone until the folder
+    # changes.
     if [ "$PWD" != "$__kaeru_last_cwd" ] || [ -e "$__kaeru_cwd_file" ]; then
-        builtin pwd $__kaeru_pwd 2>/dev/null >"$__kaeru_cwd_file" && __kaeru_last_cwd=$PWD
+        builtin pwd $__kaeru_pwd 2>/dev/null >|"$__kaeru_cwd_file" && __kaeru_last_cwd=$PWD
     fi
     return $status
 }
