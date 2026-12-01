@@ -1,6 +1,6 @@
 [package]
 name = "kaeru"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 rust-version = "1.89"
 description = "Reopens your terminal tabs, and the coding agent sessions in them, after the terminal closes or the computer restarts."
