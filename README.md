@@ -109,7 +109,7 @@ kaeru works on Windows, in Windows Terminal with PowerShell or Git Bash, in Git 
 windows and in Warp, on macOS, in Terminal, iTerm2, Ghostty and Warp with zsh, and on Linux, in
 GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
 
-1. Install kaeru. On macOS, run:
+1. Install kaeru. On macOS and Linux, run:
 
    ```sh
    curl --proto '=https' --tlsv1.2 -LsSf https://github.com/gloomydumber/kaeru/releases/latest/download/kaeru-installer.sh | sh

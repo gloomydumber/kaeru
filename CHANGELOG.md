@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   sessions resumed. GNOME Terminal and WezTerm get them back as tabs, and kitty and Ghostty as
   windows, because those don't let other programs open tabs. A reopened tab starts your shell,
   which runs the resume command at its first prompt, from the `KAERU_RUN` variable.
+- Release binaries for Linux, for x86-64 and ARM64, which the shell installer installs.
 
 ### Changed
 
