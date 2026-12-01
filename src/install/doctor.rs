@@ -1,10 +1,13 @@
 //! `kaeru doctor`: checks the setup, and says what to fix.
 
 use std::fs;
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Result;
+use ratatui::crossterm::queue;
+use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 
 use super::read_or_empty;
 use super::{
@@ -21,27 +24,59 @@ use crate::terminals::{self, Env};
 const KAERU: &str = if cfg!(windows) { "kaeru.exe" } else { "kaeru" };
 
 /// What `kaeru doctor` found, printed one line at a time.
-#[derive(Default)]
 struct Report {
     /// How many things need fixing.
     problems: usize,
+    /// Whether the labels are printed in color.
+    color: bool,
 }
 
 impl Report {
+    /// Returns an empty report, which prints in color when the output is a
+    /// terminal and `NO_COLOR` doesn't turn colors off.
+    fn new() -> Self {
+        Self {
+            problems: 0,
+            color: crate::tui::colors_wanted() && io::stdout().is_terminal(),
+        }
+    }
+
     /// Prints something that is set up right.
     fn ok(&mut self, text: &str) {
-        println!("ok       {text}");
+        self.line("ok", Color::Green, text);
     }
 
     /// Prints something that needs fixing, and counts it.
     fn problem(&mut self, text: &str) {
-        println!("problem  {text}");
+        self.line("problem", Color::Red, text);
         self.problems += 1;
     }
 
     /// Prints something that is worth knowing but needs no fixing.
     fn note(&mut self, text: &str) {
-        println!("note     {text}");
+        self.line("note", Color::Yellow, text);
+    }
+
+    /// Prints one line: the label in its color, then the text.
+    fn line(&self, label: &str, color: Color, text: &str) {
+        let label = format!("{label:<9}");
+        let mut out = io::stdout().lock();
+        // Crossterm colors the label through the console API where a
+        // Windows console doesn't read color codes. A line that can't be
+        // printed is lost, as with println.
+        let _ = if self.color {
+            queue!(
+                out,
+                SetForegroundColor(color),
+                Print(label),
+                ResetColor,
+                Print(text),
+                Print("\n")
+            )
+        } else {
+            queue!(out, Print(label), Print(text), Print("\n"))
+        };
+        let _ = out.flush();
     }
 }
 
@@ -52,7 +87,7 @@ impl Report {
 ///
 /// Fails when the state folder can't be opened.
 pub fn doctor() -> Result<ExitCode> {
-    let mut report = Report::default();
+    let mut report = Report::new();
     match on_path(KAERU) {
         Some(path) => report.ok(&format!("kaeru is on the PATH: {}", path.display())),
         None => report

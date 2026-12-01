@@ -633,7 +633,9 @@ in is tracked, the hooks, how kaeru finds the tabs of Codex sessions, and the la
 the log. To find its own tab in Git Bash, it skips the forked copies of bash between itself and
 the shell, which have the same command line as the shell (`procs::without_forks`). It also warns when Windows Terminal
 reopens its own tabs, because those tabs would come back twice. It exits with 1 when something
-needs fixing.
+needs fixing. Each line starts with a label: `ok` in green, `problem` in red, and `note` in
+yellow for what needs no fixing. As in the picker, the labels have no color when `NO_COLOR` is
+set or the output isn't a terminal.
 
 ## Housekeeping
 

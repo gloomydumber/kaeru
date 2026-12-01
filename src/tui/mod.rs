@@ -625,7 +625,7 @@ fn console_input() -> bool {
 
 /// Returns whether kaeru may use colors, which it may unless `NO_COLOR` is
 /// set to something.
-fn colors_wanted() -> bool {
+pub fn colors_wanted() -> bool {
     picker::colors_allowed(std::env::var_os("NO_COLOR").as_deref())
 }
 

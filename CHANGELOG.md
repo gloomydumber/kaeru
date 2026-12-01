@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Changed
+
+- `kaeru doctor` shows its labels in color: `ok` in green, `problem` in red and `note` in
+  yellow, unless `NO_COLOR` is set or the output isn't a terminal.
+
 ## [0.1.5] - 2026-12-01
 
 ### Added
