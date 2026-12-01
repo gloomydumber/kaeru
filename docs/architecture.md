@@ -723,9 +723,13 @@ in is tracked, the hooks, how kaeru finds the tabs of Codex sessions, and the la
 the log. To find its own tab in Git Bash, it skips the forked copies of bash between itself and
 the shell, which have the same command line as the shell (`procs::without_forks`). It also warns when Windows Terminal
 reopens its own tabs, because those tabs would come back twice. It exits with 1 when something
-needs fixing. Each line starts with a label: `ok` in green, `problem` in red, and `note` in
-yellow for what needs no fixing. As in the picker, the labels have no color when `NO_COLOR` is
-set or the output isn't a terminal.
+needs fixing. It prints the same checklist as `kaeru install`: each line starts with a label,
+`ok` in green, `problem` in red, and `note` in yellow for what needs no fixing, then the part's
+name in a column, and then what it found, wrapped under its start when it is longer than the
+terminal is wide. As in the picker, the labels have no color when `NO_COLOR` is set or the
+output isn't a terminal. The note that Codex runs its hook only once you trust it shows until
+Codex's `config.toml` records that you did, under `[hooks.state]`, by the hook's file and place
+(verify: Codex doesn't document that format).
 
 ## Housekeeping
 

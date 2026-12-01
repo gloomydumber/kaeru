@@ -15,6 +15,17 @@ pub fn has_hook(root: &Value, command: &str) -> bool {
         .is_some_and(|groups| groups.iter().any(|group| runs(group, command)))
 }
 
+/// Returns where the `SessionStart` hook that runs `command` is: the place
+/// of its group, and its place in the group.
+pub fn place_of(root: &Value, command: &str) -> Option<(usize, usize)> {
+    let groups = root.pointer("/hooks/SessionStart")?.as_array()?;
+    groups.iter().enumerate().find_map(|(group, value)| {
+        let hooks = value.get("hooks")?.as_array()?;
+        let index = hooks.iter().position(|hook| is(hook, command))?;
+        Some((group, index))
+    })
+}
+
 /// Returns whether a group of hooks runs `command`.
 fn runs(group: &Value, command: &str) -> bool {
     group

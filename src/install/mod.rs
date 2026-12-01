@@ -15,9 +15,10 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use ratatui::crossterm::queue;
 use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
+use ratatui::crossterm::{queue, terminal};
 use serde_json::{Value, json};
+use unicode_width::UnicodeWidthStr;
 
 use crate::agents::{claude, codex};
 use crate::store::Store;
@@ -114,13 +115,18 @@ impl Outcome {
     }
 }
 
-/// What `kaeru install` set up, printed one line per part: a label, the
-/// part's name in a column, and what that means.
+/// What `kaeru install` set up, or what `kaeru doctor` found, printed one
+/// line per part: a label, the part's name in a column, and what that means.
 struct Checklist {
     /// Whether the labels are printed in color.
     color: bool,
     /// How wide the column of names is.
     width: usize,
+    /// How wide the terminal is, which long lines wrap at, or `None` when
+    /// the output isn't a terminal.
+    columns: Option<usize>,
+    /// How many lines said that something needs fixing.
+    problems: usize,
     /// How many parts there are, how many are set up, and how many kaeru set
     /// up now.
     parts: usize,
@@ -133,9 +139,15 @@ impl Checklist {
     /// prints in color when the output is a terminal and `NO_COLOR` doesn't
     /// turn colors off.
     fn new(names: &[&str]) -> Self {
+        let terminal = io::stdout().is_terminal();
         Self {
-            color: crate::tui::colors_wanted() && io::stdout().is_terminal(),
+            color: crate::tui::colors_wanted() && terminal,
             width: name_column(names),
+            columns: terminal
+                .then(|| terminal::size().ok())
+                .flatten()
+                .map(|(columns, _)| usize::from(columns)),
+            problems: 0,
             parts: 0,
             set_up: 0,
             added: 0,
@@ -154,9 +166,20 @@ impl Checklist {
         self.line(outcome, name, text);
     }
 
-    /// Prints a line that isn't counted as a part, such as a note.
-    fn line(&self, outcome: Outcome, name: &str, text: &str) {
+    /// Prints a line that isn't counted as a part, such as a note. A text
+    /// too long for the terminal wraps, and its further lines, and those
+    /// after a line break in it, go on under its start.
+    fn line(&mut self, outcome: Outcome, name: &str, text: &str) {
+        if outcome == Outcome::Problem {
+            self.problems += 1;
+        }
         let label = format!("{:<9}", outcome.label());
+        let indent = LABEL_WIDTH + self.width;
+        let room = self
+            .columns
+            .map_or(usize::MAX, |columns| columns.saturating_sub(indent + 1));
+        let lines: Vec<String> = text.split('\n').flat_map(|part| wrap(part, room)).collect();
+        let text = lines.join(&format!("\n{}", " ".repeat(indent)));
         let rest = format!("{name:<width$}{text}\n", width = self.width);
         let mut out = io::stdout().lock();
         // A line that can't be printed is lost, as with println.
@@ -173,6 +196,31 @@ impl Checklist {
         };
         let _ = out.flush();
     }
+}
+
+/// How wide the column of labels is.
+const LABEL_WIDTH: usize = 9;
+
+/// Returns the lines of a text wrapped at spaces to `width` columns. A word
+/// longer than that, such as a path, gets a line of its own. A width too
+/// small to read leaves the text whole.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    if width < 20 {
+        return vec![text.to_string()];
+    }
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ') {
+        if !line.is_empty() && line.width() + 1 + word.width() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    lines.push(line);
+    lines
 }
 
 /// Returns how wide the column of names is: the longest name and two spaces.
@@ -615,6 +663,16 @@ mod tests {
         assert!(summary(4, 4, 2).starts_with("Everything is set up."));
         assert!(summary(4, 3, 1).starts_with("Set up 3 of 4."));
         assert!(summary(4, 3, 1).ends_with("run kaeru doctor to check it."));
+    }
+
+    #[test]
+    fn long_lines_wrap_at_spaces() {
+        assert_eq!(
+            wrap("one two three four five six seven eight", 20),
+            ["one two three four", "five six seven eight"]
+        );
+        assert_eq!(wrap("short", 40), ["short"]);
+        assert_eq!(wrap("a b", 5), ["a b"], "too narrow to wrap");
     }
 
     #[test]

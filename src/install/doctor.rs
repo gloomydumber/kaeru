@@ -1,19 +1,16 @@
 //! `kaeru doctor`: checks the setup, and says what to fix.
 
 use std::fs;
-use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Result;
-use ratatui::crossterm::queue;
-use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 
-use super::read_or_empty;
 use super::{
-    CODEX_HOOK, bash_profile_problem, codex_config_with_hooks, hook_files, hooks, on_path, profile,
-    read_json,
+    CODEX_HOOK, Checklist, Outcome, bash_profile_problem, codex_config_with_hooks, hook_files,
+    hooks, loads_kaeru, on_path, profile, read_json, read_or_empty,
 };
+use crate::agents::codex;
 use crate::engine::note::{Note, ShellNote};
 use crate::procs::system::SystemTable;
 use crate::procs::{self, ProcessTable};
@@ -23,63 +20,6 @@ use crate::terminals::{self, Env};
 /// The name of kaeru's executable, which the profile line and the hooks run.
 const KAERU: &str = if cfg!(windows) { "kaeru.exe" } else { "kaeru" };
 
-/// What `kaeru doctor` found, printed one line at a time.
-struct Report {
-    /// How many things need fixing.
-    problems: usize,
-    /// Whether the labels are printed in color.
-    color: bool,
-}
-
-impl Report {
-    /// Returns an empty report, which prints in color when the output is a
-    /// terminal and `NO_COLOR` doesn't turn colors off.
-    fn new() -> Self {
-        Self {
-            problems: 0,
-            color: crate::tui::colors_wanted() && io::stdout().is_terminal(),
-        }
-    }
-
-    /// Prints something that is set up right.
-    fn ok(&mut self, text: &str) {
-        self.line("ok", Color::Green, text);
-    }
-
-    /// Prints something that needs fixing, and counts it.
-    fn problem(&mut self, text: &str) {
-        self.line("problem", Color::Red, text);
-        self.problems += 1;
-    }
-
-    /// Prints something that is worth knowing but needs no fixing.
-    fn note(&mut self, text: &str) {
-        self.line("note", Color::Yellow, text);
-    }
-
-    /// Prints one line: the label in its color, then the text.
-    fn line(&self, label: &str, color: Color, text: &str) {
-        let label = format!("{label:<9}");
-        let mut out = io::stdout().lock();
-        // Crossterm colors the label through the console API where a
-        // Windows console doesn't read color codes. A line that can't be
-        // printed is lost, as with println.
-        let _ = if self.color {
-            queue!(
-                out,
-                SetForegroundColor(color),
-                Print(label),
-                ResetColor,
-                Print(text),
-                Print("\n")
-            )
-        } else {
-            queue!(out, Print(label), Print(text), Print("\n"))
-        };
-        let _ = out.flush();
-    }
-}
-
 /// Checks that kaeru is set up and prints what it found, for `kaeru doctor`.
 /// It exits with 1 when something needs fixing.
 ///
@@ -87,40 +27,58 @@ impl Report {
 ///
 /// Fails when the state folder can't be opened.
 pub fn doctor() -> Result<ExitCode> {
-    let mut report = Report::new();
+    let profiles = profile::profiles();
+    let files = hook_files();
+    let names: Vec<&str> = ["kaeru", "This tab", "Windows Terminal"]
+        .into_iter()
+        .chain(profiles.iter().map(|profile| profile.shell))
+        .chain(files.iter().map(|file| file.agent))
+        .collect();
+    let mut report = Checklist::new(&names);
     match on_path(KAERU) {
-        Some(path) => report.ok(&format!("kaeru is on the PATH: {}", path.display())),
-        None => report
-            .problem("kaeru isn't on the PATH, so the profile line and the hooks can't run it."),
+        Some(path) => report.line(
+            Outcome::Ok,
+            "kaeru",
+            &format!(
+                "on the PATH: {}",
+                crate::tui::home_as_tilde(&path.display().to_string())
+            ),
+        ),
+        None => report.line(
+            Outcome::Problem,
+            "kaeru",
+            "isn't on the PATH, so the profile lines and the hooks can't run it",
+        ),
     }
-    for profile in profile::profiles() {
+    for profile in &profiles {
         let loads =
             read_or_empty(&profile.path).and_then(|bytes| profile::has_line(&bytes, profile.kind));
         match loads {
-            Ok(true) => match bash_profile_problem(&profile) {
-                Some(problem) => report.problem(&problem),
-                None => report.ok(&format!("The {} profile loads kaeru.", profile.shell)),
+            Ok(true) => match bash_profile_problem(profile) {
+                Some(problem) => report.line(Outcome::Problem, profile.shell, &problem),
+                None => report.line(Outcome::Ok, profile.shell, loads_kaeru(profile.kind)),
             },
-            Ok(false) => report.problem(&format!(
-                "The {} profile doesn't load kaeru. Run kaeru install.",
-                profile.shell
-            )),
-            Err(error) => report.problem(&format!("{error:#}")),
+            Ok(false) => report.line(
+                Outcome::Problem,
+                profile.shell,
+                "doesn't load kaeru. Run kaeru install.",
+            ),
+            Err(error) => report.line(Outcome::Problem, profile.shell, &format!("{error:#}")),
         }
     }
     let store = Store::open()?;
     check_this_tab(&mut report, &store);
-    check_hooks(&mut report);
+    check_hooks(&mut report, &files);
     if let Ok(log) = fs::read_to_string(store.log_path()) {
         let recent: Vec<&str> = log.lines().rev().take(3).collect();
         if !recent.is_empty() {
-            report.note(&format!(
-                "The last problems in {}:",
-                store.log_path().display()
-            ));
-            for line in recent.iter().rev() {
-                println!("           {line}");
-            }
+            let path = crate::tui::home_as_tilde(&store.log_path().display().to_string());
+            let last: Vec<&str> = recent.into_iter().rev().collect();
+            report.line(
+                Outcome::Note,
+                "kaeru",
+                &format!("the last problems in {path}:\n{}", last.join("\n")),
+            );
         }
     }
     if report.problems == 0 {
@@ -134,7 +92,7 @@ pub fn doctor() -> Result<ExitCode> {
 /// Checks the tab that `kaeru doctor` runs in: whether it is a tab of a known
 /// terminal, whether its shell loaded kaeru, and whether the terminal reopens
 /// its own tabs.
-fn check_this_tab(report: &mut Report, store: &Store) {
+fn check_this_tab(report: &mut Checklist, store: &Store) {
     let mut table = SystemTable::snapshot();
     let Some(shell) = table.get(std::process::id()).and_then(|me| me.parent) else {
         return;
@@ -161,23 +119,31 @@ fn check_this_tab(report: &mut Report, store: &Store) {
                     .any(|stored| *stored.note.process() == process)
             });
             if tracked {
-                report.ok(&format!("This tab of {name} is tracked."));
+                report.line(Outcome::Ok, "This tab", &format!("tracked, in {name}"));
             } else {
-                report.problem(&format!(
-                    "This tab of {name} isn't tracked, because its shell didn't load kaeru. \
-                     Open a new tab after kaeru install."
-                ));
+                report.line(
+                    Outcome::Problem,
+                    "This tab",
+                    &format!(
+                        "isn't tracked, in {name}, because its shell didn't load kaeru. Open \
+                         a new tab after kaeru install."
+                    ),
+                );
             }
             if terminal.adapter == "windows-terminal"
                 && let Some((settings, value)) =
                     restores_its_own_tabs(terminal.exe.as_deref().map(Path::new))
             {
-                report.problem(&format!(
-                    "Windows Terminal reopens its own tabs (\"firstWindowPreference\" is \
-                     \"{value}\" in {}), so tabs could come back twice. Turn off \"Open windows \
-                     from a previous session\" in its settings.",
-                    settings.display()
-                ));
+                report.line(
+                    Outcome::Problem,
+                    "Windows Terminal",
+                    &format!(
+                        "reopens its own tabs (\"firstWindowPreference\" is \"{value}\" in \
+                         {}), so tabs could come back twice. Turn off \"Open windows from a \
+                         previous session\" in its settings.",
+                        crate::tui::home_as_tilde(&settings.display().to_string())
+                    ),
+                );
             }
             // Ghostty brings back its own tabs only on macOS.
             if cfg!(target_os = "macos")
@@ -188,33 +154,41 @@ fn check_this_tab(report: &mut Report, store: &Store) {
                     .and_then(ghostty_save_state)
                     .and_then(|value| ghostty_restore_problem(&value))
             {
-                report.problem(&problem);
+                report.line(Outcome::Problem, "Ghostty", &problem);
             }
         }
-        Some(_) => report
-            .note("This shell runs inside another program in a tab, which kaeru tracks instead."),
+        Some(_) => report.line(
+            Outcome::Note,
+            "This tab",
+            "not checked, because kaeru doctor runs inside another program here, such as an \
+             agent. To check this tab, run kaeru doctor at its own prompt.",
+        ),
         // Windows doesn't know the parent of a mintty window's bash, so an
         // untracked one looks like a shell outside any terminal.
         None if env
             .get("TERM_PROGRAM")
             .is_some_and(|program| program == "mintty") =>
         {
-            report.problem(
-                "This mintty window isn't tracked, because its shell didn't load kaeru. Open a \
-                 new window after kaeru install.",
-            )
+            report.line(
+                Outcome::Problem,
+                "This tab",
+                "isn't tracked: this mintty window's shell didn't load kaeru. Open a new \
+                 window after kaeru install.",
+            );
         }
-        None => report.note(
-            "This shell isn't a tab of a terminal that kaeru knows, so kaeru doesn't track it.",
+        None => report.line(
+            Outcome::Note,
+            "This tab",
+            "not a tab of a terminal that kaeru knows, so kaeru doesn't track it",
         ),
     }
 }
 
 /// Checks the agents' hooks.
-fn check_hooks(report: &mut Report) {
-    for file in hook_files() {
+fn check_hooks(report: &mut Checklist, files: &[super::HookFile]) {
+    for file in files {
         if !file.agent_is_set_up() {
-            report.note(&format!("{} isn't set up on this computer.", file.agent));
+            report.line(Outcome::Note, file.agent, "isn't set up on this computer");
             continue;
         }
         let inline = (file.command == CODEX_HOOK)
@@ -225,25 +199,30 @@ fn check_hooks(report: &mut Report) {
             None => match read_json(&file.path) {
                 Ok(root) => hooks::has_hook(&root, file.command),
                 Err(error) => {
-                    report.problem(&format!("{error:#}"));
+                    report.line(Outcome::Problem, file.agent, &format!("{error:#}"));
                     continue;
                 }
             },
         };
         if has_hook {
-            report.ok(&format!("{} runs kaeru's hook.", file.agent));
+            report.line(Outcome::Ok, file.agent, "runs kaeru's hook");
             if file.command == CODEX_HOOK {
-                report.note(
-                    "Codex runs the hook only after you trust it: Codex asks when it starts, \
-                     and /hooks lists it.",
-                );
+                if inline.is_some() || !codex_trusts_the_hook(&file.path) {
+                    report.line(
+                        Outcome::Note,
+                        file.agent,
+                        "runs the hook only after you trust it: Codex asks when it starts, and \
+                         /hooks lists it",
+                    );
+                }
                 check_codex_mode(report);
             }
         } else {
-            report.problem(&format!(
-                "{} doesn't run kaeru's hook. Run kaeru install.",
-                file.agent
-            ));
+            report.line(
+                Outcome::Problem,
+                file.agent,
+                "doesn't run kaeru's hook. Run kaeru install.",
+            );
         }
     }
 }
@@ -251,19 +230,58 @@ fn check_hooks(report: &mut Report) {
 /// Says how kaeru knows which tab a Codex session is in: exactly, when tabs
 /// start Codex with `--no-daemon`, or else from when and where the session
 /// started.
-fn check_codex_mode(report: &mut Report) {
+fn check_codex_mode(report: &mut Checklist) {
     if Store::open().is_ok_and(|store| store.config().codex_no_daemon) {
-        report.ok(
-            "Tabs that kaeru tracks start Codex with --no-daemon, so kaeru knows exactly which \
-             tab each Codex session is in.",
+        report.line(
+            Outcome::Ok,
+            "Codex",
+            "tracked tabs start it with --no-daemon, so kaeru knows each session's tab exactly",
         );
     } else {
-        report.note(
-            "Codex runs sessions in a shared background server, so kaeru works out a session's \
-             tab from when and where it started. To make it exact, run kaeru install and let \
-             tabs start Codex with --no-daemon.",
+        report.line(
+            Outcome::Note,
+            "Codex",
+            "runs sessions in a shared background server, so kaeru works out a session's tab \
+             from when and where it started. To make it exact, turn on codex-no-daemon in \
+             kaeru options.",
         );
     }
+}
+
+/// Returns whether Codex trusts kaeru's hook in `hooks.json`, as its
+/// `config.toml` records it.
+fn codex_trusts_the_hook(hooks_json: &Path) -> bool {
+    let Some(place) = read_json(hooks_json)
+        .ok()
+        .and_then(|root| hooks::place_of(&root, CODEX_HOOK))
+    else {
+        return false;
+    };
+    let Some(config) = codex::home_dir().map(|home| home.join("config.toml")) else {
+        return false;
+    };
+    fs::read_to_string(config)
+        .is_ok_and(|text| trusted_in(&text, &hooks_json.display().to_string(), place))
+}
+
+/// Returns whether the text of Codex's `config.toml` trusts the hook at
+/// `place` in the hooks file at `path`. Codex keeps each trusted hook under
+/// `[hooks.state]`, named by the file, the event and the hook's place, such
+/// as `'~/.codex/hooks.json:session_start:0:0'`, with the hash it trusted
+/// (verify: the format is Codex's own and isn't documented).
+fn trusted_in(config: &str, path: &str, (group, index): (usize, usize)) -> bool {
+    let Ok(config) = config.parse::<toml::Table>() else {
+        return false;
+    };
+    let key = format!("{path}:session_start:{group}:{index}");
+    config
+        .get("hooks")
+        .and_then(|hooks| hooks.get("state"))
+        .and_then(|state| state.get(&key))
+        .is_some_and(|hook| {
+            hook.get("trusted_hash").is_some()
+                && hook.get("enabled").and_then(toml::Value::as_bool) != Some(false)
+        })
 }
 
 /// Returns Windows Terminal's settings file, and the value it found, when the
@@ -376,6 +394,18 @@ mod tests {
                 .unwrap()
                 .contains("whenever it starts")
         );
+    }
+
+    #[test]
+    fn codex_s_trust_in_the_hook_is_read_from_its_config() {
+        let config = "[hooks.state]\n\n[hooks.state.'/home/demo/.codex/hooks.json:session_start:0:1']\n\
+                      trusted_hash = \"sha256:00\"\nenabled = true\n";
+        let path = "/home/demo/.codex/hooks.json";
+        assert!(trusted_in(config, path, (0, 1)));
+        assert!(!trusted_in(config, path, (0, 0)));
+        let off = config.replace("enabled = true", "enabled = false");
+        assert!(!trusted_in(&off, path, (0, 1)));
+        assert!(!trusted_in("", path, (0, 1)));
     }
 
     #[test]

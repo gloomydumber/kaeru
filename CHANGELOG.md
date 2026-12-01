@@ -23,6 +23,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   show when their prompt last showed.
 - The options screen also has `codex-no-daemon`, and names the single-window option after Git
   Bash.
+- `kaeru doctor` prints the same checklist as `kaeru install`, with each part's name in a
+  column and long lines wrapped under their start. The note about trusting Codex's hook shows
+  only until Codex trusts it, and the note for a doctor run inside an agent says how to check
+  the tab.
 - `kaeru list` lists the tabs that their terminal brought back by itself, where `kaeru resume`
   continues their sessions, apart from the tabs waiting to come back, and fits its lines to the
   window.
