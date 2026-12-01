@@ -28,7 +28,8 @@ pub struct Entry {
     pub name: String,
     /// What ran in the tab, such as `Claude Code` or `PowerShell`.
     pub what: String,
-    /// When the agent's conversation was last used, such as `40 minutes ago`.
+    /// When the tab was last used, such as `40 minutes ago`: when its agent's
+    /// conversation last changed, or when its shell last showed a prompt.
     pub when: String,
     /// The tab's folder, with the home folder written as `~`.
     pub folder: String,
@@ -39,7 +40,7 @@ pub struct Entry {
 /// What the user chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
-    /// Done: reopen the checked tabs, and forget the others.
+    /// Reopen the checked tabs, and forget the others.
     Done,
     /// Decide later. The tabs keep waiting.
     Later,
@@ -53,12 +54,16 @@ enum Screen {
 }
 
 /// The options, in the order the options screen shows them.
-const OPTIONS: [&str; 4] = [
+const OPTIONS: [&str; 5] = [
     "Offer tabs that ran an agent session",
     "Offer tabs that ran only a shell",
     "Show this list in the first new tab after the terminal closes",
-    "Offer a window that you closed of a single-window terminal, such as Git Bash",
+    "Offer Git Bash windows that you closed",
+    "Start Codex with --no-daemon in the tabs that kaeru tracks",
 ];
+
+/// How wide the start of a tab's line is: the cursor and the checkbox.
+const CHECK_WIDTH: usize = 7;
 
 /// What starts the line that the cursor is on, so that the cursor shows even
 /// where the terminal's reversed colors are hard to see.
@@ -80,8 +85,10 @@ pub struct Picker {
     /// Whether the picker uses colors. The cursor's line is reversed either
     /// way, which isn't a color.
     pub color: bool,
-    /// The line the cursor is on: a tab, by its place in `entries`, or the
-    /// Done line, which comes right after the last tab.
+    /// How many columns the picker has, which the tabs' lines are fitted
+    /// to, or 0 when that isn't known.
+    pub width: usize,
+    /// The tab the cursor is on, by its place in `entries`.
     cursor: usize,
     /// The option the cursor is on, on the options screen.
     option: usize,
@@ -94,16 +101,16 @@ pub struct Picker {
 
 impl Picker {
     /// Returns a picker for these tabs, with every tab checked and the cursor
-    /// on the Done line, so that Enter brings every tab back.
+    /// on the first one, so that Enter brings every tab back.
     pub fn new(entries: Vec<Entry>, config: Config) -> Self {
         let checked = vec![true; entries.len()];
-        let done = entries.len();
         Picker {
             entries,
             checked,
             config,
             color: true,
-            cursor: done,
+            width: 0,
+            cursor: 0,
             option: 0,
             screen: Screen::Tabs,
             only_options: false,
@@ -119,11 +126,6 @@ impl Picker {
         }
     }
 
-    /// Returns the cursor's place when it is on the Done line.
-    fn done_line(&self) -> usize {
-        self.entries.len()
-    }
-
     /// Handles one key, and returns the user's choice once there is one.
     pub fn press(&mut self, key: KeyEvent) -> Option<Choice> {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
@@ -135,15 +137,15 @@ impl Picker {
         }
     }
 
-    /// Handles a key on the tabs screen. Enter does what the cursor's line
-    /// says: it checks or unchecks a tab, and on the Done line it finishes.
+    /// Handles a key on the tabs screen. Space checks or unchecks the tab
+    /// under the cursor, and Enter finishes, wherever the cursor is.
     fn press_on_tabs(&mut self, code: KeyCode) -> Option<Choice> {
-        let done = self.done_line();
+        let last = self.entries.len().saturating_sub(1);
         match code {
             KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1).min(done),
-            KeyCode::Enter if self.cursor == done => return Some(Choice::Done),
-            KeyCode::Char(' ') | KeyCode::Enter => {
+            KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1).min(last),
+            KeyCode::Enter | KeyCode::Char('d') => return Some(Choice::Done),
+            KeyCode::Char(' ') => {
                 if let Some(checked) = self.checked.get_mut(self.cursor) {
                     *checked = !*checked;
                 }
@@ -152,7 +154,6 @@ impl Picker {
                 let all = self.checked.iter().all(|checked| *checked);
                 self.checked.fill(!all);
             }
-            KeyCode::Char('d') => return Some(Choice::Done),
             KeyCode::Char('n' | 'q') | KeyCode::Esc => return Some(Choice::Later),
             KeyCode::Char('o') => self.screen = Screen::Options,
             _ => {}
@@ -185,12 +186,13 @@ impl Picker {
             0 => config.offer_agents = !config.offer_agents,
             1 => config.offer_shells = !config.offer_shells,
             2 => config.ask_on_start = !config.ask_on_start,
-            _ => {
+            3 => {
                 config.single_window_close = match config.single_window_close {
                     SingleWindowClose::Forget => SingleWindowClose::Offer,
                     SingleWindowClose::Offer => SingleWindowClose::Forget,
                 };
             }
+            _ => config.codex_no_daemon = !config.codex_no_daemon,
         }
     }
 
@@ -200,7 +202,8 @@ impl Picker {
             0 => self.config.offer_agents,
             1 => self.config.offer_shells,
             2 => self.config.ask_on_start,
-            _ => self.config.single_window_close == SingleWindowClose::Offer,
+            3 => self.config.single_window_close == SingleWindowClose::Offer,
+            _ => self.config.codex_no_daemon,
         }
     }
 
@@ -215,16 +218,22 @@ impl Picker {
     /// Returns the lines of the tabs screen.
     fn tab_lines(&self) -> Vec<Line<'static>> {
         let count = self.entries.len();
-        let were_open = if count == 1 {
-            "1 tab was open".to_string()
+        let tabs = if count == 1 {
+            "1 tab".to_string()
         } else {
-            format!("{count} tabs were open")
+            format!("{count} tabs")
         };
+        // When every tab ran in one terminal, the heading names it, and the
+        // lines leave it out.
+        let of = one_terminal(&self.entries)
+            .map(|terminal| format!(" of {terminal}"))
+            .unwrap_or_default();
         let mut lines = vec![
-            Line::from(format!(" 🐸 kaeru: {were_open} when your terminal closed")),
+            Line::from(format!(" 🐸 kaeru: {tabs}{of} can come back")),
             Line::default(),
         ];
-        let texts = columns(&self.entries);
+        let fit = (self.width > CHECK_WIDTH).then(|| self.width - CHECK_WIDTH);
+        let texts = columns(&self.entries, fit);
         for (title, agent) in [("Agent sessions", true), ("Shells", false)] {
             let count = self
                 .entries
@@ -245,7 +254,6 @@ impl Picker {
         }
         lines.push(Line::default());
         lines.push(self.done_text());
-        lines.push(Line::default());
         // The label says what a does next, as it flips every box one way.
         let all = if self.checked.iter().all(|checked| *checked) {
             "clear all"
@@ -253,43 +261,36 @@ impl Picker {
             "check all"
         };
         lines.push(self.keys(&[
+            ("up/down", "move"),
             ("space", "check"),
             ("a", all),
-            ("d", "done"),
             ("esc", "later"),
             ("o", "options"),
         ]));
         lines
     }
 
-    /// Returns the Done line, which says what Done does: how many tabs it
-    /// reopens, and how many it forgets.
+    /// Returns the line that says what Enter does: how many tabs it reopens,
+    /// and how many it forgets.
     fn done_text(&self) -> Line<'static> {
         let reopen = self.checked.iter().filter(|checked| **checked).count();
         let forget = self.checked.len() - reopen;
-        let counts: Vec<(String, Color)> = [
+        let counts = [
             ("reopen", reopen, Color::Green),
             ("forget", forget, Color::Red),
         ]
         .into_iter()
-        .filter(|&(_, count, _)| count > 0)
-        .map(|(what, count, color)| (format!("{what} {count}"), color))
-        .collect();
-        if self.cursor == self.done_line() {
-            let text: Vec<&str> = counts.iter().map(|(text, _)| text.as_str()).collect();
-            let style = Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD);
-            return Line::styled(format!("{CURSOR}Done: {}", text.join(", ")), style);
-        }
+        .filter(|&(_, count, _)| count > 0);
         let mut spans = vec![
-            Span::raw(NO_CURSOR),
-            Span::styled("Done", Style::new().add_modifier(Modifier::BOLD)),
-            Span::raw(": "),
+            Span::raw("  "),
+            Span::styled("<enter>", self.paint(Color::Cyan)),
+            Span::raw(" "),
         ];
-        for (index, (text, color)) in counts.into_iter().enumerate() {
+        for (index, (what, count, color)) in counts.enumerate() {
             if index > 0 {
                 spans.push(Span::raw(", "));
             }
-            spans.push(Span::styled(text, self.paint(color)));
+            spans.push(Span::styled(format!("{what} {count}"), self.paint(color)));
         }
         Line::from(spans)
     }
@@ -367,15 +368,47 @@ pub fn colors_allowed(no_color: Option<&OsStr>) -> bool {
     no_color.is_none_or(OsStr::is_empty)
 }
 
+/// Returns the terminal that every tab ran in, when they all ran in one.
+pub fn one_terminal(entries: &[Entry]) -> Option<&str> {
+    let first = &entries.first()?.terminal;
+    entries
+        .iter()
+        .all(|entry| entry.terminal == *first)
+        .then_some(first.as_str())
+}
+
+/// The column of folders, and of names, by their place in [`cells`].
+const NAME: usize = 0;
+const FOLDER: usize = 3;
+const TERMINAL: usize = 4;
+
+/// The gap between two columns.
+const GAP: &str = "   ";
+
 /// Returns each tab as one line of text, in columns that line up: its name,
 /// what ran in it, when, its folder and its terminal. The picker and
 /// `kaeru list` both show tabs this way. A column that is empty for every
-/// tab is left out.
-pub fn columns(entries: &[Entry]) -> Vec<String> {
+/// tab is left out, and so is the terminal when every tab has the same one.
+/// When the lines would be wider than `fit`, folders are shortened from the
+/// left, since their ends say the most, and then names from the right.
+pub fn columns(entries: &[Entry], fit: Option<usize>) -> Vec<String> {
     let mut widths = [0; 5];
     for entry in entries {
         for (width, cell) in widths.iter_mut().zip(cells(entry)) {
             *width = (*width).max(cell.width());
+        }
+    }
+    if one_terminal(entries).is_some() {
+        widths[TERMINAL] = 0;
+    }
+    if let Some(fit) = fit {
+        let shown = widths.iter().filter(|width| **width > 0).count();
+        let total = widths.iter().sum::<usize>() + GAP.len() * shown.saturating_sub(1);
+        let mut over = total.saturating_sub(fit);
+        for (column, least) in [(FOLDER, 12), (NAME, 10)] {
+            let cut = over.min(widths[column].saturating_sub(least));
+            widths[column] -= cut;
+            over -= cut;
         }
     }
     entries
@@ -384,12 +417,44 @@ pub fn columns(entries: &[Entry]) -> Vec<String> {
             let shown: Vec<String> = cells(entry)
                 .into_iter()
                 .zip(widths)
-                .filter(|&(_, width)| width > 0)
-                .map(|(cell, width)| pad(cell, width))
+                .enumerate()
+                .filter(|&(_, (_, width))| width > 0)
+                .map(|(column, (cell, width))| pad(&shorten(cell, width, column == FOLDER), width))
                 .collect();
-            shown.join("   ").trim_end().to_string()
+            shown.join(GAP).trim_end().to_string()
         })
         .collect()
+}
+
+/// Returns `text` shortened to `width` columns with `...`, which replaces
+/// its start when `keep_end` is set, and its end otherwise. Text that fits
+/// stays as it is.
+fn shorten(text: &str, width: usize, keep_end: bool) -> String {
+    if text.width() <= width {
+        return text.to_string();
+    }
+    let room = width.saturating_sub(3);
+    let mut kept = Vec::new();
+    let mut used = 0;
+    let chars: Vec<char> = if keep_end {
+        text.chars().rev().collect()
+    } else {
+        text.chars().collect()
+    };
+    for c in chars {
+        let wide = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if used + wide > room {
+            break;
+        }
+        used += wide;
+        kept.push(c);
+    }
+    if keep_end {
+        kept.reverse();
+        format!("...{}", kept.into_iter().collect::<String>())
+    } else {
+        format!("{}...", kept.into_iter().collect::<String>())
+    }
 }
 
 /// Returns the text of a tab's columns, in the order they are shown.
@@ -437,6 +502,7 @@ where
     B::Error: Send + Sync + 'static,
 {
     loop {
+        picker.width = usize::from(terminal.size()?.width);
         let lines = picker.lines();
         terminal.draw(|frame| {
             let area = frame.area();
@@ -452,9 +518,9 @@ where
     }
 }
 
-/// How many lines below the cursor's line stay in view, so that the keys
-/// under the Done line show with it.
-const LINES_BELOW_CURSOR: usize = 2;
+/// How many lines below the cursor's line stay in view, so that the last
+/// tab shows with the lines below it.
+const LINES_BELOW_CURSOR: usize = 3;
 
 /// Returns how many lines to scroll the picker by, so that the line the
 /// cursor is on, which is the reversed one, and a little below it fit on a
@@ -505,19 +571,14 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
-    /// Returns the Done line of the tabs screen, as text.
+    /// Returns the line of the tabs screen that says what Enter does.
     fn done_text(picker: &Picker) -> String {
         picker
             .tab_lines()
             .iter()
             .map(Line::to_string)
-            .find(|line| {
-                line.trim_start()
-                    .trim_start_matches('>')
-                    .trim_start()
-                    .starts_with("Done")
-            })
-            .expect("the tabs screen has a Done line")
+            .find(|line| line.trim_start().starts_with("<enter>"))
+            .expect("the tabs screen says what Enter does")
     }
 
     #[test]
@@ -528,24 +589,14 @@ mod tests {
     }
 
     #[test]
-    fn enter_checks_a_tab_and_finishes_on_the_done_line() {
-        let mut picker = picker();
-        picker.press(key(KeyCode::Up));
-        assert_eq!(picker.press(key(KeyCode::Enter)), None);
-        assert_eq!(picker.checked, [true, true, false]);
-        picker.press(key(KeyCode::Down));
-        assert_eq!(picker.press(key(KeyCode::Enter)), Some(Choice::Done));
-    }
-
-    #[test]
-    fn space_checks_tabs_and_does_nothing_on_the_done_line() {
+    fn space_checks_the_tab_under_the_cursor_and_enter_finishes_anywhere() {
         let mut picker = picker();
         assert_eq!(picker.press(key(KeyCode::Char(' '))), None);
-        assert_eq!(picker.checked, [true, true, true]);
-        picker.press(key(KeyCode::Up));
-        picker.press(key(KeyCode::Up));
+        assert_eq!(picker.checked, [false, true, true]);
+        picker.press(key(KeyCode::Down));
         picker.press(key(KeyCode::Char(' ')));
-        assert_eq!(picker.checked, [true, false, true]);
+        assert_eq!(picker.checked, [false, false, true]);
+        assert_eq!(picker.press(key(KeyCode::Enter)), Some(Choice::Done));
     }
 
     #[test]
@@ -553,7 +604,6 @@ mod tests {
         let mut picker = picker();
         picker.press(key(KeyCode::Char('a')));
         assert_eq!(picker.checked, [false, false, false]);
-        picker.press(key(KeyCode::Up));
         picker.press(key(KeyCode::Char(' ')));
         picker.press(key(KeyCode::Char('a')));
         assert_eq!(picker.checked, [true, true, true]);
@@ -564,9 +614,9 @@ mod tests {
         let keys = |picker: &Picker| picker.tab_lines().last().unwrap().to_string();
         let mut picker = picker();
         assert!(keys(&picker).contains("<a> clear all"));
+        assert!(keys(&picker).contains("<up/down> move"));
         picker.press(key(KeyCode::Char('a')));
         assert!(keys(&picker).contains("<a> check all"));
-        picker.press(key(KeyCode::Up));
         picker.press(key(KeyCode::Char(' ')));
         assert!(
             keys(&picker).contains("<a> check all"),
@@ -575,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cursor_stays_between_the_first_tab_and_the_done_line() {
+    fn the_cursor_stays_between_the_first_and_the_last_tab() {
         let mut picker = picker();
         for _ in 0..5 {
             picker.press(key(KeyCode::Up));
@@ -585,14 +635,13 @@ mod tests {
         for _ in 0..5 {
             picker.press(key(KeyCode::Down));
         }
-        assert_eq!(picker.press(key(KeyCode::Enter)), Some(Choice::Done));
+        picker.press(key(KeyCode::Char(' ')));
+        assert_eq!(picker.checked, [false, true, false]);
     }
 
     #[test]
     fn each_choice_has_its_key() {
-        let mut on_a_tab = picker();
-        on_a_tab.press(key(KeyCode::Up));
-        assert_eq!(on_a_tab.press(key(KeyCode::Char('d'))), Some(Choice::Done));
+        assert_eq!(picker().press(key(KeyCode::Char('d'))), Some(Choice::Done));
         assert_eq!(picker().press(key(KeyCode::Char('n'))), Some(Choice::Later));
         assert_eq!(picker().press(key(KeyCode::Esc)), Some(Choice::Later));
         let control_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
@@ -618,27 +667,27 @@ mod tests {
         }
         assert_eq!(picker.press(key(KeyCode::Char(' '))), None);
         assert_eq!(picker.config.single_window_close, SingleWindowClose::Offer);
+        picker.press(key(KeyCode::Down));
+        picker.press(key(KeyCode::Char(' ')));
+        assert!(picker.config.codex_no_daemon);
         assert_eq!(picker.press(key(KeyCode::Esc)), Some(Choice::Later));
     }
 
     #[test]
-    fn the_done_line_says_what_done_does() {
+    fn a_line_says_what_enter_does() {
         let mut picker = picker();
-        // The cursor starts on Done, which the > marks.
-        assert_eq!(done_text(&picker).trim(), "> Done: reopen 3");
-        picker.press(key(KeyCode::Up));
+        assert_eq!(done_text(&picker).trim(), "<enter> reopen 3");
         picker.press(key(KeyCode::Char(' ')));
-        assert_eq!(done_text(&picker).trim(), "Done: reopen 2, forget 1");
+        assert_eq!(done_text(&picker).trim(), "<enter> reopen 2, forget 1");
         picker.press(key(KeyCode::Char('a')));
         picker.press(key(KeyCode::Char('a')));
-        assert_eq!(done_text(&picker).trim(), "Done: forget 3");
+        assert_eq!(done_text(&picker).trim(), "<enter> forget 3");
     }
 
     #[test]
     fn colors_mark_the_checkboxes_unless_they_are_off() {
         let mut picker = picker();
-        picker.press(key(KeyCode::Up));
-        picker.press(key(KeyCode::Up));
+        picker.press(key(KeyCode::Down));
         picker.press(key(KeyCode::Char(' ')));
         let colors = |picker: &Picker| -> Vec<Color> {
             let lines = picker.tab_lines();
@@ -654,7 +703,7 @@ mod tests {
             .filter(|line| line.style.add_modifier.contains(Modifier::REVERSED))
             .map(Line::to_string)
             .collect();
-        let web_ui = format!(" > [ ] {}", columns(&picker.entries)[1]);
+        let web_ui = format!(" > [ ] {}", columns(&picker.entries, None)[1]);
         assert_eq!(reversed, [web_ui]);
         picker.color = false;
         assert!(colors(&picker).is_empty());
@@ -685,13 +734,24 @@ mod tests {
     }
 
     #[test]
+    fn the_heading_names_the_terminal_that_every_tab_ran_in() {
+        let heading = |picker: &Picker| picker.tab_lines()[0].to_string();
+        assert!(heading(&picker()).contains("3 tabs of Windows Terminal can come back"));
+        let mut mixed = vec![entry("web-ui", false), entry("api", false)];
+        mixed[1].terminal = "Warp".into();
+        let mixed = Picker::new(mixed, Config::default());
+        assert!(heading(&mixed).contains("2 tabs can come back"));
+        assert!(columns(&mixed.entries, None)[1].ends_with("Warp"));
+    }
+
+    #[test]
     fn the_list_has_a_section_for_each_kind_of_tab_with_its_count() {
         let text: Vec<String> = picker()
             .tab_lines()
             .iter()
             .map(|line| line.to_string())
             .collect();
-        assert!(text[0].contains("3 tabs were open"));
+        assert!(text[0].contains("3 tabs of Windows Terminal"));
         assert!(text.iter().any(|line| line == "  Agent sessions (1)"));
         assert!(text.iter().any(|line| line == "  Shells (2)"));
         let only_shells = Picker::new(vec![entry("web-ui", false)], Config::default());
@@ -700,7 +760,7 @@ mod tests {
             .iter()
             .map(|line| line.to_string())
             .collect();
-        assert!(text[0].contains("1 tab was open"));
+        assert!(text[0].contains("1 tab of Windows Terminal"));
         assert!(!text.iter().any(|line| line.starts_with("  Agent sessions")));
     }
 
@@ -712,7 +772,8 @@ mod tests {
             KeyEvent::new_with_kind(KeyCode::Up, KeyModifiers::NONE, KeyEventKind::Release);
         let mut events = [
             Event::FocusGained,
-            Event::Key(key(KeyCode::Up)),
+            Event::Key(key(KeyCode::Down)),
+            Event::Key(key(KeyCode::Down)),
             // Windows also reports when a key is let go, which changes nothing.
             Event::Key(release),
             Event::Key(key(KeyCode::Char(' '))),
@@ -730,7 +791,7 @@ mod tests {
             .iter()
             .map(Cell::symbol)
             .collect();
-        assert!(shown.contains("3 tabs were open"));
+        assert!(shown.contains("3 tabs of Windows Terminal"));
     }
 
     #[test]
@@ -747,26 +808,26 @@ mod tests {
                 .map(Cell::symbol)
                 .collect()
         };
-        // The cursor starts on Done, at the end of the list.
+        // The cursor starts on the first tab, at the top of the list.
         let mut keys = [KeyCode::Char('d')].into_iter();
         choose(&mut terminal, &mut picker, || {
             Ok(Event::Key(key(keys.next().unwrap())))
         })
         .unwrap();
-        assert!(shown(&terminal).contains("Done: reopen 30"));
-        assert!(shown(&terminal).contains("<d> done"));
-        // Up to the first tab, and the top of the list comes back.
+        assert!(shown(&terminal).contains("tab-0 "));
+        assert!(!shown(&terminal).contains("reopen 30"));
+        // Down to the last tab, and the end of the list shows.
         let mut picker = Picker::new(
             (0..30).map(|i| entry(&format!("tab-{i}"), false)).collect(),
             Config::default(),
         );
-        let mut keys = std::iter::repeat_n(KeyCode::Up, 30).chain([KeyCode::Char('d')]);
+        let mut keys = std::iter::repeat_n(KeyCode::Down, 30).chain([KeyCode::Char('d')]);
         choose(&mut terminal, &mut picker, || {
             Ok(Event::Key(key(keys.next().unwrap())))
         })
         .unwrap();
-        assert!(shown(&terminal).contains("tab-0 "));
-        assert!(!shown(&terminal).contains("Done:"));
+        assert!(shown(&terminal).contains("tab-29 "));
+        assert!(shown(&terminal).contains("<enter> reopen 30"));
     }
 
     #[test]
@@ -788,21 +849,26 @@ mod tests {
         let shell = entry("web-ui", false);
         let gap = |spaces: usize| " ".repeat(spaces);
         assert_eq!(
-            columns(&[agent, shell.clone()]),
+            columns(&[agent, shell.clone()], None),
             [
-                r"api-server   Claude Code   40 minutes ago   ~\code\api-server   Windows Terminal"
-                    .to_string(),
-                format!(
-                    r"web-ui{}PowerShell{}~\code\web-ui{}Windows Terminal",
-                    gap(7),
-                    gap(21),
-                    gap(7)
-                ),
+                r"api-server   Claude Code   40 minutes ago   ~\code\api-server".to_string(),
+                format!(r"web-ui{}PowerShell{}~\code\web-ui", gap(7), gap(21)),
             ]
         );
         assert_eq!(
-            columns(&[shell]),
-            [r"web-ui   PowerShell   ~\code\web-ui   Windows Terminal"]
+            columns(&[shell], None),
+            [r"web-ui   PowerShell   ~\code\web-ui"]
         );
+    }
+
+    #[test]
+    fn long_folders_are_shortened_from_the_left_to_fit() {
+        let mut deep = entry("api-server", true);
+        deep.folder = r"~\work\clients\demo\projects\api-server".into();
+        let line = &columns(&[deep], Some(44))[0];
+        assert_eq!(line, r"api-server   Claude Code   ...cts\api-server");
+        assert!(line.width() <= 44);
+        assert_eq!(shorten("프로젝트", 7, false), "프로...");
+        assert_eq!(shorten("web-ui", 7, true), "web-ui");
     }
 }

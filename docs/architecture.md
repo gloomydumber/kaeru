@@ -647,10 +647,13 @@ what the screen showed before, and nothing of the picker stays behind. Its color
 terminal's basic ones, which follow the user's color theme, and it uses none when `NO_COLOR` is
 set.
 
-In the picker, checking a tab and finishing are separate, so that a stray key never forgets a
-tab: Enter checks or unchecks the tab under the cursor, and only on the last line, Done, does it
-finish. The cursor starts on Done with every tab checked, so that Enter alone brings every tab
-back. Done reopens the checked tabs and forgets the others, and says first how many of each.
+In the picker, Space checks or unchecks the tab under the cursor, and Enter finishes, wherever
+the cursor is, as in most checkbox lists. Every tab starts checked, so that Enter alone brings
+every tab back, and a stray key never forgets a tab: a tab is forgotten only after Space
+unchecked it. Enter reopens the checked tabs and forgets the others, and a line above the keys
+says first how many of each. The tabs' lines are fitted to the window: the terminal is named in
+the heading instead of on each line when every tab ran in it, and long folders are shortened
+from the left, since their ends say the most.
 kaeru first deletes the notes of the tabs that weren't chosen. It deletes each chosen tab's
 notes just before that tab opens, so that the new tab doesn't ask about them again, and so that
 the tabs not opened yet keep waiting if kaeru is stopped partway. It writes back the notes of
@@ -674,8 +677,9 @@ single window could be. A tab where the user ran `kaeru` stays open. Through `wi
 lineage doesn't lead back to the shell that asks, so it takes the shell from `KAERU_SHELL_PID`,
 which the bash snippet exports.
 
-The picker's options say which kinds of tabs are offered, whether the first new tab asks, and
-what closing a single-window terminal means. `o` in the picker shows them, and so does
+The picker's options say which kinds of tabs are offered, whether the first new tab asks, what
+closing a single-window terminal means, and whether tracked tabs start Codex with
+`--no-daemon`. `o` in the picker shows them, and so does
 `kaeru options`, by themselves, so that they can be changed while no tab waits. The line under
 the cursor starts with `>`, on both screens, so that the cursor shows even where the terminal's
 reversed colors are hard to see. The options are kept in `config.toml`, in the OS's folder

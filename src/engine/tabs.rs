@@ -22,6 +22,8 @@ pub struct Tab {
     /// When the tab's shell, or its agent when it has no shell note,
     /// started.
     pub started_ms: u64,
+    /// When the tab's shell last showed its prompt, if kaeru knows.
+    pub last_prompt_ms: Option<u64>,
 }
 
 /// How long after an agent started its tab's prompt must have shown, for
@@ -61,6 +63,7 @@ pub fn group(notes: &[(Note, Seen)]) -> Vec<Tab> {
                 agent: None,
                 terminal: terminal.clone(),
                 started_ms: shell.process.started_ms,
+                last_prompt_ms: seen.prompt_ms,
             });
         }
     }
@@ -97,6 +100,7 @@ pub fn group(notes: &[(Note, Seen)]) -> Vec<Tab> {
                 agent: Some(agent.clone()),
                 terminal: terminal.clone(),
                 started_ms: agent.process.started_ms,
+                last_prompt_ms: None,
             }),
         }
     }

@@ -73,27 +73,29 @@ kaeru solves this outside the terminal, so it works the same way everywhere:
 When you open your terminal again, the first new tab lists the tabs that were open:
 
 ```
- 🐸 kaeru: 4 tabs were open when your terminal closed
+ 🐸 kaeru: 4 tabs of Windows Terminal can come back
 
   Agent sessions (2)
-   [x] api-server   Claude Code   40 minutes ago   ~\code\api-server   Windows Terminal
-   [x] mobile-app   Codex         2 hours ago      ~\code\mobile-app   Windows Terminal
+ > [x] api-server   Claude Code   40 minutes ago   ~\code\api-server
+   [x] mobile-app   Codex         2 hours ago      ~\code\mobile-app
   Shells (2)
-   [x] web-ui       PowerShell                     ~\code\web-ui       Windows Terminal
-   [ ] ~            PowerShell                     ~                   Windows Terminal
+   [x] web-ui       PowerShell    5 minutes ago    ~\code\web-ui
+   [ ] ~            PowerShell    1 day ago        ~
 
- > Done: reopen 3, forget 1
-
-  <space> check   <a> check all   <d> done   <esc> later   <o> options
+  <enter> reopen 3, forget 1
+  <up/down> move   <space> check   <a> check all   <esc> later   <o> options
 ```
 
-Every tab starts checked, and the cursor, marked with `>`, starts on Done, so pressing Enter
-brings them all back. Each checked tab opens again in its folder, in the terminal it came from,
-and agent sessions are resumed with the agent's own command, such as `claude --resume <id>` or
-`codex resume <id>`. To leave a tab out, move up to it and press Space or Enter to uncheck it.
-Done says how many tabs it will reopen and forget, and you choose it with Enter on its line or
-with `d` from anywhere. `a` checks or clears every tab at once. Press Esc to decide later, or
-`o` for the [options](#options). Run `kaeru` to see the list again at any time.
+Every tab starts checked, so pressing Enter brings them all back. Each checked tab opens again in
+its folder, in the terminal it came from, and agent sessions are resumed with the agent's own
+command, such as `claude --resume <id>` or `codex resume <id>`. To leave a tab out, move the
+cursor, marked with `>`, to it and press Space to uncheck it. The line above the keys says how
+many tabs Enter reopens and forgets. `a` checks or clears every tab at once. Press Esc to decide
+later, or `o` for the [options](#options). Run `kaeru` to see the list again at any time.
+
+The time on each line is when the tab was last used: when its agent's conversation last changed,
+or when its shell last showed a prompt. When all the tabs ran in one terminal, the heading names
+it; otherwise, each line does. Long folders are shortened from the left to fit the window.
 
 The tabs come back one at a time, about a second apart, so that a slower computer doesn't have
 to start every shell and agent at once. They come back in the order they were first opened. A
@@ -216,8 +218,8 @@ on Linux.
 | Offer tabs that ran an agent session | `offer-agents` | on | Lists tabs where an agent session, such as Claude Code, ran. |
 | Offer tabs that ran only a shell | `offer-shells` | on | Lists plain shell tabs too. |
 | Show this list in the first new tab | `ask-on-start` | on | Opens the list by itself after the terminal closed. When it's off, a new tab only says how many tabs wait, and you run `kaeru` to see them. |
-| Offer a closed window of a single-window terminal | `single-window-close` | `"forget"` | What closing a Git Bash window (mintty) means. `"forget"`: you closed it on purpose, like a tab, so it comes back only after a restart or sign-out. `"offer"`: it is offered the next time, like a terminal that closed. |
-| Start Codex with `--no-daemon` | `codex-no-daemon` | set by `kaeru install` | Runs Codex sessions in their tab, so that kaeru knows exactly where each one is. |
+| Offer Git Bash windows that you closed | `single-window-close` | `"forget"` | What closing a Git Bash window (mintty) means. `"forget"`: you closed it on purpose, like a tab, so it comes back only after a restart or sign-out. `"offer"`: it is offered the next time, like a terminal that closed. |
+| Start Codex with `--no-daemon` in the tabs that kaeru tracks | `codex-no-daemon` | set by `kaeru install` | Runs Codex sessions in their tab, so that kaeru knows exactly where each one is. It applies to tabs opened after the change. |
 
 ## Roadmap
 

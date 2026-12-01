@@ -16,6 +16,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 - `kaeru install` prints one line for each part it sets up, with a colored label as in
   `kaeru doctor`: `ok` when it was set up already, `added` or `skipped` after it asks, and a
   summary at the end. Its questions are shorter, with paths starting at `~`.
+- The list of tabs that can come back: Enter reopens the checked tabs wherever the cursor is,
+  Space checks or unchecks the tab under it, and the cursor starts on the first tab. The keys
+  line names the arrow keys. The heading names the terminal when every tab ran in one, instead
+  of every line. Long folders are shortened from the left to fit the window, and shell tabs
+  show when their prompt last showed.
+- The options screen also has `codex-no-daemon`, and names the single-window option after Git
+  Bash.
+- `kaeru list` lists the tabs that their terminal brought back by itself, where `kaeru resume`
+  continues their sessions, apart from the tabs waiting to come back, and fits its lines to the
+  window.
 
 ## [0.1.6] - 2026-12-01
 

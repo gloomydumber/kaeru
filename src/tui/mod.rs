@@ -100,7 +100,7 @@ pub fn pick() -> Result<ExitCode> {
     }
     let entries: Vec<Entry> = tabs.iter().map(entry).collect();
     if !can_draw() {
-        for line in picker::columns(&entries) {
+        for line in picker::columns(&entries, None) {
             println!("{line}");
         }
         if std::env::var_os("MSYSTEM").is_some() && std::io::stdin().is_terminal() {
@@ -330,7 +330,10 @@ fn entry(tab: &Tab) -> Entry {
             }
             None => (note.agent.clone(), String::new()),
         },
-        None => (shell_name(tab.shell.as_deref()), String::new()),
+        None => {
+            let when = tab.last_prompt_ms.map(ago_ms).unwrap_or_default();
+            (shell_name(tab.shell.as_deref()), when)
+        }
     };
     Entry {
         agent: tab.agent.is_some(),
@@ -343,8 +346,10 @@ fn entry(tab: &Tab) -> Entry {
 }
 
 /// Prints the tabs that kaeru tracks, one line each, for `kaeru list`: the
-/// open ones, and the ones waiting to come back, which are the tabs that
-/// `kaeru` offers. Like every run, it first deletes the notes of closed tabs.
+/// open ones, the ones waiting to come back, which are the tabs that `kaeru`
+/// offers, and the ones whose terminal brought them back by itself, where
+/// `kaeru resume` continues their sessions. Like every run, it first deletes
+/// the notes of closed tabs. The lines fit the terminal's width.
 ///
 /// # Errors
 ///
@@ -355,10 +360,16 @@ pub fn list() -> Result<()> {
     let table = SystemTable::snapshot();
     let session = os::session_id()?;
     let reviewed = store::review(&store, &table, &session, config.single_window_close);
-    let notes_in = |state: TabState| -> Vec<(Note, Seen)> {
+    // A waiting tab is either offered, or left to its terminal, which brings
+    // it back by itself, as the picker decides.
+    let notes_in = |state: TabState, left: bool| -> Vec<(Note, Seen)> {
         reviewed
             .iter()
             .filter(|reviewed| reviewed.state == state)
+            .filter(|one| {
+                state != TabState::Waiting
+                    || shells::left_to_its_terminal(&one.stored.note, &reviewed) == left
+            })
             .map(|reviewed| {
                 (
                     reviewed.stored.note.clone(),
@@ -367,19 +378,35 @@ pub fn list() -> Result<()> {
             })
             .collect()
     };
-    let open = tabs::group(&notes_in(TabState::Open));
-    let waiting = tabs::to_offer(&notes_in(TabState::Waiting), &config);
-    if open.is_empty() && waiting.is_empty() {
+    let open = tabs::group(&notes_in(TabState::Open, false));
+    let waiting = tabs::to_offer(&notes_in(TabState::Waiting, false), &config);
+    let left = tabs::group(&notes_in(TabState::Waiting, true));
+    if open.is_empty() && waiting.is_empty() && left.is_empty() {
         println!("No tabs are tracked yet.");
         return Ok(());
     }
-    // One set of columns for both lists, so that they line up.
-    let entries: Vec<Entry> = open.iter().chain(&waiting).map(entry).collect();
-    let lines = picker::columns(&entries);
-    let (open_lines, waiting_lines) = lines.split_at(open.len());
+    // One set of columns for all the lists, so that they line up.
+    let entries: Vec<Entry> = open
+        .iter()
+        .chain(&waiting)
+        .chain(&left)
+        .map(entry)
+        .collect();
+    let fit = io::stdout()
+        .is_terminal()
+        .then(|| terminal::size().ok())
+        .flatten()
+        .map(|(columns, _)| usize::from(columns).saturating_sub(2));
+    let lines = picker::columns(&entries, fit);
+    let (open_lines, rest) = lines.split_at(open.len());
+    let (waiting_lines, left_lines) = rest.split_at(waiting.len());
     for (title, lines) in [
         ("Open", open_lines),
         ("Waiting to come back", waiting_lines),
+        (
+            "Brought back by their terminal (run kaeru resume in the tab)",
+            left_lines,
+        ),
     ] {
         if !lines.is_empty() {
             println!("{title}:");
@@ -853,6 +880,16 @@ pub fn home_as_tilde(cwd: &str) -> String {
     }
 }
 
+/// Returns how long ago a time, in milliseconds since the Unix epoch, was,
+/// in words.
+fn ago_ms(ms: u64) -> String {
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    let then = u128::from(ms);
+    ago(u64::try_from(now.saturating_sub(then) / 1_000).unwrap_or(u64::MAX))
+}
+
 /// Returns how long ago a file was last changed, in words.
 fn last_used(file: &Path) -> String {
     let seconds = std::fs::metadata(file)
@@ -935,6 +972,7 @@ mod tests {
             agent: None,
             terminal: terminal(r"C:\Apps\WindowsTerminal.exe"),
             started_ms,
+            last_prompt_ms: None,
         }
     }
 
