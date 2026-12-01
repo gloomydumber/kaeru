@@ -4,6 +4,7 @@
 mod applescript;
 #[cfg(test)]
 mod example;
+pub mod ghostty;
 pub mod iterm2;
 pub mod mintty;
 pub mod warp;
@@ -122,6 +123,7 @@ pub fn all() -> Vec<Box<dyn TerminalAdapter>> {
         Box::new(mintty::Mintty),
         Box::new(warp::Warp),
         Box::new(iterm2::ITerm2),
+        Box::new(ghostty::Ghostty),
     ]
 }
 

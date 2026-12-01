@@ -17,6 +17,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   restart that reopens windows, a tab that had an agent session says so, and `kaeru resume`
   continues the session there. When iTerm2 crashes, its tabs and their sessions keep running,
   and iTerm2 takes them back when it starts again.
+- Ghostty on macOS: kaeru tracks its tabs, and after Ghostty quit or crashed, it reopens them,
+  each in its folder and with its agent session resumed. Ghostty brings back its own tabs after
+  a crash too, without saying which they are, so `kaeru doctor` asks you to set
+  `window-save-state = never` in Ghostty's config.
 
 ### Fixed
 

@@ -79,10 +79,11 @@ and deletes the notes of closed tabs.
 
 One adapter per terminal app, behind the `TerminalAdapter` trait, and `detect`, which finds the
 terminal a shell runs in. `windows_terminal.rs` is the adapter for Windows Terminal, and
-`mintty.rs` the one for mintty, the terminal of Git Bash, `warp.rs` the one for Warp, and
-`iterm2.rs` the one for iTerm2. `applescript.rs` runs the AppleScript that the adapters of macOS
-terminals open tabs with. `example.rs` is a complete adapter for a made-up terminal. It is
-compiled with the tests, and you copy it when [adding a terminal](adding-a-terminal.md).
+`mintty.rs` the one for mintty, the terminal of Git Bash, `warp.rs` the one for Warp,
+`iterm2.rs` the one for iTerm2, and `ghostty.rs` the one for Ghostty. `applescript.rs` runs the
+AppleScript that the adapters of macOS terminals open tabs with. `example.rs` is a complete
+adapter for a made-up terminal. It is compiled with the tests, and you copy it when
+[adding a terminal](adding-a-terminal.md).
 
 ### `src/shells/`
 
@@ -282,7 +283,9 @@ about waiting tabs. Windows Terminal and mintty both bring back bash tabs this w
 
 Some terminals reopen their own tabs after they closed or the computer restarted. Warp always
 does. iTerm2 does only after some ways of closing, such as at a restart that reopens windows, but
-not after you quit it. Windows Terminal does when "Open windows from a previous session" is on.
+not after you quit it. Ghostty does after a crash, or a restart that reopens windows, unless its
+`window-save-state` is `never`. Windows Terminal does when "Open windows from a previous
+session" is on.
 They bring back the tab and its folder, but not the programs that ran in it, so an agent session
 in the tab is gone. When such a terminal gives a restored tab the same id as before, and the
 adapter reports it (`tab_id`) and says that the terminal restores its tabs, always or sometimes
@@ -324,9 +327,9 @@ moment would read that input as the answer, and could start a session that you d
 keep the terminal's setup from reaching the shell. A command that you type once the tab is ready
 can't be mistaken.
 
-Windows Terminal reports no tab id that survives its restore, so for it this isn't built, and
-`kaeru doctor` warns when Windows Terminal reopens its own tabs, because they would come back
-twice.
+Windows Terminal and Ghostty give a restored tab no id that kaeru can read, so for them this
+isn't built, and `kaeru doctor` warns when they reopen their own tabs, because those tabs would
+come back twice.
 
 ### Windows Terminal
 
@@ -449,6 +452,31 @@ profile, or with the default profile when that profile is gone, and in a new win
 has none. It then types the tab's line into the new tab with `write text` (see
 [Tabs on macOS](#tabs-on-macos)). When iTerm2 asks whether to quit while a tab runs a program,
 it waits for an answer before it quits.
+
+### Ghostty
+
+Ghostty runs all of its windows and tabs in one `ghostty` process, which starts each tab's shell
+through `login`, and it sets `TERM_PROGRAM=ghostty` in the tab. It keeps running after you close
+its last window. When it quits or crashes, it hangs up its tabs, and their programs end.
+
+Ghostty brings back its own windows and tabs, with their folders, after a crash, or a quit that
+keeps windows, as at a restart that reopens windows. When its `window-save-state` setting is
+`always`, it does so after every quit, and when it is `never`, never. Its AppleScript gives each
+tab an id that stays the same when Ghostty brings the tab back, but Ghostty doesn't tell the
+tab's shell that id, or anything else that would tell kaeru which tab came back. So kaeru can't
+resume agent sessions in the tabs that Ghostty brings back, and reopens Ghostty's tabs itself.
+`kaeru doctor` reports Ghostty's own restore as a problem, because the tabs could come back
+twice, and says to set `window-save-state = never`. A Ghostty that you start from a tab of
+another terminal also inherits that tab's variables, such as Terminal's `TERM_SESSION_ID`, which
+Ghostty leaves as they are, so the adapter goes by `TERM_PROGRAM` and the process tree.
+
+kaeru reopens a tab with AppleScript's `new tab`, in Ghostty's front window, or with
+`new window` when Ghostty has none, and with the tab's folder as its working directory. For a
+tab that ran an agent, the line that goes to the folder and resumes the session is the tab's
+initial input, which Ghostty types into the new shell (see [Tabs on macOS](#tabs-on-macos)).
+Ghostty has AppleScript since version 1.3, and only on macOS, so kaeru tracks Ghostty's tabs only
+on macOS so far, to avoid offering tabs that it can't reopen. Like iTerm2, Ghostty asks whether
+to quit while a tab runs a program, and waits for the answer.
 
 ## Notes on disk
 

@@ -144,6 +144,15 @@ fn check_this_tab(report: &mut Report, store: &Store) {
                     settings.display()
                 ));
             }
+            if terminal.adapter == "ghostty"
+                && let Some(problem) = terminal
+                    .exe
+                    .as_deref()
+                    .and_then(ghostty_save_state)
+                    .and_then(|value| ghostty_restore_problem(&value))
+            {
+                report.problem(&problem);
+            }
         }
         Some(_) => report
             .note("This shell runs inside another program in a tab, which kaeru tracks instead."),
@@ -266,9 +275,71 @@ fn persisted_layout(settings: &str) -> Option<String> {
     })
 }
 
+/// Returns Ghostty's `window-save-state`, which says when Ghostty brings back
+/// its own windows and tabs, from what `ghostty +show-config` prints, run
+/// with the Ghostty executable `exe`, or `None` when that can't run.
+fn ghostty_save_state(exe: &str) -> Option<String> {
+    let output = std::process::Command::new(exe)
+        .arg("+show-config")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    Some(save_state(&String::from_utf8_lossy(&output.stdout)).to_string())
+}
+
+/// Returns the value of `window-save-state` in what `ghostty +show-config`
+/// prints, which leaves out the settings that have their default value.
+fn save_state(show_config: &str) -> &str {
+    show_config
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "window-save-state").then(|| value.trim())
+        })
+        .unwrap_or("default")
+}
+
+/// Returns what is wrong when Ghostty brings back its own tabs, with its
+/// `window-save-state` as `value`. Ghostty gives its tabs no id that kaeru
+/// can read, so kaeru can't tell which tabs Ghostty brought back, and would
+/// offer them too.
+fn ghostty_restore_problem(value: &str) -> Option<String> {
+    let when = match value {
+        "never" => return None,
+        "always" => "whenever it starts",
+        _ => "after a crash, or a restart that reopens windows",
+    };
+    Some(format!(
+        "Ghostty brings back its own tabs {when}, because \"window-save-state\" is \
+         \"{value}\" in its config, and it doesn't tell kaeru which tabs those are, so tabs \
+         could come back twice. Add window-save-state = never to Ghostty's config, so that \
+         kaeru brings them back."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ghostty_s_own_restore_is_noticed() {
+        assert_eq!(save_state("font-size = 13\n"), "default");
+        assert_eq!(
+            save_state("font-size = 13\nwindow-save-state = never\n"),
+            "never"
+        );
+        assert!(ghostty_restore_problem("never").is_none());
+        assert!(
+            ghostty_restore_problem("default")
+                .unwrap()
+                .contains("after a crash")
+        );
+        assert!(
+            ghostty_restore_problem("always")
+                .unwrap()
+                .contains("whenever it starts")
+        );
+    }
 
     #[test]
     fn windows_terminal_s_own_restore_is_noticed() {

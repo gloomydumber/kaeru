@@ -121,3 +121,21 @@ tab, `claude` is the real Claude Code.
    A: it says that no session waits there.
 7. Run `false` in a tab with a prompt theme that shows failures, such as starship. The prompt
    shows the failure.
+
+### Ghostty
+
+1. Run `kaeru install`, and let it add its line to `~/.zshrc`. Open a new Ghostty tab:
+   `kaeru doctor` says that the tab of Ghostty is tracked. Unless your Ghostty config sets
+   `window-save-state = never`, it also reports that Ghostty brings back its own tabs. Add that
+   line to Ghostty's config, quit Ghostty and start it again: `kaeru doctor` reports no problem
+   with Ghostty.
+2. Open three tabs: A in some folder, B with Claude Code in another folder, with one message
+   sent, and C, a plain shell. Close C, then run `kaeru list` in A: it no longer shows C.
+3. Quit Ghostty with Cmd+Q, and answer Close Ghostty if it asks. `kaeru list` in your other
+   terminal shows A and B waiting, with B as Claude Code.
+4. Start Ghostty. Its first tab shows the list with A and B. Press Enter: A comes back in its
+   folder, B comes back with `claude --resume`, and the list's tab closes.
+5. End Ghostty from your other terminal, as a crash would: `pkill -9 -x ghostty`. Start Ghostty:
+   it brings no tab back by itself, and its first tab shows the list. Press Enter, as in step 4.
+6. Run `false` in a tab with a prompt theme that shows failures, such as starship. The prompt
+   shows the failure.

@@ -29,8 +29,8 @@ The name is Japanese. kaeru can be written 帰る, "to go home", 返る, "to ret
 or 蛙, "frog". In Japan, a frog charm is a wish for a safe return.
 
 **Status:** kaeru is in early development. It works on Windows: in Windows Terminal with
-PowerShell or Git Bash, in Git Bash's own windows, and in Warp. On macOS, it works in iTerm2 with
-zsh so far. The [roadmap](#roadmap) shows what comes next.
+PowerShell or Git Bash, in Git Bash's own windows, and in Warp. On macOS, it works in iTerm2 and
+Ghostty, with zsh, so far. The [roadmap](#roadmap) shows what comes next.
 
 ## How it works
 
@@ -171,7 +171,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M1 | Windows Terminal and PowerShell, Claude Code and Codex, the picker | done |
 | M2 | Git Bash (mintty) and bash | done |
 | M3 | Warp: resume agent sessions in the tabs that Warp brings back | done |
-| M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | in progress: zsh and iTerm2 are built, Terminal and Ghostty are next |
+| M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | in progress: zsh, iTerm2 and Ghostty are built, Terminal is next |
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | planned |
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a
