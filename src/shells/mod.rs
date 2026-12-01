@@ -1645,8 +1645,18 @@ mod tests {
         assert!(!offer(&store, &reviewed, &Config::default(), false).unwrap());
         assert!(!store.notes()[0].note.offered(), "it asks later, not now");
         drop(held);
-        let reviewed = review_with_nothing_running(&store);
-        assert!(offer(&store, &reviewed, &Config::default(), false).unwrap());
+        // A test that starts a program at this moment gives it a copy of the
+        // lock file until the program runs, so the lock can take a moment
+        // to be free.
+        let asked = (0..100).any(|_| {
+            let reviewed = review_with_nothing_running(&store);
+            let asked = offer(&store, &reviewed, &Config::default(), false).unwrap();
+            if !asked {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            asked
+        });
+        assert!(asked);
     }
 
     #[test]

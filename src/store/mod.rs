@@ -435,7 +435,17 @@ mod tests {
         assert!(first.is_some());
         assert!(store.try_lock().unwrap().is_none());
         drop(first);
-        assert!(store.try_lock().unwrap().is_some());
+        // A test that starts a program at this moment gives it a copy of the
+        // lock file until the program runs, so the lock can take a moment
+        // to be free.
+        let taken = (0..100).any(|_| {
+            let taken = store.try_lock().unwrap().is_some();
+            if !taken {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            taken
+        });
+        assert!(taken);
     }
 
     #[test]
