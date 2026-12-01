@@ -1,8 +1,10 @@
 //! Terminal adapters: one small module per terminal app.
 //! docs/adding-a-terminal.md explains how to add one.
 
+mod applescript;
 #[cfg(test)]
 mod example;
+pub mod iterm2;
 pub mod mintty;
 pub mod warp;
 pub mod windows_terminal;
@@ -45,6 +47,23 @@ pub struct TabToOpen {
     pub rcfile: Option<String>,
 }
 
+/// Whether a terminal brings back its own tabs after it closed, with the
+/// same [`tab_id`](TerminalAdapter::tab_id) as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restores {
+    /// It doesn't, or a tab it brings back has a new id, so kaeru reopens
+    /// its tabs.
+    Never,
+    /// It does after some ways of closing and not after others, such as
+    /// after a crash but not after you quit it. kaeru resumes the agent
+    /// sessions of the tabs that it brings back, in those tabs, and reopens
+    /// the others.
+    Sometimes,
+    /// It always does, as Warp does, so kaeru never reopens its tabs, and
+    /// resumes their agent sessions in them.
+    Always,
+}
+
 /// What every terminal adapter provides.
 pub trait TerminalAdapter {
     /// Returns the adapter's stable id, which notes store. It never changes
@@ -76,9 +95,10 @@ pub trait TerminalAdapter {
 
     /// Returns whether the terminal reopens its own tabs after it closed,
     /// with the same [`tab_id`](TerminalAdapter::tab_id), so that kaeru
-    /// doesn't reopen them, and resumes their agent sessions in them instead.
-    fn restores_its_own_tabs(&self) -> bool {
-        false
+    /// doesn't reopen those tabs, and resumes their agent sessions in them
+    /// instead.
+    fn restores_its_own_tabs(&self) -> Restores {
+        Restores::Never
     }
 
     /// Returns whether a Windows program that runs in the terminal's tabs
@@ -101,6 +121,7 @@ pub fn all() -> Vec<Box<dyn TerminalAdapter>> {
         Box::new(windows_terminal::WindowsTerminal),
         Box::new(mintty::Mintty),
         Box::new(warp::Warp),
+        Box::new(iterm2::ITerm2),
     ]
 }
 
@@ -114,12 +135,13 @@ pub fn name_of(adapter: &str) -> String {
 }
 
 /// Returns whether the terminal whose adapter has the id `adapter` reopens
-/// its own tabs, so that kaeru leaves them out of the picker.
-pub fn restores_its_own_tabs(adapter: &str) -> bool {
+/// its own tabs. A terminal that this version of kaeru doesn't know is taken
+/// not to.
+pub fn restores_its_own_tabs(adapter: &str) -> Restores {
     all()
         .iter()
         .find(|known| known.id() == adapter)
-        .is_some_and(|known| known.restores_its_own_tabs())
+        .map_or(Restores::Never, |known| known.restores_its_own_tabs())
 }
 
 /// Returns whether the terminal whose adapter has the id `adapter` gives the

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-use super::{Env, TabToOpen, TerminalAdapter};
+use super::{Env, Restores, TabToOpen, TerminalAdapter};
 use crate::engine::rules::TerminalShape;
 use crate::procs::ProcInfo;
 
@@ -48,8 +48,8 @@ impl TerminalAdapter for Warp {
         env.get("WARP_TERMINAL_SESSION_UUID").cloned()
     }
 
-    fn restores_its_own_tabs(&self) -> bool {
-        true
+    fn restores_its_own_tabs(&self) -> Restores {
+        Restores::Always
     }
 
     fn reopen(&self, _exe: Option<&Path>, _tabs: &[TabToOpen]) -> Result<()> {

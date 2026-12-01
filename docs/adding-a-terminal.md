@@ -21,10 +21,12 @@ contract. In short, an adapter answers seven questions:
    profiles. It is optional too.
 6. Does a Windows program in my tabs get a console? `gives_a_console` says no for mintty, so
    that the picker draws through `winpty` there. It is optional, and yes by default.
-7. Do I reopen my own tabs, with the same `tab_id`? `restores_its_own_tabs` says yes for Warp,
-   so that kaeru leaves the tabs to the terminal and resumes their agent sessions in them, as
+7. Do I reopen my own tabs, with the same `tab_id`? `restores_its_own_tabs` says `Always` for
+   Warp, so that kaeru leaves the tabs to the terminal and resumes their agent sessions in them,
+   and `Sometimes` for iTerm2, which brings its tabs back only after some ways of closing, so
+   that kaeru also reopens the tabs that iTerm2 didn't bring back, as
    [the architecture](architecture.md#terminals-that-restore-their-own-tabs) describes. It is
-   optional, and no by default.
+   optional, and `Never` by default.
 
 `id` is the adapter's name in notes, and `name` is what the picker shows.
 
@@ -74,5 +76,5 @@ A row marked (verify) comes from documentation and hasn't been checked on a real
 | Git Bash (mintty) | Windows | single window | `mintty.exe`, the shell's MSYS parent, which Windows doesn't record | `TERM_PROGRAM=mintty` (inherited by programs started from it), `MSYSTEM` | `mintty.exe --dir <dir> -`, or `-e <program> <arguments>` to run a program | no tabs; each window stands alone |
 | Warp | Windows; macOS and Linux (verify) | tabs; all windows in one process; restores its own tabs with the same `WARP_TERMINAL_SESSION_UUID` | `warp.exe`, the parent of each tab's shell | `TERM_PROGRAM=WarpTerminal`, `WARP_TERMINAL_SESSION_UUID` | kaeru doesn't open tabs, because Warp restores them; launch configurations through a `warp://` link exist (verify) | Warp keeps them in its own database, which kaeru doesn't need |
 | Terminal (verify) | macOS | tabs; keeps running after the last window closes | `Terminal`; shells start through `login` | `TERM_PROGRAM=Apple_Terminal`, `TERM_SESSION_ID` | AppleScript `do script` | likely readable through AppleScript |
-| iTerm2 (verify) | macOS | tabs; may keep shells in a separate server process | `iTerm2`, `iTermServer-*` | `TERM_PROGRAM=iTerm.app`, `ITERM_SESSION_ID` | AppleScript `create tab with default profile`, then `write text` | likely readable through AppleScript |
+| iTerm2 | macOS | tabs; the shells run in a server process, which outlives a crash of iTerm2 together with them; restores its tabs, with the same ids, after a quit that keeps windows | `iTermServer-<version>`, above the shell's `login` | `TERM_PROGRAM=iTerm.app`, `ITERM_SESSION_ID` (`w0t1p0:<id>`), `ITERM_PROFILE` | AppleScript `create tab with profile`, then `write text` | readable through AppleScript: each window's tabs, in order |
 | Ghostty (verify) | macOS, Linux | tabs | `ghostty` | `TERM_PROGRAM=ghostty` | command-line tool, or `open -na Ghostty --args ...` on macOS | unknown |

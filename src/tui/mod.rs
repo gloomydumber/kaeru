@@ -58,13 +58,13 @@ pub fn pick() -> Result<ExitCode> {
     let config = store.config();
     let mut table = SystemTable::snapshot();
     let session = os::session_id()?;
-    let waiting: Vec<StoredNote> =
-        store::review(&store, &table, &session, config.single_window_close)
-            .into_iter()
-            .filter(|reviewed| reviewed.state == TabState::Waiting)
-            .map(|reviewed| reviewed.stored)
-            .filter(|stored| !shells::restored_by_its_terminal(&stored.note))
-            .collect();
+    let reviewed = store::review(&store, &table, &session, config.single_window_close);
+    let waiting: Vec<StoredNote> = reviewed
+        .iter()
+        .filter(|one| one.state == TabState::Waiting)
+        .filter(|one| !shells::left_to_its_terminal(&one.stored.note, &reviewed))
+        .map(|one| one.stored.clone())
+        .collect();
     let notes: Vec<(Note, Seen)> = waiting
         .iter()
         .map(|stored| (stored.note.clone(), store::last_seen(stored)))
