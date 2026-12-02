@@ -520,8 +520,10 @@ its last window. When it quits or crashes, it hangs up its tabs, and their progr
 Ghostty brings back its own windows and tabs, with their folders, after a crash, or a quit that
 keeps windows, as at a restart that reopens windows. When its `window-save-state` setting is
 `always`, it does so after every quit, and when it is `never`, never. Its AppleScript gives each
-tab an id that stays the same when Ghostty brings the tab back, but Ghostty doesn't tell the
-tab's shell that id, or anything else that would tell kaeru which tab came back. So kaeru can't
+window, tab and terminal (one per split) an id. A terminal's id is a UUID, which may be the one
+that Ghostty saves and brings back (verify), while a window's and a tab's look like memory
+addresses, which likely change when Ghostty starts again (verify). Ghostty doesn't tell the
+tab's shell any of them, or anything else that would tell kaeru which tab came back. So kaeru can't
 resume agent sessions in the tabs that Ghostty brings back, and reopens Ghostty's tabs itself.
 `kaeru doctor` reports Ghostty's own restore as a problem, because the tabs could come back
 twice, and says to set `window-save-state = never`. A Ghostty that you start from a tab of

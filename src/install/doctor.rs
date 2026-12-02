@@ -167,7 +167,7 @@ fn check_this_tab(report: &mut Checklist, store: &Store) {
                     .exe
                     .as_deref()
                     .and_then(ghostty_save_state)
-                    .and_then(|value| ghostty_restore_problem(&value))
+                    .and_then(|value| ghostty_restore_problem(value.as_deref()))
             {
                 report.line(Outcome::Problem, "Ghostty", &problem);
             }
@@ -347,43 +347,45 @@ fn persisted_layout(settings: &str) -> Option<String> {
 
 /// Returns Ghostty's `window-save-state`, which says when Ghostty brings back
 /// its own windows and tabs, from what `ghostty +show-config` prints, run
-/// with the Ghostty executable `exe`, or `None` when that can't run.
-fn ghostty_save_state(exe: &str) -> Option<String> {
+/// with the Ghostty executable `exe`, or `None` when that can't run. The
+/// inner `None` means that the config doesn't set it.
+fn ghostty_save_state(exe: &str) -> Option<Option<String>> {
     let output = std::process::Command::new(exe)
         .arg("+show-config")
         .output()
         .ok()
         .filter(|output| output.status.success())?;
-    Some(save_state(&String::from_utf8_lossy(&output.stdout)).to_string())
+    Some(save_state(&String::from_utf8_lossy(&output.stdout)).map(String::from))
 }
 
 /// Returns the value of `window-save-state` in what `ghostty +show-config`
-/// prints, which leaves out the settings that have their default value.
-fn save_state(show_config: &str) -> &str {
-    show_config
-        .lines()
-        .find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            (key.trim() == "window-save-state").then(|| value.trim())
-        })
-        .unwrap_or("default")
+/// prints, or `None` when it isn't there. Ghostty leaves out the settings
+/// that have their default value, so then it is `default`.
+fn save_state(show_config: &str) -> Option<&str> {
+    show_config.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "window-save-state").then(|| value.trim())
+    })
 }
 
 /// Returns what is wrong when Ghostty brings back its own tabs, with its
-/// `window-save-state` as `value`. Ghostty gives its tabs no id that kaeru
-/// can read, so kaeru can't tell which tabs Ghostty brought back, and would
-/// offer them too.
-fn ghostty_restore_problem(value: &str) -> Option<String> {
-    let when = match value {
+/// `window-save-state` as `value`, or `None` when the config doesn't set
+/// it. Ghostty gives its tabs no id that kaeru can read, so kaeru can't
+/// tell which tabs Ghostty brought back, and would offer them too.
+fn ghostty_restore_problem(value: Option<&str>) -> Option<String> {
+    let when = match value.unwrap_or("default") {
         "never" => return None,
         "always" => "whenever it starts",
         _ => "after a crash, or a restart that reopens windows",
     };
+    let setting = match value {
+        Some(value) => format!("\"window-save-state\" is \"{value}\" in its config"),
+        None => "its config doesn't set \"window-save-state\", so it is \"default\"".into(),
+    };
     Some(format!(
-        "Ghostty brings back its own tabs {when}, because \"window-save-state\" is \
-         \"{value}\" in its config, and it doesn't tell kaeru which tabs those are, so tabs \
-         could come back twice. Add window-save-state = never to Ghostty's config, so that \
-         kaeru brings them back."
+        "Ghostty brings back its own tabs {when}, because {setting}, and it doesn't tell kaeru \
+         which tabs those are, so tabs could come back twice. Add window-save-state = never to \
+         Ghostty's config, so that kaeru brings them back."
     ))
 }
 
@@ -403,6 +405,7 @@ fn adopted_text(count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn adopted_tabs_are_counted() {
@@ -410,23 +413,22 @@ mod tests {
         assert!(adopted_text(3).starts_with("3 tabs are adopted"));
         assert!(adopted_text(3).contains("Once they are replaced"));
     }
-    use super::*;
 
     #[test]
     fn ghostty_s_own_restore_is_noticed() {
-        assert_eq!(save_state("font-size = 13\n"), "default");
+        assert_eq!(save_state("font-size = 13\n"), None);
         assert_eq!(
             save_state("font-size = 13\nwindow-save-state = never\n"),
-            "never"
+            Some("never")
         );
-        assert!(ghostty_restore_problem("never").is_none());
+        assert!(ghostty_restore_problem(Some("never")).is_none());
+        let unset = ghostty_restore_problem(None).unwrap();
+        assert!(unset.contains("after a crash"));
+        assert!(unset.contains("doesn't set \"window-save-state\", so it is \"default\""));
+        let set = ghostty_restore_problem(Some("default")).unwrap();
+        assert!(set.contains("is \"default\" in its config"));
         assert!(
-            ghostty_restore_problem("default")
-                .unwrap()
-                .contains("after a crash")
-        );
-        assert!(
-            ghostty_restore_problem("always")
+            ghostty_restore_problem(Some("always"))
                 .unwrap()
                 .contains("whenever it starts")
         );

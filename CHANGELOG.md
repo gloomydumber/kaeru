@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Fixed
+
+- `kaeru doctor` no longer says that Ghostty's config sets `window-save-state` to `default`
+  when the config doesn't set it at all.
+
 ## [0.1.8] - 2026-12-02
 
 ### Added
