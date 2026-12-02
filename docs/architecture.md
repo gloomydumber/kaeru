@@ -116,7 +116,8 @@ animation, since reading single keys needs a console.
 ### `src/install/`
 
 `kaeru install` and `kaeru uninstall`, with the shell profiles, PowerShell's, bash's, zsh's
-and fish's (`profile.rs`), and the agents' hook files (`hooks.rs`), and `kaeru doctor` (`doctor.rs`).
+and fish's (`profile.rs`), and the agents' hook files (`hooks.rs`), `kaeru doctor` (`doctor.rs`),
+and `kaeru adopt` (`adopt.rs`), which also keeps adopted tabs current.
 
 ### `tests/`
 
@@ -735,6 +736,53 @@ terminal is wide. As in the picker, the labels have no color when `NO_COLOR` is 
 output isn't a terminal. The note that Codex runs its hook only once you trust it shows until
 Codex's `config.toml` records that you did, under `[hooks.state]`, by the hook's file and place
 (verify: Codex doesn't document that format).
+
+## Adopting open tabs
+
+kaeru learns about a tab when its shell starts and runs the profile line, and about an agent
+session when the session starts and runs the hook. The tabs that were open before
+`kaeru install`, and the sessions in them, did neither. `kaeru adopt`, which `kaeru install`
+offers as its last step, writes their notes from what can be read about them from outside. It
+works on Windows so far, and says so on other systems.
+
+- The tabs: every running PowerShell, bash, zsh or fish whose lineage makes it a tab's shell, by
+  the same rule as `kaeru shell start` (`terminals::tab_of`), with the environment it has, which
+  `SystemTable::environment` reads, since that is where Windows Terminal's `WT_SESSION` is. Git
+  Bash's launcher only waits for the real bash, so it isn't one. A shell that has a note is
+  skipped, so running it twice changes nothing more. Git Bash's own window (mintty) can't be
+  adopted, because Windows doesn't record which process started its bash.
+- The folder: the one the shell works in, as the OS keeps it. bash keeps it current, but
+  PowerShell keeps its location to itself, so for PowerShell it is the folder the tab started
+  in, unless an agent session runs in the tab, whose folder is then a better guess.
+- Claude Code sessions: Claude Code's own list of running sessions, the files in the `sessions`
+  folder of its config folder, gives each session's process, id and folder. A session is taken
+  only for an interactive Claude Code process in an adopted or tracked tab, with the same id,
+  that started at most a minute before the session. The list is not a documented interface, so
+  a file that doesn't read is skipped.
+- Codex sessions: Codex keeps each session in a file under `sessions/<year>/<month>/<day>/` in
+  its home folder, named after the session's id, whose first line says where it runs and which
+  program created it. kaeru reads the files of the sessions created since the oldest Codex
+  window started, and of a session that a window was started with, and places each with
+  `codex::window_of`, as it places a session of Codex's shared server. When a window could
+  show more than one, as after `/new`, it takes the one whose file changed last. The note
+  records the file, which resuming needs.
+
+An adopted tab's shell note has `adopted_ms`, when kaeru adopted it. An older kaeru ignores the
+field. The tab is otherwise like any other: the rule decides what its note means, the picker
+offers it, and `kaeru list` and the picker mark it. Its shell has no prompt function, so its
+`.cwd` file never exists.
+
+Since kaeru has no background process, it keeps adopted tabs current whenever it runs: when a
+tab opens, when an agent session starts, and on `kaeru` and `kaeru list`
+(`install::adopt::refresh`). It reads the folder of each adopted tab whose shell still runs, and
+writes it to the note when it changed. It reads only those shells, and skips PowerShell's, so
+that new tabs don't open slower. An agent session that ended while its terminal runs is deleted
+as usual. What happened in an adopted tab since kaeru last ran is lost, such as a later change
+of folder, or an agent session that you quit right before the terminal closed.
+
+A running shell can't be made to run the profile line from outside, short of typing it into the
+tab, which could land in a program that runs there, and a running agent reads its hooks only
+when it starts. So an adopted tab is tracked fully only once you replace it with a new tab.
 
 ## Housekeeping
 

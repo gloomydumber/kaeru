@@ -29,7 +29,7 @@ const KAERU: &str = if cfg!(windows) { "kaeru.exe" } else { "kaeru" };
 pub fn doctor() -> Result<ExitCode> {
     let profiles = profile::profiles();
     let files = hook_files();
-    let names: Vec<&str> = ["kaeru", "This tab", "Windows Terminal"]
+    let names: Vec<&str> = ["kaeru", "This tab", "Open tabs", "Windows Terminal"]
         .into_iter()
         .chain(profiles.iter().map(|profile| profile.shell))
         .chain(files.iter().map(|file| file.agent))
@@ -68,6 +68,14 @@ pub fn doctor() -> Result<ExitCode> {
     }
     let store = Store::open()?;
     check_this_tab(&mut report, &store);
+    let adopted = store
+        .notes()
+        .iter()
+        .filter(|stored| matches!(&stored.note, Note::Shell(shell) if shell.adopted()))
+        .count();
+    if adopted > 0 {
+        report.line(Outcome::Note, "Open tabs", &adopted_text(adopted));
+    }
     check_hooks(&mut report, &files);
     if let Ok(log) = fs::read_to_string(store.log_path()) {
         let recent: Vec<&str> = log.lines().rev().take(3).collect();
@@ -112,23 +120,30 @@ fn check_this_tab(report: &mut Checklist, store: &Store) {
         Some((0, terminal)) => {
             let name = terminals::name_of(&terminal.adapter);
             let process = lineage.first().and_then(|shell| shell.to_ref());
-            let tracked = process.is_some_and(|process| {
+            let note = process.and_then(|process| {
                 store
                     .notes()
-                    .iter()
-                    .any(|stored| *stored.note.process() == process)
+                    .into_iter()
+                    .find(|stored| *stored.note.process() == process)
             });
-            if tracked {
-                report.line(Outcome::Ok, "This tab", &format!("tracked, in {name}"));
-            } else {
-                report.line(
+            match note.map(|stored| stored.note) {
+                Some(Note::Shell(shell)) if shell.adopted() => report.line(
+                    Outcome::Note,
+                    "This tab",
+                    &format!(
+                        "adopted, in {name}. kaeru reads its folder from outside. A new tab \
+                         is tracked fully."
+                    ),
+                ),
+                Some(_) => report.line(Outcome::Ok, "This tab", &format!("tracked, in {name}")),
+                None => report.line(
                     Outcome::Problem,
                     "This tab",
                     &format!(
                         "isn't tracked, in {name}, because its shell didn't load kaeru. Open \
-                         a new tab after kaeru install."
+                         a new tab after kaeru install, or run kaeru adopt."
                     ),
-                );
+                ),
             }
             if terminal.adapter == "windows-terminal"
                 && let Some((settings, value)) =
@@ -372,8 +387,29 @@ fn ghostty_restore_problem(value: &str) -> Option<String> {
     ))
 }
 
+/// Returns what `kaeru doctor` says about the adopted tabs, of which there
+/// are `count`.
+fn adopted_text(count: usize) -> String {
+    let (tabs, they) = if count == 1 {
+        ("1 tab is".to_string(), "it is")
+    } else {
+        (format!("{count} tabs are"), "they are")
+    };
+    format!(
+        "{tabs} adopted: kaeru reads their folders from outside, so a folder can be out of \
+         date. Once {they} replaced by new tabs, kaeru tracks those fully."
+    )
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn adopted_tabs_are_counted() {
+        assert!(adopted_text(1).starts_with("1 tab is adopted"));
+        assert!(adopted_text(3).starts_with("3 tabs are adopted"));
+        assert!(adopted_text(3).contains("Once they are replaced"));
+    }
     use super::*;
 
     #[test]

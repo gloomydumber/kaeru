@@ -8,6 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, `kaeru adopt` tracks the tabs that were open before kaeru was set up, and the
+  Claude Code and Codex sessions in them, so that they can come back too. `kaeru install` offers
+  it as its last step. kaeru reads these tabs from outside, so it knows less about them; the
+  README says what.
+
 ### Fixed
 
 - When kaeru reopens tabs, each reopened tab says how many are back, such as

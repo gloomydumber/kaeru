@@ -262,6 +262,7 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
             store.remove(&stored);
         }
     }
+    crate::install::adopt::refresh(store, &mut table);
     store::review(store, &table, &session, store.config().single_window_close);
     Ok(())
 }
@@ -448,7 +449,10 @@ fn server_session_note(
 /// lineage, from the processes that may be Codex. Codex's npm launcher and
 /// the native executable that it starts are one window, so a window that is
 /// an ancestor of another one is left out.
-fn codex_windows(table: &dyn ProcessTable, found: &[ProcInfo]) -> Vec<(ProcInfo, Vec<ProcInfo>)> {
+pub fn codex_windows(
+    table: &dyn ProcessTable,
+    found: &[ProcInfo],
+) -> Vec<(ProcInfo, Vec<ProcInfo>)> {
     let windows: Vec<(ProcInfo, Vec<ProcInfo>)> = found
         .iter()
         .filter(|process| {
@@ -472,7 +476,7 @@ fn codex_windows(table: &dyn ProcessTable, found: &[ProcInfo]) -> Vec<(ProcInfo,
 }
 
 /// Returns what [`codex::window_of`] needs to know about a Codex window.
-fn as_window(window: &ProcInfo) -> codex::Window {
+pub fn as_window(window: &ProcInfo) -> codex::Window {
     codex::Window {
         started_ms: window.started_ms.unwrap_or(0),
         arguments: window.arguments.clone(),
@@ -578,6 +582,7 @@ mod tests {
             terminal: None,
             session: "win-1".into(),
             offered: false,
+            adopted_ms: None,
         };
         let shells = [shell(70, 7_000), shell(20, 2_000)];
         let found = tab_shell(&windows[0].1, &shells).unwrap();
@@ -686,6 +691,7 @@ mod tests {
             }),
             session: "win-1".into(),
             offered: false,
+            adopted_ms: None,
         };
         let chain = lineage(&table, 30);
         let note = agent_note(

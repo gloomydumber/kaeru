@@ -33,6 +33,8 @@ enum Command {
     Install,
     /// Remove everything `kaeru install` added
     Uninstall,
+    /// Track the tabs that were open before kaeru was set up
+    Adopt,
     /// Check that everything is set up
     Doctor,
     /// Show and change kaeru's options
@@ -97,6 +99,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::List) => tui::list().map(|()| ExitCode::SUCCESS),
         Some(Command::Install) => install::install().map(|()| ExitCode::SUCCESS),
         Some(Command::Uninstall) => install::uninstall().map(|()| ExitCode::SUCCESS),
+        Some(Command::Adopt) => install::adopt::adopt().map(|()| ExitCode::SUCCESS),
         Some(Command::Doctor) => install::doctor(),
         Some(Command::Options) => tui::options().map(|()| ExitCode::SUCCESS),
         Some(Command::Resume { shell }) => tui::resume(shell),

@@ -24,6 +24,9 @@ pub struct Tab {
     pub started_ms: u64,
     /// When the tab's shell last showed its prompt, if kaeru knows.
     pub last_prompt_ms: Option<u64>,
+    /// Whether `kaeru adopt` took on the tab, so that kaeru knows less
+    /// about it than about a tab whose shell loads kaeru's line.
+    pub adopted: bool,
 }
 
 /// How long after an agent started its tab's prompt must have shown, for
@@ -64,6 +67,7 @@ pub fn group(notes: &[(Note, Seen)]) -> Vec<Tab> {
                 terminal: terminal.clone(),
                 started_ms: shell.process.started_ms,
                 last_prompt_ms: seen.prompt_ms,
+                adopted: shell.adopted(),
             });
         }
     }
@@ -101,6 +105,7 @@ pub fn group(notes: &[(Note, Seen)]) -> Vec<Tab> {
                 terminal: terminal.clone(),
                 started_ms: agent.process.started_ms,
                 last_prompt_ms: None,
+                adopted: false,
             }),
         }
     }
@@ -124,6 +129,17 @@ pub fn to_offer(waiting: &[(Note, Seen)], config: &Config) -> Vec<Tab> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_adopted_shell_makes_an_adopted_tab() {
+        let (Note::Shell(mut note), seen) = shell(20, 2_000) else {
+            panic!("not a shell note");
+        };
+        note.adopted_ms = Some(9_000);
+        let tabs = group(&[(Note::Shell(note), seen)]);
+        assert!(tabs[0].adopted);
+        assert!(!group(&[shell(20, 2_000)])[0].adopted);
+    }
+
     use super::*;
     use crate::engine::note::ShellNote;
     use crate::engine::rules::TerminalShape;
@@ -150,6 +166,7 @@ mod tests {
             terminal: Some(terminal()),
             session: "win-1".into(),
             offered: false,
+            adopted_ms: None,
         });
         let seen = Seen {
             cwd: format!(r"C:\Users\demo\code\tab-{pid}"),

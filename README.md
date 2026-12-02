@@ -185,6 +185,10 @@ GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
    which tab a session runs in, so kaeru has to work that out from when and where the session
    started. Codex's remote control needs that server, so the sessions started this way can't
    use it.
+
+   Last, on Windows, when tabs are already open, it asks whether to track them too. Their
+   shells started before the line was there, so without this, kaeru can't bring them back
+   until you replace them with new tabs. You can also do this later with `kaeru adopt`.
 3. If you use Codex, start it. It asks about the new kaeru hook: trust it, because Codex runs a
    new hook only after you trust it. Codex's `/hooks` lists it too. Codex runs the hook at a
    session's first message, so kaeru learns about a Codex session once you sent one; until
@@ -198,10 +202,19 @@ GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
 | `kaeru` | Shows the tabs that are waiting to come back, and reopens the ones you pick. |
 | `kaeru list` | Prints the tabs that kaeru tracks, one line each: the open ones, and the ones waiting to come back. |
 | `kaeru install` | Sets kaeru up, as [Install](#install) describes. |
+| `kaeru adopt` | Tracks the tabs that were open before kaeru was set up, and the Claude Code and Codex sessions in them, without changing the tabs. On Windows so far. |
 | `kaeru doctor` | Checks the setup, and says what to fix. |
 | `kaeru options` | Shows the options, and lets you change them. `o` in the list shows them too. |
 | `kaeru resume` | Resumes the agent session that ran in this tab, in a terminal that brought the tab back by itself, such as Warp. |
 | `kaeru uninstall` | Takes out everything that `kaeru install` added, asking before each change. It can also delete kaeru's notes and options. |
+
+kaeru learns less about an adopted tab than about a new one, because it reads the tab from
+outside. It updates the tab's folder whenever kaeru runs, such as when you open a new tab, so a
+folder you went to after that is missed. Windows PowerShell and PowerShell 7 don't tell other
+programs when you change folders, so a PowerShell tab comes back in the folder it started in, or
+in the folder of the agent session that ran in it. kaeru finds a Codex session's tab from when
+and where the session started, so it skips a session when two Codex windows could show it.
+`kaeru list` and the list mark adopted tabs. A new tab that replaces one is tracked fully.
 
 `kaeru --help` lists them too. The line in your profile and the agents' hooks run three more
 commands for you, so you never need to type them: `kaeru init`, `kaeru shell start` and
@@ -237,6 +250,8 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | done, tested without a real Linux desktop (verify) |
 | M6 | The list and messages: easier to read and use, on Windows first, then macOS and Linux | planned |
 | M7 | Popular add-ons of each shell and terminal, one at a time, such as Oh My Zsh, Powerlevel10k, Oh My Posh and starship | planned |
+
+`kaeru adopt` works on Windows so far. On macOS and Linux it is planned.
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a
 tab was running, split panes, and more package managers (winget, which is in review, and Homebrew).

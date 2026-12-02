@@ -73,6 +73,50 @@ impl SystemTable {
 }
 
 impl SystemTable {
+    /// Returns the processes with these ids that run, with their executable
+    /// paths, command lines and working folders, which only these are read
+    /// for, so that it stays fast however many processes run.
+    pub fn details(&mut self, pids: &[u32]) -> Vec<ProcInfo> {
+        let ids: Vec<Pid> = pids.iter().map(|&pid| Pid::from_u32(pid)).collect();
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&ids),
+            false,
+            ProcessRefreshKind::nothing()
+                .with_exe(UpdateKind::Always)
+                .with_cmd(UpdateKind::Always)
+                .with_cwd(UpdateKind::Always),
+        );
+        pids.iter().filter_map(|&pid| self.get(pid)).collect()
+    }
+
+    /// Returns the environment variables that a process started with, as
+    /// the OS keeps them, or nothing when they can't be read, as for a
+    /// process that runs elevated or as another user.
+    pub fn environment(&mut self, pid: u32) -> Vec<(String, String)> {
+        let id = Pid::from_u32(pid);
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[id]),
+            false,
+            ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+        );
+        self.system
+            .process(id)
+            .map(|process| {
+                process
+                    .environ()
+                    .iter()
+                    .filter_map(|pair| {
+                        let pair = pair.to_string_lossy();
+                        let (name, value) = pair.split_once('=')?;
+                        // Windows keeps a few entries such as `=C:` that
+                        // aren't variables.
+                        (!name.is_empty()).then(|| (name.to_string(), value.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Ends a process, when it is still the process that `process` names,
     /// and returns whether it did. A process whose start time doesn't match
     /// is another one that got the same id, and is left alone.
@@ -132,6 +176,15 @@ fn not_inspected(_pid: u32) -> Option<(Option<u32>, Option<u64>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_s_environment_and_folder_can_be_read() {
+        let mut table = SystemTable::snapshot();
+        let environment = table.environment(std::process::id());
+        assert!(environment.iter().any(|(name, _)| name == "CARGO_PKG_NAME"));
+        let me = table.details(&[std::process::id()]);
+        assert_eq!(me[0].cwd, Some(std::env::current_dir().unwrap()));
+    }
 
     #[test]
     fn finds_this_test_process() {

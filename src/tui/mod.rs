@@ -73,6 +73,7 @@ pub fn pick() -> Result<ExitCode> {
         }
     }
     let session = os::session_id()?;
+    crate::install::adopt::refresh(&store, &mut table);
     let reviewed = store::review(&store, &table, &session, config.single_window_close);
     let waiting: Vec<StoredNote> = reviewed
         .iter()
@@ -348,6 +349,13 @@ fn entry(tab: &Tab) -> Entry {
             (shell_name(tab.shell.as_deref()), when)
         }
     };
+    // An adopted tab's folder can be older than the tab's, and the list
+    // says so.
+    let what = if tab.adopted {
+        format!("{what} (adopted)")
+    } else {
+        what
+    };
     Entry {
         agent: tab.agent.is_some(),
         name: folder_name(&tab.cwd).to_string(),
@@ -370,8 +378,9 @@ fn entry(tab: &Tab) -> Entry {
 pub fn list() -> Result<()> {
     let store = Store::open()?;
     let config = store.config();
-    let table = SystemTable::snapshot();
+    let mut table = SystemTable::snapshot();
     let session = os::session_id()?;
+    crate::install::adopt::refresh(&store, &mut table);
     let reviewed = store::review(&store, &table, &session, config.single_window_close);
     // A waiting tab is either offered, or left to its terminal, which brings
     // it back by itself, as the picker decides.
@@ -986,6 +995,7 @@ mod tests {
             terminal: terminal(r"C:\Apps\WindowsTerminal.exe"),
             started_ms,
             last_prompt_ms: None,
+            adopted: false,
         }
     }
 

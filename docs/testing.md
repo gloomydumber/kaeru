@@ -56,6 +56,19 @@ the one you work in.
 8. Close the test terminal. The next time you're asked, press `a` to uncheck every tab, check
    that the line above the keys says `forget`, and press Enter, to forget the test tabs.
 
+To test adopting, take out kaeru's line with `kaeru uninstall`, keeping the notes, and open
+three tabs in the test terminal: one PowerShell tab with Claude Code in some folder, with one
+message sent, one Git Bash tab in another folder, and one Codex tab. Then:
+
+1. Run `kaeru install` in your other terminal. Its last question lists the three tabs: say yes.
+   Each tab gets a line, the Claude Code and Codex tabs with their sessions. Running
+   `kaeru adopt` right after finds nothing more.
+2. `kaeru list` shows the three tabs, marked adopted, and `kaeru doctor` counts them.
+3. In the Git Bash tab, go to another folder, then open a new tab. `kaeru list` shows the new
+   folder.
+4. Close the test terminal and open it again. The list offers the three tabs. Press Enter: the
+   Claude Code and Codex sessions resume, and the Git Bash tab opens in its new folder.
+
 Run the checklist twice for Codex: once with the `codex-no-daemon` option on, which you turn on
 in `kaeru install`, and once with `codex-no-daemon = false` in kaeru's `config.toml`. In the
 first run, C runs in its tab; in the second, Codex's shared background server runs it.

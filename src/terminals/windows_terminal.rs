@@ -101,7 +101,7 @@ fn wt_exe(terminal: Option<&Path>) -> PathBuf {
 /// Returns whether a process is Git for Windows' launcher for bash,
 /// `bin\bash.exe`, which starts the real bash, `usr\bin\bash.exe`, and waits
 /// for it. Without its path, it can't be told apart from a bash.
-fn is_git_bash_launcher(process: &ProcInfo) -> bool {
+pub fn is_git_bash_launcher(process: &ProcInfo) -> bool {
     let path = process
         .exe
         .as_ref()

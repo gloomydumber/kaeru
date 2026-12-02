@@ -61,28 +61,62 @@ pub fn find_transcript(config_dir: &Path, session_id: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Returns the process id of the session `session_id` from Claude Code's own
-/// list of running sessions: the files in the `sessions` folder of its config
-/// folder. The list is not a documented interface, so kaeru uses it only when
-/// the hook's process tree doesn't lead to Claude Code.
-pub fn registered_pid(config_dir: &Path, session_id: &str) -> Option<u32> {
-    /// The part of a session file that kaeru reads.
-    #[derive(Deserialize)]
-    struct Registered {
-        pid: u32,
-        #[serde(rename = "sessionId")]
-        session_id: String,
+/// A session in Claude Code's own list of running sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Running {
+    /// The process that runs the session.
+    pub pid: u32,
+    /// The session's id.
+    #[serde(rename = "sessionId")]
+    pub session_id: String,
+    /// The folder the session started in.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// When Claude Code started the session, in milliseconds since the Unix
+    /// epoch, which is shortly after its process started.
+    #[serde(default, rename = "startedAt")]
+    pub started_ms: Option<u64>,
+    /// What kind of session it is, such as `interactive`, if the file says.
+    #[serde(default)]
+    pub kind: Option<String>,
+}
+
+impl Running {
+    /// Returns whether the session runs in a tab, rather than in the
+    /// background or for a program. A file without a kind counts as one.
+    pub fn is_interactive(&self) -> bool {
+        self.kind
+            .as_deref()
+            .is_none_or(|kind| kind == "interactive")
     }
-    fs::read_dir(config_dir.join("sessions"))
-        .ok()?
+}
+
+/// Returns Claude Code's own list of running sessions: the files in the
+/// `sessions` folder of its config folder. The list is not a documented
+/// interface, so files that don't read are left out, and kaeru uses it only
+/// where it has nothing better: when the hook's process tree doesn't lead to
+/// Claude Code, and for sessions that started before kaeru was set up.
+pub fn running_sessions(config_dir: &Path) -> Vec<Running> {
+    let Ok(entries) = fs::read_dir(config_dir.join("sessions")) else {
+        return Vec::new();
+    };
+    entries
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| {
             path.extension()
                 .is_some_and(|extension| extension == "json")
         })
-        .filter_map(|path| serde_json::from_str::<Registered>(&fs::read_to_string(path).ok()?).ok())
-        .find(|registered| registered.session_id == session_id)
-        .map(|registered| registered.pid)
+        .filter_map(|path| serde_json::from_str::<Running>(&fs::read_to_string(path).ok()?).ok())
+        .collect()
+}
+
+/// Returns the process id of the session `session_id` from Claude Code's own
+/// list of running sessions, as [`running_sessions`] reads it.
+pub fn registered_pid(config_dir: &Path, session_id: &str) -> Option<u32> {
+    running_sessions(config_dir)
+        .into_iter()
+        .find(|running| running.session_id == session_id)
+        .map(|running| running.pid)
 }
 
 #[cfg(test)]
@@ -142,6 +176,20 @@ mod tests {
             None
         );
         assert_eq!(registered_pid(&dir.path().join("missing"), ID), None);
+        let running = running_sessions(dir.path());
+        assert_eq!(running.len(), 2);
+        assert!(running.iter().all(Running::is_interactive));
+    }
+
+    #[test]
+    fn a_background_session_is_not_interactive() {
+        let running: Running = serde_json::from_str(&format!(
+            r#"{{"pid":1,"sessionId":"{ID}","kind":"bg","startedAt":5,"cwd":"/home/demo"}}"#
+        ))
+        .unwrap();
+        assert!(!running.is_interactive());
+        assert_eq!(running.started_ms, Some(5));
+        assert_eq!(running.cwd.as_deref(), Some("/home/demo"));
     }
 
     #[test]

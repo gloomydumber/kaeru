@@ -3,6 +3,7 @@
 //! kaeru asks before it changes each one, and `kaeru uninstall` takes out
 //! exactly what `kaeru install` put in.
 
+pub mod adopt;
 mod doctor;
 mod hooks;
 mod profile;
@@ -282,6 +283,7 @@ pub fn install() -> Result<()> {
         .iter()
         .map(|profile| profile.shell)
         .chain(files.iter().map(|file| file.agent))
+        .chain(["Open tabs"])
         .collect();
     let mut list = Checklist::new(&names);
     if profiles.is_empty() {
@@ -319,6 +321,7 @@ pub fn install() -> Result<()> {
     {
         install_codex_no_daemon(&mut list)?;
     }
+    adopt::offer(&mut list)?;
     println!("\n{}", summary(list.parts, list.set_up, list.added));
     Ok(())
 }

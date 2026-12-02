@@ -243,6 +243,7 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
         Some(note) => Some(store.save(&note)?),
         None => None,
     };
+    crate::install::adopt::refresh(store, &mut table);
     let reviewed = store::review(store, &table, &session, config.single_window_close);
     let note = path.as_ref().and_then(|path| store.read(path).ok());
     let claimed = note
@@ -732,6 +733,7 @@ fn shell_note(
         terminal: Some(terminal),
         session: session.into(),
         offered: false,
+        adopted_ms: None,
     })))
 }
 
@@ -1642,6 +1644,7 @@ mod tests {
             }),
             session: "win-1".into(),
             offered: false,
+            adopted_ms: None,
         });
         store.save(&note).unwrap();
         (dir, store)
@@ -1696,6 +1699,7 @@ mod tests {
                 terminal: Some(tab_in(adapter, tab_id, 1_000)),
                 session: "win-1".into(),
                 offered: false,
+                adopted_ms: None,
             }))
             .unwrap();
         if agent {
@@ -1733,6 +1737,7 @@ mod tests {
             terminal: Some(tab_in(adapter, tab_id, terminal_started_ms)),
             session: "win-1".into(),
             offered: false,
+            adopted_ms: None,
         })
     }
 

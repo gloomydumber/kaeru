@@ -13,7 +13,7 @@ use crate::engine::rules::Liveness;
 
 /// How far apart two start times of the same process can be. Different OS
 /// APIs round start times differently.
-const START_TOLERANCE_MS: u64 = 2_000;
+pub const START_TOLERANCE_MS: u64 = 2_000;
 
 /// How many processes `lineage` walks at most. Real process trees are
 /// shallow; the limit guards against loops in bad data.

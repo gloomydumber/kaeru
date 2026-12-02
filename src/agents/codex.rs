@@ -296,6 +296,169 @@ fn same_folder(a: &str, b: &str) -> bool {
     }
 }
 
+/// A session that Codex keeps a file of, in the `sessions` folder of its
+/// home folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    /// The session's id.
+    pub id: String,
+    /// The folder the session runs in, if its file says.
+    pub cwd: Option<String>,
+    /// Whether a Codex window created it, as [`created_by_a_window`] tells.
+    pub from_window: bool,
+    /// Its file.
+    pub path: PathBuf,
+    /// When its file last changed, in milliseconds since the Unix epoch.
+    pub modified_ms: Option<u64>,
+}
+
+/// Returns the sessions that Codex created since `since_ms`, in
+/// milliseconds since the Unix epoch, from their files. Codex keeps each
+/// session in `sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`,
+/// dated in local time, so the folders from a day before `since_ms` on are
+/// read, and the time in each id decides.
+pub fn sessions_created_since(home: &Path, since_ms: u64) -> Vec<Recorded> {
+    let first_day = date_of(since_ms.saturating_sub(DAY_MS));
+    let mut found = Vec::new();
+    for (date, folder) in day_folders(&home.join("sessions")) {
+        if date < first_day {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+            let Some(id) = rollout_id(&path) else {
+                continue;
+            };
+            if created_ms(&id).is_none_or(|created| created < since_ms) {
+                continue;
+            }
+            found.push(recorded(id, path));
+        }
+    }
+    found
+}
+
+/// Returns the session `id` from its file, wherever in the `sessions`
+/// folder that is, for a window started with that id, whose session may be
+/// from any day.
+pub fn session_file(home: &Path, id: &str) -> Option<Recorded> {
+    let ending = format!("-{id}.jsonl");
+    day_folders(&home.join("sessions"))
+        .into_iter()
+        .rev()
+        .find_map(|(_, folder)| {
+            std::fs::read_dir(folder)
+                .ok()?
+                .filter_map(|entry| Some(entry.ok()?.path()))
+                .find(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(&ending))
+                })
+        })
+        .map(|path| recorded(id.to_string(), path))
+}
+
+/// Returns what a session's file tells about the session `id`.
+fn recorded(id: String, path: PathBuf) -> Recorded {
+    let first = std::fs::File::open(&path)
+        .ok()
+        .and_then(|file| {
+            std::io::BufRead::lines(std::io::BufReader::new(file))
+                .next()?
+                .ok()
+        })
+        .unwrap_or_default();
+    let modified_ms = std::fs::metadata(&path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|since| u64::try_from(since.as_millis()).ok());
+    Recorded {
+        id,
+        cwd: session_folder(&first),
+        from_window: created_by_a_window(&first),
+        path,
+        modified_ms,
+    }
+}
+
+/// A day, in milliseconds.
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// Returns the folders of `sessions` that hold one day's sessions, with
+/// their dates as `(year, month, day)`.
+fn day_folders(sessions: &Path) -> Vec<((u64, u64, u64), PathBuf)> {
+    let numbered = |folder: &Path| -> Vec<(u64, PathBuf)> {
+        std::fs::read_dir(folder)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| {
+                        let path = entry.ok()?.path();
+                        let number = path.file_name()?.to_str()?.parse().ok()?;
+                        Some((number, path))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut days = Vec::new();
+    for (year, year_folder) in numbered(sessions) {
+        for (month, month_folder) in numbered(&year_folder) {
+            for (day, day_folder) in numbered(&month_folder) {
+                days.push(((year, month, day), day_folder));
+            }
+        }
+    }
+    days
+}
+
+/// Returns the session id in the name of a session's file,
+/// `rollout-<time>-<id>.jsonl`.
+fn rollout_id(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
+    let id = stem.get(stem.len().checked_sub(36)?..)?;
+    super::is_uuid(id).then(|| id.to_string())
+}
+
+/// Returns the folder that the first line of a session's file names.
+fn session_folder(first_line: &str) -> Option<String> {
+    let record: serde_json::Value = serde_json::from_str(first_line).ok()?;
+    Some(record.pointer("/payload/cwd")?.as_str()?.to_string())
+}
+
+/// Returns the date, as `(year, month, day)` in UTC, of a time in
+/// milliseconds since the Unix epoch, by the usual conversion from days to
+/// the Gregorian calendar.
+fn date_of(ms: u64) -> (u64, u64, u64) {
+    let days = ms / DAY_MS + 719_468;
+    let era = days / 146_097;
+    let of_era = days % 146_097;
+    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    (year, month, day)
+}
+
+/// Returns the session id that a Codex window was started with, as
+/// `codex resume <id>` is, if it was.
+pub fn started_with(arguments: &[String]) -> Option<&str> {
+    codex_arguments(arguments)
+        .iter()
+        .map(String::as_str)
+        .find(|argument| super::is_uuid(argument))
+}
+
 /// Returns Codex's home folder: `CODEX_HOME` when that is set, or else
 /// `~/.codex`.
 pub fn home_dir() -> Option<PathBuf> {
@@ -584,5 +747,56 @@ mod tests {
             same_folder(r"C:\Users\Demo", r"c:\users\demo"),
             cfg!(windows)
         );
+    }
+
+    #[test]
+    fn dates_follow_the_calendar() {
+        assert_eq!(date_of(0), (1970, 1, 1));
+        assert_eq!(date_of(951_782_400_000), (2000, 2, 29));
+        assert_eq!(date_of(4_102_444_800_000), (2100, 1, 1));
+    }
+
+    #[test]
+    fn sessions_are_read_from_their_files_by_when_they_were_created() {
+        let home = tempfile::tempdir().unwrap();
+        let day = home
+            .path()
+            .join("sessions")
+            .join("2030")
+            .join("01")
+            .join("02");
+        std::fs::create_dir_all(&day).unwrap();
+        let old = new_id(CREATED - 1);
+        let new = new_id(CREATED + 1);
+        for id in [&old, &new] {
+            let line = format!(
+                r#"{{"type":"session_meta","payload":{{"id":"{id}","cwd":"/home/demo/code","originator":"codex-tui"}}}}"#
+            );
+            std::fs::write(
+                day.join(format!("rollout-2030-01-02T03-04-05-{id}.jsonl")),
+                line + "\n",
+            )
+            .unwrap();
+        }
+        std::fs::write(day.join("notes.txt"), "").unwrap();
+        // The folder's date is long after the time, so it is read.
+        let found = sessions_created_since(home.path(), CREATED);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, new);
+        assert_eq!(found[0].cwd.as_deref(), Some("/home/demo/code"));
+        assert!(found[0].from_window);
+        assert!(found[0].modified_ms.is_some());
+        assert_eq!(
+            session_file(home.path(), &old).map(|one| one.path),
+            Some(day.join(format!("rollout-2030-01-02T03-04-05-{old}.jsonl")))
+        );
+        assert!(session_file(home.path(), ID).is_none());
+        // A folder from before the day before is skipped.
+        assert!(sessions_created_since(home.path(), 2_000_000_000_000).is_empty());
+        assert_eq!(
+            started_with(&args(&["codex", "resume", &new])),
+            Some(new.as_str())
+        );
+        assert_eq!(started_with(&args(&["codex"])), None);
     }
 }

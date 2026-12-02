@@ -505,6 +505,7 @@ mod tests {
             }),
             session: "win-1".into(),
             offered: false,
+            adopted_ms: None,
         })
     }
 

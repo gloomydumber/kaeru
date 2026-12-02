@@ -106,6 +106,19 @@ pub struct ShellNote {
     /// Whether the user was already asked about this tab.
     #[serde(default)]
     pub offered: bool,
+    /// For a tab that `kaeru adopt` took on, whose shell doesn't load
+    /// kaeru's line, when kaeru last read the shell's folder from outside,
+    /// in milliseconds since the Unix epoch. `None` for a tab whose shell
+    /// loads the line, which writes the folder itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adopted_ms: Option<u64>,
+}
+
+impl ShellNote {
+    /// Returns whether `kaeru adopt` took on this tab.
+    pub fn adopted(&self) -> bool {
+        self.adopted_ms.is_some()
+    }
 }
 
 /// An agent session, such as Claude Code or Codex, running in a tab.
@@ -173,6 +186,7 @@ mod tests {
                 terminal: Some(terminal()),
                 session: "boot-1".into(),
                 offered: false,
+                adopted_ms: None,
             }),
             Note::Agent(AgentNote {
                 process: ProcessRef {
@@ -212,6 +226,7 @@ mod tests {
             terminal: None,
             session: "s".into(),
             offered: false,
+            adopted_ms: None,
         }))
         .unwrap();
         assert_eq!(json["kind"], "shell");
