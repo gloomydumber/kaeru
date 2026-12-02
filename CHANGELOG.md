@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-02
+
 ### Added
 
 - On macOS, kaeru resumes agent sessions in the tabs that Ghostty 1.3 or later brings back by
@@ -202,7 +204,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - Building kaeru needs Rust 1.89 or newer.
 
-[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.9...HEAD
+[0.1.9]: https://github.com/gloomydumber/kaeru/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/gloomydumber/kaeru/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/gloomydumber/kaeru/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/gloomydumber/kaeru/compare/v0.1.5...v0.1.6
