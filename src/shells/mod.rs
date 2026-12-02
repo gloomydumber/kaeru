@@ -231,7 +231,15 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
     let session = os::session_id()?;
     let config = store.config();
     let cwd = std::env::current_dir()?.display().to_string();
-    let note = shell_note(pid, &lineage, &env, &session, cwd)?;
+    let mut note = shell_note(pid, &lineage, &env, &session, cwd)?;
+    // A shell that loads its profile again keeps its note, so only a new
+    // tab looks for an id that its terminal doesn't tell it.
+    if let Some(Note::Shell(shell)) = &mut note
+        && !store.path_of(&Note::Shell(shell.clone())).exists()
+        && let Some(terminal) = &mut shell.terminal
+    {
+        terminals::find_tab_id(terminal);
+    }
     let console = note
         .as_ref()
         .and_then(Note::terminal)

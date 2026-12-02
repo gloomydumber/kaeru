@@ -2,16 +2,15 @@
 //! `ghostty` process, and it sets `TERM_PROGRAM=ghostty` in the tab. On
 //! macOS, it starts each tab's shell through `login`, and on Linux, through
 //! `/bin/sh -c`. On macOS, it brings back its own tabs after a crash, or a
-//! quit that keeps windows, but it gives a tab's shell no id that would tell
-//! kaeru which tab came back, so kaeru reopens Ghostty's tabs itself, and
-//! `kaeru doctor` says how to turn Ghostty's own restore off. On Linux,
-//! Ghostty doesn't bring back its tabs.
+//! quit that keeps windows, each with the id that its AppleScript gives the
+//! tab's terminal. It doesn't tell the tab's shell that id, so kaeru finds
+//! it with [`probe_tab_id`]. On Linux, Ghostty doesn't bring back its tabs.
 
 use std::path::Path;
 
 use anyhow::Result;
 
-use super::{Env, TabToOpen, TerminalAdapter, applescript, launch};
+use super::{Env, Restores, TabToOpen, TerminalAdapter, applescript, launch};
 use crate::engine::rules::TerminalShape;
 use crate::procs::ProcInfo;
 use crate::shells;
@@ -40,6 +39,17 @@ impl TerminalAdapter for Ghostty {
             ghostty_of(env, lineage)
         } else {
             None
+        }
+    }
+
+    fn restores_its_own_tabs(&self) -> Restores {
+        // Its tabs have an id only when kaeru could read it, which
+        // `probe_tab_id` does, and only on macOS. Without one, kaeru reopens
+        // the tabs itself, as before.
+        if cfg!(target_os = "macos") {
+            Restores::Sometimes
+        } else {
+            Restores::Never
         }
     }
 
@@ -72,6 +82,94 @@ fn ghostty_of(env: &Env, lineage: &[ProcInfo]) -> Option<ProcInfo> {
             .get(2)
             .filter(|process| is_terminal(process))
             .cloned(),
+        _ => None,
+    }
+}
+
+/// The AppleScript that returns the ids of Ghostty's terminals whose title is
+/// the one that `argv` gives, one per line, or nothing when none has it.
+/// Ghostty shows a title that a program sets a moment after the program
+/// sets it, so the script looks a few times. Ghostty has AppleScript since
+/// version 1.3, and a terminal is one tab, or one split of a tab.
+#[cfg(target_os = "macos")]
+const TERMINAL_WITH_TITLE: &str = r#"on run argv
+    set wanted to item 1 of argv
+    with timeout of 5 seconds
+        tell application id "com.mitchellh.ghostty"
+            repeat 20 times
+                set found to {}
+                repeat with candidate in terminals
+                    if name of candidate is wanted then
+                        set end of found to (id of candidate as text)
+                    end if
+                end repeat
+                if (count of found) > 0 then
+                    set AppleScript's text item delimiters to linefeed
+                    return found as text
+                end if
+                delay 0.02
+            end repeat
+        end tell
+    end timeout
+    return ""
+end run"#;
+
+/// How long kaeru waits for Ghostty to say which terminal a tab is, before
+/// it gives up, so that a new tab shows its prompt soon even then.
+#[cfg(target_os = "macos")]
+const PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Returns the id of the Ghostty terminal that this process runs in, which
+/// Ghostty keeps when it brings the tab back, or `None` when it can't be
+/// read. Ghostty doesn't tell the tab's shell the id, and its AppleScript
+/// tells a terminal's title but not its programs, so kaeru sets the tab's
+/// title to a token that is new each time, asks Ghostty which terminal has
+/// that title, and then clears the title, which the shell's prompt sets
+/// again. It runs before the first prompt, when nothing else sets the title.
+#[cfg(target_os = "macos")]
+pub fn probe_tab_id() -> Option<String> {
+    use std::io::Write;
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let token = format!("kaeru-{}-{nanos:x}", std::process::id());
+    let mut tty = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
+    tty.write_all(title_sequence(&token).as_bytes()).ok()?;
+    tty.flush().ok()?;
+    let printed = applescript::output(TERMINAL_WITH_TITLE, &[token], PROBE_LIMIT);
+    let _ = tty.write_all(title_sequence("").as_bytes());
+    let _ = tty.flush();
+    the_one_id(&printed.ok()?)
+}
+
+/// Returns `None`: Ghostty brings back its own tabs only on macOS.
+#[cfg(not(target_os = "macos"))]
+pub fn probe_tab_id() -> Option<String> {
+    None
+}
+
+/// Returns the escape sequence that sets a terminal's title.
+#[cfg(any(target_os = "macos", test))]
+fn title_sequence(title: &str) -> String {
+    format!("\x1b]2;{title}\x07")
+}
+
+/// Returns the id that [`TERMINAL_WITH_TITLE`] printed, when it printed
+/// exactly one that is a UUID. Tokens are new each time, so two terminals
+/// with the token can't be told apart, and give no id.
+#[cfg(any(target_os = "macos", test))]
+fn the_one_id(printed: &str) -> Option<String> {
+    let ids: Vec<&str> = printed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    match ids.as_slice() {
+        [id] if crate::agents::is_uuid(id) => Some((*id).to_string()),
         _ => None,
     }
 }
@@ -196,6 +294,26 @@ mod tests {
         // A terminal started from a Ghostty tab inherits TERM_PROGRAM until
         // it sets its own, and the lineage still has to be Ghostty's.
         assert!(ghostty_of(&Env::new(), &lineage(&tab_table(), 40)).is_none());
+    }
+
+    #[test]
+    fn the_probe_takes_one_terminal_id() {
+        let id = "00000000-0000-4000-8000-00000000000B";
+        assert_eq!(the_one_id(&format!("{id}\n")).as_deref(), Some(id));
+        assert_eq!(the_one_id(""), None);
+        assert_eq!(the_one_id(&format!("{id}\n{id}\n")), None);
+        assert_eq!(the_one_id("tab-1\n"), None);
+        assert_eq!(title_sequence("kaeru-1-a"), "\x1b]2;kaeru-1-a\x07");
+    }
+
+    #[test]
+    fn ghostty_restores_its_own_tabs_only_on_macos() {
+        let expected = if cfg!(target_os = "macos") {
+            Restores::Sometimes
+        } else {
+            Restores::Never
+        };
+        assert_eq!(Ghostty.restores_its_own_tabs(), expected);
     }
 
     #[test]

@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- On macOS, kaeru resumes agent sessions in the tabs that Ghostty 1.3 or later brings back by
+  itself, as it does for Terminal and iTerm2, so you can keep Ghostty's own restore on. kaeru
+  asks Ghostty which tab is which through its AppleScript, by briefly setting a new tab's title.
+
 ### Fixed
 
 - `kaeru doctor` no longer says that Ghostty's config sets `window-save-state` to `default`

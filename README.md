@@ -128,9 +128,9 @@ question by accident.
 
 On macOS, Terminal and iTerm2 bring back their own tabs only sometimes, such as after a crash
 or a restart that reopens windows. Their tabs that come back say the same, and kaeru reopens
-the others. Ghostty brings back its own tabs too, but without saying which they are, so
-`kaeru doctor` asks you to set `window-save-state = never` in Ghostty's config, which leaves
-that to kaeru.
+the others. So does Ghostty, from version 1.3 on, where kaeru asks Ghostty which tab is which.
+With an older Ghostty, `kaeru doctor` asks you to set `window-save-state = never` in Ghostty's
+config, which leaves bringing back tabs to kaeru.
 
 On Linux, GNOME Terminal and WezTerm bring back tabs as tabs of the window that shows the list.
 kitty and Ghostty don't let other programs open tabs, so there each tab comes back as a window.

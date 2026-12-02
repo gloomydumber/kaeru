@@ -202,6 +202,16 @@ pub fn terminal_ref(
     })
 }
 
+/// Finds a tab's id where the terminal doesn't tell the tab's shell, which
+/// is Ghostty on macOS (see [`ghostty::probe_tab_id`]), and adds it to
+/// `terminal`. It writes to the tab, so only the tab's own shell, or a
+/// command that runs at its prompt, calls it.
+pub fn find_tab_id(terminal: &mut TerminalRef) {
+    if terminal.tab_id.is_none() && terminal.adapter == "ghostty" {
+        terminal.tab_id = ghostty::probe_tab_id();
+    }
+}
+
 /// Returns where the tab is in a lineage (nearest first): the index of the
 /// first process that an adapter recognizes as a tab's shell, and the
 /// terminal. The index is 0 when the lineage starts at the tab's shell.

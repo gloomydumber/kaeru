@@ -357,8 +357,9 @@ moment would read that input as the answer, and could start a session that you d
 keep the terminal's setup from reaching the shell. A command that you type once the tab is ready
 can't be mistaken.
 
-Windows Terminal and Ghostty give a restored tab no id that kaeru can read, so for them this
-isn't built, and `kaeru doctor` warns when they reopen their own tabs, because those tabs would
+Ghostty doesn't tell a tab its id, but kaeru reads it through Ghostty's AppleScript (see
+[Ghostty](#ghostty)). Windows Terminal gives a restored tab no id that kaeru can read, so for it
+this isn't built, and `kaeru doctor` warns when it reopens its own tabs, because those tabs would
 come back twice.
 
 ### Windows Terminal
@@ -520,13 +521,29 @@ its last window. When it quits or crashes, it hangs up its tabs, and their progr
 Ghostty brings back its own windows and tabs, with their folders, after a crash, or a quit that
 keeps windows, as at a restart that reopens windows. When its `window-save-state` setting is
 `always`, it does so after every quit, and when it is `never`, never. Its AppleScript gives each
-window, tab and terminal (one per split) an id. A terminal's id is a UUID, which may be the one
-that Ghostty saves and brings back (verify), while a window's and a tab's look like memory
-addresses, which likely change when Ghostty starts again (verify). Ghostty doesn't tell the
-tab's shell any of them, or anything else that would tell kaeru which tab came back. So kaeru can't
-resume agent sessions in the tabs that Ghostty brings back, and reopens Ghostty's tabs itself.
-`kaeru doctor` reports Ghostty's own restore as a problem, because the tabs could come back
-twice, and says to set `window-save-state = never`. A Ghostty that you start from a tab of
+window, tab and terminal an id. A terminal is a tab, or one split of a tab, and its id is a UUID
+that Ghostty saves with its windows and gives the terminal again when it brings the tab back,
+as Ghostty's source shows (`SurfaceView`'s `uuid`; verify on a Mac). A window's and a tab's ids
+look like memory addresses, which likely change when Ghostty starts again.
+
+Ghostty doesn't tell the tab's shell its terminal's id, and its AppleScript tells each
+terminal's title and folder, but not its programs. Ghostty 1.4 adds a terminal's tty, which
+would tell it directly, but 1.3 doesn't have it. So, in a new tab, `kaeru shell start` finds the
+id through the title (`ghostty::probe_tab_id`): it sets the tab's title to a token that is new
+each time, by writing the title's escape sequence to `/dev/tty`, runs one AppleScript that asks
+Ghostty which terminal has that title, and then clears the title, which the shell's prompt sets
+again. It does this before the first prompt, when nothing else sets the title, and only once
+per shell. A token that no terminal or more than one shows gives no id, and `osascript` gets
+two seconds at most. The note records the id as the tab's `tab_id`, and Ghostty restores its
+tabs only sometimes, as Terminal and iTerm2 do, so a tab that Ghostty brings back takes over
+its notes and says when an agent session waits there for `kaeru resume` (see
+[Terminals that restore their own tabs](#terminals-that-restore-their-own-tabs)). Each split has
+a terminal and a shell of its own, so it gets an id of its own. `kaeru resume` reads the id the
+same way, and `kaeru doctor` reports Ghostty's own restore as `ok` when it can read the id, and
+as a problem otherwise, with Ghostty older than 1.3, or with its AppleScript off
+(`macos-applescript = false`), and then says to set `window-save-state = never`. Ghostty asking
+itself needs no permission from macOS (verify). An adopted Ghostty tab has no id, because kaeru
+can't set another tab's title. A Ghostty that you start from a tab of
 another terminal also inherits that tab's variables, such as Terminal's `TERM_SESSION_ID`, which
 Ghostty leaves as they are, so the adapter goes by `TERM_PROGRAM` and the process tree.
 

@@ -694,7 +694,10 @@ pub fn resume(shell: Option<Shell>) -> Result<ExitCode> {
     let env: Env = std::env::vars().collect();
     let lineage = table.lineage(std::process::id());
     let Some(here) = terminals::tab_of(&terminals::all(), &env, &lineage)
-        .map(|(_, terminal)| terminal)
+        .map(|(_, mut terminal)| {
+            terminals::find_tab_id(&mut terminal);
+            terminal
+        })
         .filter(|terminal| terminal.tab_id.is_some())
     else {
         say("This isn't a tab that its terminal restored, so no session waits in it.".into());

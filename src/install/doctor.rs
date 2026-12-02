@@ -126,6 +126,10 @@ fn check_this_tab(report: &mut Checklist, store: &Store) {
                     .into_iter()
                     .find(|stored| *stored.note.process() == process)
             });
+            let noted_id = note
+                .as_ref()
+                .and_then(|stored| stored.note.terminal())
+                .is_some_and(|terminal| terminal.tab_id.is_some());
             match note.map(|stored| stored.note) {
                 Some(Note::Shell(shell)) if shell.adopted() => report.line(
                     Outcome::Note,
@@ -163,13 +167,18 @@ fn check_this_tab(report: &mut Checklist, store: &Store) {
             // Ghostty brings back its own tabs only on macOS.
             if cfg!(target_os = "macos")
                 && terminal.adapter == "ghostty"
-                && let Some(problem) = terminal
-                    .exe
-                    .as_deref()
-                    .and_then(ghostty_save_state)
-                    .and_then(|value| ghostty_restore_problem(value.as_deref()))
+                && let Some(value) = terminal.exe.as_deref().and_then(ghostty_save_state)
             {
-                report.line(Outcome::Problem, "Ghostty", &problem);
+                // A tab that opened before kaeru read Ghostty's ids has
+                // none in its note, so doctor asks Ghostty itself.
+                let tab_ids = noted_id || {
+                    let mut probed = terminal.clone();
+                    terminals::find_tab_id(&mut probed);
+                    probed.tab_id.is_some()
+                };
+                if let Some((outcome, text)) = ghostty_restore(value.as_deref(), tab_ids) {
+                    report.line(outcome, "Ghostty", &text);
+                }
             }
         }
         Some(_) => report.line(
@@ -368,24 +377,40 @@ fn save_state(show_config: &str) -> Option<&str> {
     })
 }
 
-/// Returns what is wrong when Ghostty brings back its own tabs, with its
-/// `window-save-state` as `value`, or `None` when the config doesn't set
-/// it. Ghostty gives its tabs no id that kaeru can read, so kaeru can't
-/// tell which tabs Ghostty brought back, and would offer them too.
-fn ghostty_restore_problem(value: Option<&str>) -> Option<String> {
+/// Returns what `kaeru doctor` says about Ghostty bringing back its own tabs,
+/// with its `window-save-state` as `value`, or `None` when the config
+/// doesn't set it, and `tab_ids` saying whether kaeru can read the ids of
+/// Ghostty's tabs. With them, kaeru knows which tabs Ghostty brought back
+/// and resumes their sessions, so all is well. Without them, it can't tell,
+/// and would offer those tabs too. Nothing is said when Ghostty doesn't
+/// bring back its tabs.
+fn ghostty_restore(value: Option<&str>, tab_ids: bool) -> Option<(Outcome, String)> {
     let when = match value.unwrap_or("default") {
         "never" => return None,
         "always" => "whenever it starts",
         _ => "after a crash, or a restart that reopens windows",
     };
+    if tab_ids {
+        return Some((
+            Outcome::Ok,
+            format!(
+                "brings back its own tabs {when}, and kaeru resumes their agent sessions there"
+            ),
+        ));
+    }
     let setting = match value {
         Some(value) => format!("\"window-save-state\" is \"{value}\" in its config"),
         None => "its config doesn't set \"window-save-state\", so it is \"default\"".into(),
     };
-    Some(format!(
-        "Ghostty brings back its own tabs {when}, because {setting}, and it doesn't tell kaeru \
-         which tabs those are, so tabs could come back twice. Add window-save-state = never to \
-         Ghostty's config, so that kaeru brings them back."
+    Some((
+        Outcome::Problem,
+        format!(
+            "Ghostty brings back its own tabs {when}, because {setting}, and kaeru can't read \
+             which tabs those are, so tabs could come back twice. kaeru reads them with \
+             Ghostty's AppleScript, which needs Ghostty 1.3 or later, with macos-applescript \
+             on. Otherwise, add window-save-state = never to Ghostty's config, so that kaeru \
+             brings them back."
+        ),
     ))
 }
 
@@ -421,17 +446,20 @@ mod tests {
             save_state("font-size = 13\nwindow-save-state = never\n"),
             Some("never")
         );
-        assert!(ghostty_restore_problem(Some("never")).is_none());
-        let unset = ghostty_restore_problem(None).unwrap();
+        assert!(ghostty_restore(Some("never"), false).is_none());
+        assert!(ghostty_restore(Some("never"), true).is_none());
+        let (outcome, unset) = ghostty_restore(None, false).unwrap();
+        assert_eq!(outcome, Outcome::Problem);
         assert!(unset.contains("after a crash"));
         assert!(unset.contains("doesn't set \"window-save-state\", so it is \"default\""));
-        let set = ghostty_restore_problem(Some("default")).unwrap();
+        let (_, set) = ghostty_restore(Some("default"), false).unwrap();
         assert!(set.contains("is \"default\" in its config"));
-        assert!(
-            ghostty_restore_problem(Some("always"))
-                .unwrap()
-                .contains("whenever it starts")
-        );
+        let (_, always) = ghostty_restore(Some("always"), false).unwrap();
+        assert!(always.contains("whenever it starts"));
+        // With the tabs' ids, Ghostty's own restore is fine.
+        let (outcome, fine) = ghostty_restore(None, true).unwrap();
+        assert_eq!(outcome, Outcome::Ok);
+        assert!(fine.contains("kaeru resumes their agent sessions"));
     }
 
     #[test]
