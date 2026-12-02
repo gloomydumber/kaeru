@@ -179,6 +179,14 @@ pub fn start(pid: u32, parent: Option<u32>) -> ExitCode {
             if let Some(cwd_file) = started.cwd_file {
                 println!("{}", cwd_file.display());
             }
+            // A tab that the picker reopens says how far the reopening has
+            // come, since the terminal shows it, and not the picker's tab.
+            let cwd = std::env::current_dir()
+                .map(|cwd| cwd.display().to_string())
+                .unwrap_or_default();
+            if let Some(tab) = store.take_reopening(&cwd) {
+                eprintln!("{}", back_message(tab.number, tab.total));
+            }
             // The terminal is still setting the tab up and sends it input,
             // so kaeru doesn't ask here, which would read that input as the
             // answer. You resume the session when the tab is ready.
@@ -448,6 +456,18 @@ fn offer(
     };
     eprintln!("kaeru: {tabs} waiting to come back. Run kaeru to see {them}.");
     Ok(false)
+}
+
+/// Returns what a reopened tab says: how many tabs are back with it, and
+/// whether more follow, so that you know when to start typing.
+fn back_message(number: usize, total: usize) -> String {
+    if total <= 1 {
+        "kaeru: this tab is back.".to_string()
+    } else if number < total {
+        format!("kaeru: {number} of {total} tabs are back. The others follow, about one a second.")
+    } else {
+        format!("kaeru: {total} of {total} tabs are back. That's all of them.")
+    }
 }
 
 /// The start of the name of each file that kaeru writes for bash to bring
@@ -736,6 +756,19 @@ pub fn shell_name(executable: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reopened_tab_says_how_many_are_back() {
+        assert_eq!(
+            back_message(3, 10),
+            "kaeru: 3 of 10 tabs are back. The others follow, about one a second."
+        );
+        assert_eq!(
+            back_message(10, 10),
+            "kaeru: 10 of 10 tabs are back. That's all of them."
+        );
+        assert_eq!(back_message(1, 1), "kaeru: this tab is back.");
+    }
     use crate::procs::{fake::FakeTable, lineage};
 
     /// A tab's shell (20) in Windows Terminal (10), with a shell inside it

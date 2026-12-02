@@ -661,7 +661,12 @@ tabs that couldn't be opened. A session that never
 got a message has no conversation file, so its tab starts the agent fresh.
 
 The tabs come back one at a time, a second apart, because every tab starts a shell and maybe an
-agent, and starting them all at once can load a slower computer heavily. They come back in the
+agent, and starting them all at once can load a slower computer heavily. The terminal shows each
+new tab as it opens, so the picker's own lines, such as `Reopening 3 of 10`, are out of sight.
+So before it opens them, the picker writes the plan, each tab's number and folder, to the
+`reopening` file in the state folder, and `kaeru shell start` in each new tab takes its own line
+out of it, by its folder or else the first one, and prints how many tabs are back. A plan older
+than two minutes counts for nothing, so that a tab opened later doesn't claim to be one of them. They come back in the
 order they were first opened, by the start time of each tab's shell, or of its agent when the
 shell has no note. That order is a guess at their places, not a record: Windows Terminal doesn't
 tell other programs where a tab is, so a tab that the user moved comes back where it was first

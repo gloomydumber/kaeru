@@ -1,6 +1,7 @@
 //! Notes on disk: one JSON file per note in kaeru's state folder, the `.cwd`
 //! file that a shell keeps its folder in, the lock that lets only one tab ask
-//! about waiting tabs, and the log of the commands that print nothing.
+//! about waiting tabs, the plan of the tabs being reopened, and the log of the
+//! commands that print nothing.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
@@ -22,6 +23,19 @@ pub const STATE_DIR_VAR: &str = "KAERU_STATE_DIR";
 
 /// How large the log may grow, in bytes, before it starts over.
 const LOG_LIMIT: u64 = 256 * 1024;
+
+/// How long a plan of reopened tabs counts, after which a tab that opens
+/// isn't one of them.
+const PLAN_LIFETIME: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// A tab that the picker reopens: its place in the order they come back,
+/// how many come back, and its folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reopening {
+    pub number: usize,
+    pub total: usize,
+    pub cwd: String,
+}
 
 /// kaeru's state folder, and its config file.
 pub struct Store {
@@ -219,6 +233,44 @@ impl Store {
         }
     }
 
+    /// Writes the plan of the tabs that the picker is about to reopen, so
+    /// that each of them can say how far the reopening has come once it
+    /// opens. The terminal shows each new tab as it opens, so the picker's
+    /// own tab, which says the same, is out of sight.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the plan can't be written.
+    pub fn plan_reopening(&self, tabs: &[Reopening]) -> Result<()> {
+        let path = self.dir.join("reopening");
+        fs::write(&path, plan_text(tabs)).with_context(|| format!("can't write {}", path.display()))
+    }
+
+    /// Takes the tab in folder `cwd` out of the plan of reopened tabs, and
+    /// returns it, or the first tab in the plan when no tab has that folder.
+    /// Nothing comes back when there is no plan, or when it is too old.
+    pub fn take_reopening(&self, cwd: &str) -> Option<Reopening> {
+        let path = self.dir.join("reopening");
+        let fresh = fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age < PLAN_LIFETIME);
+        if !fresh {
+            let _ = fs::remove_file(&path);
+            return None;
+        }
+        let mut tabs = parse_plan(&fs::read_to_string(&path).ok()?);
+        let index = plan_place(&tabs, cwd)?;
+        let tab = tabs.remove(index);
+        let _ = if tabs.is_empty() {
+            fs::remove_file(&path)
+        } else {
+            fs::write(&path, plan_text(&tabs))
+        };
+        Some(tab)
+    }
+
     /// Returns the path of the log.
     pub fn log_path(&self) -> PathBuf {
         self.dir.join("kaeru.log")
@@ -340,8 +392,86 @@ fn default_dir() -> Option<PathBuf> {
     base.map(|dir| dir.join("kaeru"))
 }
 
+/// Returns the text of a plan of reopened tabs: one tab per line, with its
+/// number, the total and its folder, separated by tabs.
+fn plan_text(tabs: &[Reopening]) -> String {
+    tabs.iter()
+        .map(|tab| format!("{}\t{}\t{}\n", tab.number, tab.total, tab.cwd))
+        .collect()
+}
+
+/// Returns the tabs of a plan's text. Lines that don't read are left out.
+fn parse_plan(text: &str) -> Vec<Reopening> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            Some(Reopening {
+                number: parts.next()?.parse().ok()?,
+                total: parts.next()?.parse().ok()?,
+                cwd: parts.next()?.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Returns the place in the plan of the tab in folder `cwd`, or of the first
+/// tab when none has that folder. Folders are compared without case and with
+/// either slash, as Windows paths are.
+fn plan_place(tabs: &[Reopening], cwd: &str) -> Option<usize> {
+    let same = |a: &str, b: &str| {
+        let plain = |path: &str| path.replace('\\', "/").trim_end_matches('/').to_lowercase();
+        plain(a) == plain(b)
+    };
+    tabs.iter()
+        .position(|tab| same(&tab.cwd, cwd))
+        .or_else(|| (!tabs.is_empty()).then_some(0))
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_plan_of_reopened_tabs_reads_back() {
+        let tabs = vec![
+            Reopening {
+                number: 1,
+                total: 2,
+                cwd: r"C:\Users\demo\code\api-server".into(),
+            },
+            Reopening {
+                number: 2,
+                total: 2,
+                cwd: "/home/demo/code/web ui".into(),
+            },
+        ];
+        assert_eq!(parse_plan(&plan_text(&tabs)), tabs);
+        assert_eq!(plan_place(&tabs, "c:/users/demo/code/api-server/"), Some(0));
+        assert_eq!(plan_place(&tabs, "/home/demo/code/web ui"), Some(1));
+        assert_eq!(plan_place(&tabs, "/somewhere/else"), Some(0));
+        assert_eq!(plan_place(&[], "/home/demo"), None);
+    }
+
+    #[test]
+    fn a_reopened_tab_takes_its_place_in_the_plan_once() {
+        let (_dir, store) = temp_store();
+        let tab = |number: usize, cwd: &str| Reopening {
+            number,
+            total: 2,
+            cwd: cwd.into(),
+        };
+        store
+            .plan_reopening(&[tab(1, "/home/demo/a"), tab(2, "/home/demo/b")])
+            .unwrap();
+        assert_eq!(
+            store.take_reopening("/home/demo/b"),
+            Some(tab(2, "/home/demo/b"))
+        );
+        assert_eq!(
+            store.take_reopening("/home/demo/b"),
+            Some(tab(1, "/home/demo/a"))
+        );
+        assert_eq!(store.take_reopening("/home/demo/b"), None);
+    }
     use super::*;
     use crate::engine::note::{ProcessRef, ShellNote, TerminalRef};
 

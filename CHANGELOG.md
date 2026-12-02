@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Fixed
+
+- When kaeru reopens tabs, each reopened tab says how many are back, such as
+  `kaeru: 3 of 10 tabs are back`, and the last one says that's all of them. The terminal shows
+  each new tab as it opens, so the same count in the list's tab was out of sight.
+
 ## [0.1.7] - 2026-12-01
 
 ### Changed

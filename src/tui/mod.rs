@@ -221,6 +221,19 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize>
             store.remove(stored);
         }
     }
+    let plan: Vec<store::Reopening> = tabs
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| store::Reopening {
+            number: index + 1,
+            total: tabs.len(),
+            cwd: tab.cwd.clone(),
+        })
+        .collect();
+    // Without the plan, the tabs only don't say how far it has come.
+    if let Err(error) = store.plan_reopening(&plan) {
+        store.log(&format!("{error:#}"));
+    }
     let adapters = terminals::all();
     let mut opened = 0;
     let mut failure = None;
