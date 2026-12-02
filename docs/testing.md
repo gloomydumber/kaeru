@@ -58,7 +58,8 @@ the one you work in.
 
 To test adopting, take out kaeru's line with `kaeru uninstall`, keeping the notes, and open
 three tabs in the test terminal: one PowerShell tab with Claude Code in some folder, with one
-message sent, one Git Bash tab in another folder, and one Codex tab. Then:
+message sent, one Git Bash tab in another folder, and one Codex tab. On macOS and Linux, take a zsh or bash tab
+for the PowerShell one, and a second zsh or bash tab for the Git Bash one. Then:
 
 1. Run `kaeru install` in your other terminal. Its last question lists the three tabs: say yes.
    Each tab gets a line, the Claude Code and Codex tabs with their sessions. Running

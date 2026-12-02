@@ -743,16 +743,21 @@ kaeru learns about a tab when its shell starts and runs the profile line, and ab
 session when the session starts and runs the hook. The tabs that were open before
 `kaeru install`, and the sessions in them, did neither. `kaeru adopt`, which `kaeru install`
 offers as its last step, writes their notes from what can be read about them from outside. It
-works on Windows so far, and says so on other systems.
+works the same on every OS, through sysinfo, and is tested on Windows (verify on macOS and
+Linux).
 
 - The tabs: every running PowerShell, bash, zsh or fish whose lineage makes it a tab's shell, by
-  the same rule as `kaeru shell start` (`terminals::tab_of`), with the environment it has, which
-  `SystemTable::environment` reads, since that is where Windows Terminal's `WT_SESSION` is. Git
+  the same rule as `kaeru shell start` (`terminals::tab_of`), with its environment, which
+  `SystemTable::environment` reads, since that is where the terminal's variables are, such as
+  Windows Terminal's `WT_SESSION` or Terminal's `TERM_SESSION_ID`. Windows gives the
+  environment a process has now, and macOS (`KERN_PROCARGS2`) and Linux (`/proc`) the one it
+  started with, which holds the terminal's variables all the same. Each OS gives it only for
+  your own processes, as the tab's shell is, and not for one that runs elevated. Git
   Bash's launcher only waits for the real bash, so it isn't one. A shell that has a note is
   skipped, so running it twice changes nothing more. Git Bash's own window (mintty) can't be
   adopted, because Windows doesn't record which process started its bash.
-- The folder: the one the shell works in, as the OS keeps it. bash keeps it current, but
-  PowerShell keeps its location to itself, so for PowerShell it is the folder the tab started
+- The folder: the one the shell works in, as the OS keeps it. bash, zsh and fish keep it
+  current, but PowerShell keeps its location to itself, so for PowerShell it is the folder the tab started
   in, unless an agent session runs in the tab, whose folder is then a better guess.
 - Claude Code sessions: Claude Code's own list of running sessions, the files in the `sessions`
   folder of its config folder, gives each session's process, id and folder. A session is taken

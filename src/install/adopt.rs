@@ -35,7 +35,9 @@ const CLAUDE_START_MS: u64 = 60_000;
 pub struct Candidate {
     /// The shell and its ancestors, nearest first, with the shell's folder.
     pub lineage: Vec<ProcInfo>,
-    /// The environment the shell has.
+    /// The shell's environment, as the OS keeps it: on Windows the one it
+    /// has now, and on macOS and Linux the one it started with, which holds
+    /// the terminal's variables all the same.
     pub env: Env,
 }
 
@@ -54,13 +56,6 @@ pub struct Found {
 /// Fails when the state folder or the session id can't be read, when
 /// another tab holds the lock, or when a note can't be written.
 pub fn adopt() -> Result<()> {
-    if !cfg!(windows) {
-        println!(
-            "kaeru adopt works on Windows so far. On macOS and Linux, open each tab anew \
-             instead, so that its shell loads kaeru."
-        );
-        return Ok(());
-    }
     let store = Store::open()?;
     let Some(_lock) = store.try_lock()? else {
         bail!("kaeru's list is open in another tab. Try again once you closed it.");
@@ -85,10 +80,6 @@ pub fn adopt() -> Result<()> {
 ///
 /// Fails when it can't ask, or when a note can't be written.
 pub(super) fn offer(list: &mut Checklist) -> Result<()> {
-    // Adopting is built for Windows so far.
-    if !cfg!(windows) {
-        return Ok(());
-    }
     let store = Store::open()?;
     let Some(_lock) = store.try_lock()? else {
         return Ok(());
@@ -281,7 +272,14 @@ fn is_node(name: &str) -> bool {
 
 /// Returns whether a process name is one of the [`SHELLS`].
 fn is_shell(name: &str) -> bool {
-    SHELLS.contains(&shell_name(name).to_ascii_lowercase().as_str())
+    SHELLS.contains(&plain_shell_name(name).to_ascii_lowercase().as_str())
+}
+
+/// Returns a shell's name as notes store it, without the `-` that marks a
+/// login shell where the OS reports the name that the shell was started
+/// with.
+fn plain_shell_name(name: &str) -> String {
+    shell_name(name.trim_start_matches('-'))
 }
 
 /// Returns the notes of the candidates that are the shells of tabs of a
@@ -305,7 +303,7 @@ fn shell_notes(candidates: &[Candidate], session: &str, now_ms: u64) -> Vec<Shel
             };
             Some(ShellNote {
                 process: shell.to_ref()?,
-                shell: shell_name(&shell.name),
+                shell: plain_shell_name(&shell.name),
                 cwd: folder(shell.cwd.as_deref())?,
                 terminal: Some(terminal),
                 session: session.into(),
@@ -562,6 +560,63 @@ mod tests {
                 .as_ref()
                 .map(|terminal| terminal.process.pid),
             Some(10)
+        );
+    }
+
+    #[test]
+    fn the_shell_that_login_started_in_terminal_is_adopted() {
+        // macOS's Terminal starts login, which runs as root and starts the
+        // tab's shell. A zsh started in that shell isn't a tab.
+        let table = FakeTable::new(&[
+            (10, None, "Terminal", Some(1_000)),
+            (15, Some(10), "login", Some(1_500)),
+            (20, Some(15), "zsh", Some(2_000)),
+            (30, Some(20), "zsh", Some(3_000)),
+        ])
+        .with_cwd(20, "/Users/demo/code/api-server")
+        .with_cwd(30, "/Users/demo");
+        let env = Env::from([
+            ("TERM_PROGRAM".to_string(), "Apple_Terminal".to_string()),
+            ("TERM_SESSION_ID".to_string(), "tab-1".to_string()),
+        ]);
+        let candidates: Vec<Candidate> = [20, 30]
+            .iter()
+            .map(|&pid| Candidate {
+                lineage: lineage(&table, pid),
+                env: env.clone(),
+            })
+            .collect();
+        let shells = shell_notes(&candidates, "boot-1", 9_000);
+        assert_eq!(shells.len(), 1);
+        assert_eq!(shells[0].shell, "zsh");
+        assert_eq!(shells[0].cwd, "/Users/demo/code/api-server");
+        let terminal = shells[0].terminal.as_ref().unwrap();
+        assert_eq!(terminal.adapter, "apple-terminal");
+        assert_eq!(terminal.tab_id.as_deref(), Some("tab-1"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_shell_of_gnome_terminal_s_server_is_adopted() {
+        let table = FakeTable::new(&[
+            (10, None, "gnome-terminal-", Some(1_000)),
+            (20, Some(10), "bash", Some(2_000)),
+        ])
+        .with_exe(10, "/usr/libexec/gnome-terminal-server")
+        .with_cwd(20, "/home/demo/code/web-ui");
+        let candidates = [Candidate {
+            lineage: lineage(&table, 20),
+            env: Env::from([("GNOME_TERMINAL_SERVICE".to_string(), ":1.2".to_string())]),
+        }];
+        let shells = shell_notes(&candidates, "boot-1", 9_000);
+        assert_eq!(shells.len(), 1);
+        assert_eq!(shells[0].cwd, "/home/demo/code/web-ui");
+        assert_eq!(
+            shells[0]
+                .terminal
+                .as_ref()
+                .map(|terminal| terminal.adapter.as_str()),
+            Some("gnome-terminal")
         );
     }
 

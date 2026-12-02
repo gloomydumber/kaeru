@@ -186,7 +186,7 @@ GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
    started. Codex's remote control needs that server, so the sessions started this way can't
    use it.
 
-   Last, on Windows, when tabs are already open, it asks whether to track them too. Their
+   Last, when tabs are already open, it asks whether to track them too. Their
    shells started before the line was there, so without this, kaeru can't bring them back
    until you replace them with new tabs. You can also do this later with `kaeru adopt`.
 3. If you use Codex, start it. It asks about the new kaeru hook: trust it, because Codex runs a
@@ -202,7 +202,7 @@ GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
 | `kaeru` | Shows the tabs that are waiting to come back, and reopens the ones you pick. |
 | `kaeru list` | Prints the tabs that kaeru tracks, one line each: the open ones, and the ones waiting to come back. |
 | `kaeru install` | Sets kaeru up, as [Install](#install) describes. |
-| `kaeru adopt` | Tracks the tabs that were open before kaeru was set up, and the Claude Code and Codex sessions in them, without changing the tabs. On Windows so far. |
+| `kaeru adopt` | Tracks the tabs that were open before kaeru was set up, and the Claude Code and Codex sessions in them, without changing the tabs. |
 | `kaeru doctor` | Checks the setup, and says what to fix. |
 | `kaeru options` | Shows the options, and lets you change them. `o` in the list shows them too. |
 | `kaeru resume` | Resumes the agent session that ran in this tab, in a terminal that brought the tab back by itself, such as Warp. |
@@ -251,7 +251,8 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M6 | The list and messages: easier to read and use, on Windows first, then macOS and Linux | planned |
 | M7 | Popular add-ons of each shell and terminal, one at a time, such as Oh My Zsh, Powerlevel10k, Oh My Posh and starship | planned |
 
-`kaeru adopt` works on Windows so far. On macOS and Linux it is planned.
+`kaeru adopt` is tested on Windows. On macOS and Linux it is built on the same process
+information, but not yet tested on a real Mac or Linux desktop (verify).
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a
 tab was running, split panes, and more package managers (winget, which is in review, and Homebrew).

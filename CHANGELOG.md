@@ -10,10 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ### Added
 
-- On Windows, `kaeru adopt` tracks the tabs that were open before kaeru was set up, and the
-  Claude Code and Codex sessions in them, so that they can come back too. `kaeru install` offers
-  it as its last step. kaeru reads these tabs from outside, so it knows less about them; the
-  README says what.
+- `kaeru adopt` tracks the tabs that were open before kaeru was set up, and the Claude Code and
+  Codex sessions in them, so that they can come back too. `kaeru install` offers it as its last
+  step. kaeru reads these tabs from outside, so it knows less about them; the README says what.
+  It is tested on Windows, and not yet on a real Mac or Linux desktop.
 
 ### Fixed
 
