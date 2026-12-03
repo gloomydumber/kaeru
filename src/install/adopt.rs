@@ -29,6 +29,16 @@ const SHELLS: [&str; 5] = ["powershell", "pwsh", "bash", "zsh", "fish"];
 /// one the tab started in.
 const KEEPS_ITS_FOLDER: [&str; 2] = ["powershell", "pwsh"];
 
+/// The values of `TERM_PROGRAM` that the terminals kaeru recognizes by it
+/// set in their tabs.
+const TERM_PROGRAMS: [&str; 5] = [
+    "ghostty",
+    "Apple_Terminal",
+    "iTerm.app",
+    "WarpTerminal",
+    "WezTerm",
+];
+
 /// How long after its process started Claude Code can record a session in
 /// its list of running sessions.
 const CLAUDE_START_MS: u64 = 60_000;
@@ -37,9 +47,9 @@ const CLAUDE_START_MS: u64 = 60_000;
 pub struct Candidate {
     /// The shell and its ancestors, nearest first, with the shell's folder.
     pub lineage: Vec<ProcInfo>,
-    /// The shell's environment, as the OS keeps it: on Windows the one it
-    /// has now, and on macOS and Linux the one it started with, which holds
-    /// the terminal's variables all the same.
+    /// The shell's environment, as the OS gives it to other programs: on
+    /// Windows the one it has now, and on Linux the one it started with,
+    /// which holds the terminal's variables all the same. macOS gives none.
     pub env: Env,
 }
 
@@ -172,39 +182,45 @@ struct Filled {
 impl Filled {
     /// Prints what the ids mean, or nothing when no tab needed one.
     fn report(&self, list: &mut Checklist) {
-        if self.asked == 0 {
-            return;
+        for (outcome, text) in self.lines() {
+            list.line(outcome, "Ghostty", &text);
         }
-        let tabs = |count: usize| {
-            if count == 1 {
-                "1 tab".to_string()
-            } else {
-                format!("{count} tabs")
-            }
-        };
-        if self.got > 0 {
-            list.line(
+    }
+
+    /// Returns the lines that [`Filled::report`] prints.
+    fn lines(&self) -> Vec<(Outcome, String)> {
+        let mut lines = Vec::new();
+        if self.got == 1 {
+            lines.push((
                 Outcome::Added,
-                "Ghostty",
-                &format!(
-                    "{} now have Ghostty's id, so kaeru resumes their agent sessions when \
-                     Ghostty brings them back",
-                    tabs(self.got)
+                "1 tab now has Ghostty's id, so kaeru resumes its agent session when Ghostty                  brings it back"
+                    .to_string(),
+            ));
+        } else if self.got > 1 {
+            lines.push((
+                Outcome::Added,
+                format!(
+                    "{} tabs now have Ghostty's id, so kaeru resumes their agent sessions when                      Ghostty brings them back",
+                    self.got
                 ),
-            );
+            ));
         }
-        let missed = self.asked - self.got;
-        if missed > 0 {
-            list.line(
+        let missed = self.asked.saturating_sub(self.got);
+        if missed == 1 {
+            lines.push((
                 Outcome::Note,
-                "Ghostty",
-                &format!(
-                    "{} didn't say their id. A program in them may have set their title at \
-                     the same moment. Run kaeru adopt again to try once more.",
-                    tabs(missed)
+                "1 tab didn't say its id. A program in it may have set its title at the same                  moment. Run kaeru adopt again to try once more."
+                    .to_string(),
+            ));
+        } else if missed > 1 {
+            lines.push((
+                Outcome::Note,
+                format!(
+                    "{missed} tabs didn't say their id. A program in them may have set their                      title at the same moment. Run kaeru adopt again to try once more."
                 ),
-            );
+            ));
         }
+        lines
     }
 }
 
@@ -420,7 +436,7 @@ fn shell_notes(candidates: &[Candidate], session: &str, now_ms: u64) -> Vec<Shel
                 return None;
             }
             let Some((0, terminal)) =
-                terminals::tab_of(&adapters, &candidate.env, &candidate.lineage)
+                tab_from_outside(&adapters, &candidate.env, &candidate.lineage)
             else {
                 return None;
             };
@@ -435,6 +451,30 @@ fn shell_notes(candidates: &[Candidate], session: &str, now_ms: u64) -> Vec<Shel
             })
         })
         .collect()
+}
+
+/// Returns where the tab is in a lineage, as [`terminals::tab_of`] does,
+/// with the environment that could be read from outside. macOS doesn't give
+/// other programs a process's environment, so without `TERM_PROGRAM` it
+/// tries each terminal's value in turn. Each of those terminals also checks
+/// the processes that start a tab's shell, such as `login` that Ghostty
+/// started, so only the terminal that started the shell matches. The
+/// terminal's other variables, such as a tab id, stay unknown.
+fn tab_from_outside(
+    adapters: &[Box<dyn terminals::TerminalAdapter>],
+    env: &Env,
+    lineage: &[ProcInfo],
+) -> Option<(usize, crate::engine::note::TerminalRef)> {
+    terminals::tab_of(adapters, env, lineage).or_else(|| {
+        if env.contains_key("TERM_PROGRAM") {
+            return None;
+        }
+        TERM_PROGRAMS.iter().find_map(|value| {
+            let mut guessed = env.clone();
+            guessed.insert("TERM_PROGRAM".into(), (*value).into());
+            terminals::tab_of(adapters, &guessed, lineage)
+        })
+    })
 }
 
 /// Returns a folder as kaeru writes it: without a separator at the end,
@@ -718,6 +758,44 @@ mod tests {
         assert_eq!(terminal.tab_id.as_deref(), Some("tab-1"));
     }
 
+    /// Returns the candidates of `pids` in a table where `terminal` started
+    /// login, which started the tab's shell (20), in which a zsh (30) runs,
+    /// with no environment, as macOS gives other programs.
+    fn login_candidates(terminal: &str, pids: &[u32]) -> Vec<Candidate> {
+        let table = FakeTable::new(&[
+            (10, None, terminal, Some(1_000)),
+            (15, Some(10), "login", Some(1_500)),
+            (20, Some(15), "zsh", Some(2_000)),
+            (30, Some(20), "zsh", Some(3_000)),
+        ])
+        .with_cwd(20, "/Users/demo/code/api-server")
+        .with_cwd(30, "/Users/demo");
+        pids.iter()
+            .map(|&pid| Candidate {
+                lineage: lineage(&table, pid),
+                env: Env::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_tab_is_adopted_without_its_environment() {
+        // Only the processes say that Terminal started login, which started
+        // the tab's shell. A zsh started in that shell isn't a tab.
+        let shells = shell_notes(&login_candidates("Terminal", &[20, 30]), "boot-1", 9_000);
+        assert_eq!(shells.len(), 1);
+        assert_eq!(shells[0].process.pid, 20);
+        let terminal = shells[0].terminal.as_ref().unwrap();
+        assert_eq!(terminal.adapter, "apple-terminal");
+        assert_eq!(terminal.tab_id, None);
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            let shells = shell_notes(&login_candidates("ghostty", &[20]), "boot-1", 9_000);
+            assert_eq!(shells[0].terminal.as_ref().unwrap().adapter, "ghostty");
+        }
+        // A shell that a program outside any terminal started isn't a tab.
+        assert!(shell_notes(&login_candidates("launchd", &[20]), "boot-1", 9_000).is_empty());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_shell_of_gnome_terminal_s_server_is_adopted() {
@@ -839,6 +917,18 @@ mod tests {
         assert_eq!(updated.cwd, shell.cwd);
         // A tab that has its id keeps it.
         assert!(with_tab_id(&updated, "other".into()).is_none());
+    }
+
+    #[test]
+    fn the_ghostty_line_counts_tabs_in_plain_words() {
+        let one = Filled { asked: 2, got: 1 }.lines();
+        assert_eq!(one[0].0, Outcome::Added);
+        assert!(one[0].1.starts_with("1 tab now has Ghostty's id"));
+        assert!(one[1].1.starts_with("1 tab didn't say its id"));
+        let more = Filled { asked: 3, got: 3 }.lines();
+        assert_eq!(more.len(), 1);
+        assert!(more[0].1.starts_with("3 tabs now have"));
+        assert!(Filled::default().lines().is_empty());
     }
 
     #[test]

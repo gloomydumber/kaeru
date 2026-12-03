@@ -8,6 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS, `kaeru adopt` now finds the open tabs of Ghostty, Terminal, iTerm2 and Warp. macOS
+  doesn't give other programs a shell's environment, so it found none before, and now it
+  recognizes a tab by the processes that started its shell.
+- `kaeru adopt` says "1 tab now has Ghostty's id" for one tab, instead of "1 tab now have".
+
 ## [0.1.10] - 2026-12-03
 
 ### Added

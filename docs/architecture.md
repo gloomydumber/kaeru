@@ -777,10 +777,14 @@ Linux).
 - The tabs: every running PowerShell, bash, zsh or fish whose lineage makes it a tab's shell, by
   the same rule as `kaeru shell start` (`terminals::tab_of`), with its environment, which
   `SystemTable::environment` reads, since that is where the terminal's variables are, such as
-  Windows Terminal's `WT_SESSION` or Terminal's `TERM_SESSION_ID`. Windows gives the
-  environment a process has now, and macOS (`KERN_PROCARGS2`) and Linux (`/proc`) the one it
-  started with, which holds the terminal's variables all the same. Each OS gives it only for
-  your own processes, as the tab's shell is, and not for one that runs elevated. Git
+  Windows Terminal's `WT_SESSION`. Windows gives the environment a process has now, and Linux
+  (`/proc`) the one it started with, which holds the terminal's variables all the same, each
+  only for your own processes, as the tab's shell is, and not for one that runs elevated. macOS
+  gives other programs no environment at all, not even of your own processes, so there
+  `adopt::tab_from_outside` tries each terminal's `TERM_PROGRAM` in turn, and the terminal
+  whose processes started the shell, such as Ghostty's `login`, matches. An adopted tab on macOS
+  therefore has no id from the environment, such as Terminal's `TERM_SESSION_ID` or Warp's
+  `WARP_TERMINAL_SESSION_UUID`, and only Ghostty's tabs get one, from Ghostty itself. Git
   Bash's launcher only waits for the real bash, so it isn't one. A shell that has a note is
   skipped, so running it twice changes nothing more. Git Bash's own window (mintty) can't be
   adopted, because Windows doesn't record which process started its bash.

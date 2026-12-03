@@ -214,8 +214,10 @@ outside. It updates the tab's folder whenever kaeru runs, such as when you open 
 folder you went to after that is missed. Windows PowerShell and PowerShell 7 don't tell other
 programs when you change folders, so a PowerShell tab comes back in the folder it started in, or
 in the folder of the agent session that ran in it. kaeru finds a Codex session's tab from when
-and where the session started, so it skips a session when two Codex windows could show it.
-`kaeru list` and the list mark adopted tabs. A new tab that replaces one is tracked fully.
+and where the session started, so it skips a session when two Codex windows could show it. On
+macOS, an adopted tab of Terminal, iTerm2 or Warp has no tab id, so after a crash it can come
+back twice, once from the terminal and once from the list, and Warp's tab doesn't resume its
+session by itself. `kaeru list` and the list mark adopted tabs. A new tab that replaces one is tracked fully.
 
 `kaeru --help` lists them too. The line in your profile and the agents' hooks run three more
 commands for you, so you never need to type them: `kaeru init`, `kaeru shell start` and
