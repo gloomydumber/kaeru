@@ -90,10 +90,21 @@ pub fn doctor() -> Result<ExitCode> {
         }
     }
     if report.problems == 0 {
-        println!("\nNo problems found.");
+        report.finish(Outcome::Ok, "No problems found.");
         Ok(ExitCode::SUCCESS)
     } else {
+        report.finish(Outcome::Problem, &problems_text(report.problems));
         Ok(ExitCode::FAILURE)
+    }
+}
+
+/// Returns the line that ends `kaeru doctor` when it found `problems`
+/// problems.
+fn problems_text(problems: usize) -> String {
+    if problems == 1 {
+        "1 problem found. Its line above says how to fix it.".into()
+    } else {
+        format!("{problems} problems found. Their lines above say how to fix them.")
     }
 }
 

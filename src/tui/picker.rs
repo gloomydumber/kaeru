@@ -10,9 +10,10 @@ use anyhow::Result;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, BorderType, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
 use crate::engine::config::Config;
@@ -63,14 +64,14 @@ const OPTIONS: [&str; 5] = [
 ];
 
 /// How wide the start of a tab's line is: the cursor and the checkbox.
-const CHECK_WIDTH: usize = 7;
+pub(super) const CHECK_WIDTH: usize = 7;
 
 /// What starts the line that the cursor is on, so that the cursor shows even
 /// where the terminal's reversed colors are hard to see.
-const CURSOR: &str = " > ";
+pub(super) const CURSOR: &str = " > ";
 
 /// What starts the other lines, as wide as [`CURSOR`].
-const NO_CURSOR: &str = "   ";
+pub(super) const NO_CURSOR: &str = "   ";
 
 /// The picker's state.
 #[derive(Debug, Clone)]
@@ -233,7 +234,12 @@ impl Picker {
             Line::default(),
         ];
         let fit = (self.width > CHECK_WIDTH).then(|| self.width - CHECK_WIDTH);
-        let texts = columns(&self.entries, fit);
+        let mut texts = table(&self.entries, fit);
+        let header = texts.remove(0);
+        lines.push(Line::styled(
+            format!("{}{header}", " ".repeat(CHECK_WIDTH)),
+            self.paint(Color::DarkGray).add_modifier(Modifier::BOLD),
+        ));
         for (title, agent) in [("Agent sessions", true), ("Shells", false)] {
             let count = self
                 .entries
@@ -392,6 +398,20 @@ const GAP: &str = "   ";
 /// When the lines would be wider than `fit`, folders are shortened from the
 /// left, since their ends say the most, and then names from the right.
 pub fn columns(entries: &[Entry], fit: Option<usize>) -> Vec<String> {
+    laid_out(entries, fit, false)
+}
+
+/// The names of the columns, by their place in [`cells`].
+const HEADERS: [&str; 5] = ["Name", "Session", "Last used", "Folder", "Terminal"];
+
+/// Returns the tabs as [`columns`] does, after a first line that names the
+/// columns that show, as the head of a table.
+pub fn table(entries: &[Entry], fit: Option<usize>) -> Vec<String> {
+    laid_out(entries, fit, true)
+}
+
+/// Returns the lines of [`columns`], and of [`table`] when `header` is set.
+fn laid_out(entries: &[Entry], fit: Option<usize>, header: bool) -> Vec<String> {
     let mut widths = [0; 5];
     for entry in entries {
         for (width, cell) in widths.iter_mut().zip(cells(entry)) {
@@ -400,6 +420,13 @@ pub fn columns(entries: &[Entry], fit: Option<usize>) -> Vec<String> {
     }
     if one_terminal(entries).is_some() {
         widths[TERMINAL] = 0;
+    }
+    if header {
+        for (width, name) in widths.iter_mut().zip(HEADERS) {
+            if *width > 0 {
+                *width = (*width).max(name.width());
+            }
+        }
     }
     if let Some(fit) = fit {
         let shown = widths.iter().filter(|width| **width > 0).count();
@@ -411,10 +438,11 @@ pub fn columns(entries: &[Entry], fit: Option<usize>) -> Vec<String> {
             over -= cut;
         }
     }
-    entries
-        .iter()
-        .map(|entry| {
-            let shown: Vec<String> = cells(entry)
+    let head = header.then_some(HEADERS);
+    head.into_iter()
+        .chain(entries.iter().map(cells))
+        .map(|cells| {
+            let shown: Vec<String> = cells
                 .into_iter()
                 .zip(widths)
                 .enumerate()
@@ -502,12 +530,29 @@ where
     B::Error: Send + Sync + 'static,
 {
     loop {
-        picker.width = usize::from(terminal.size()?.width);
+        let size = terminal.size()?;
+        let mut area = Rect::new(0, 0, size.width, size.height);
+        let framed = framed(area);
+        if framed {
+            // The frame is as wide as the screen, and as tall as the list
+            // needs, so that a short list doesn't sit in a tall empty box.
+            picker.width = usize::from(area.width.saturating_sub(2));
+            let needed = u16::try_from(picker.lines().len() + 2).unwrap_or(u16::MAX);
+            area.height = area.height.min(needed);
+        }
+        let inner = if framed {
+            frame_block(picker.color).inner(area)
+        } else {
+            area
+        };
+        picker.width = usize::from(inner.width);
         let lines = picker.lines();
         terminal.draw(|frame| {
-            let area = frame.area();
-            let scroll = scroll_for(&lines, area.height);
-            frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), area);
+            if framed {
+                frame.render_widget(frame_block(picker.color), area);
+            }
+            let scroll = scroll_for(&lines, inner.height);
+            frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
         })?;
         if let Event::Key(key) = read()?
             && key.kind == KeyEventKind::Press
@@ -518,6 +563,25 @@ where
     }
 }
 
+/// Returns whether the picker draws a frame around itself on a screen this
+/// big: not on a small one, which needs every column and line for the tabs.
+pub(super) fn framed(area: Rect) -> bool {
+    area.width >= 40 && area.height >= 10
+}
+
+/// Returns the frame around the picker: a line with rounded corners, dimmed
+/// when colors are on.
+pub(super) fn frame_block(color: bool) -> Block<'static> {
+    let style = if color {
+        Style::new().fg(Color::DarkGray)
+    } else {
+        Style::new()
+    };
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(style)
+}
+
 /// How many lines below the cursor's line stay in view, so that the last
 /// tab shows with the lines below it.
 const LINES_BELOW_CURSOR: usize = 3;
@@ -525,7 +589,7 @@ const LINES_BELOW_CURSOR: usize = 3;
 /// Returns how many lines to scroll the picker by, so that the line the
 /// cursor is on, which is the reversed one, and a little below it fit on a
 /// screen `height` lines tall. A list that fits doesn't scroll.
-fn scroll_for(lines: &[Line], height: u16) -> u16 {
+pub(super) fn scroll_for(lines: &[Line], height: u16) -> u16 {
     let height = usize::from(height);
     if lines.len() <= height || height == 0 {
         return 0;
@@ -766,7 +830,7 @@ mod tests {
 
     #[test]
     fn the_picker_shows_and_reads_key_presses_until_one_chooses() {
-        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(80, 15)).unwrap();
         let mut picker = picker();
         let release =
             KeyEvent::new_with_kind(KeyCode::Up, KeyModifiers::NONE, KeyEventKind::Release);
@@ -792,6 +856,35 @@ mod tests {
             .map(Cell::symbol)
             .collect();
         assert!(shown.contains("3 tabs of Windows Terminal"));
+        // A frame with rounded corners goes around the list.
+        assert!(shown.starts_with('╭'));
+        assert!(shown.contains('╯'));
+    }
+
+    #[test]
+    fn a_small_screen_has_no_frame() {
+        assert!(framed(Rect::new(0, 0, 80, 24)));
+        assert!(!framed(Rect::new(0, 0, 30, 24)));
+        assert!(!framed(Rect::new(0, 0, 80, 8)));
+    }
+
+    #[test]
+    fn the_table_names_the_columns_that_show() {
+        let entries = vec![entry("web-ui", false), entry("api", true)];
+        let lines = table(&entries, None);
+        assert_eq!(lines.len(), 3);
+        // Every tab ran in one terminal, so that column isn't named.
+        assert!(lines[0].starts_with("Name"));
+        assert!(lines[0].contains("Session"));
+        assert!(lines[0].ends_with("Folder"));
+        let folder = lines[0].find("Folder").unwrap();
+        assert_eq!(lines[1].find(&entries[0].folder), Some(folder));
+        let text: Vec<String> = picker()
+            .tab_lines()
+            .iter()
+            .map(|line| line.to_string())
+            .collect();
+        assert!(text[2].trim_start().starts_with("Name"));
     }
 
     #[test]

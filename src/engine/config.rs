@@ -8,7 +8,7 @@ use crate::engine::rules::SingleWindowClose;
 
 /// The user's options. A missing option has its default value, so that a
 /// config file from an older version keeps working.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Config {
     /// Whether tabs that ran an agent session are offered, to come back with
@@ -25,6 +25,11 @@ pub struct Config {
     /// that its sessions run in their tab and kaeru knows exactly which tab
     /// each one is in. `kaeru install` asks about it.
     pub codex_no_daemon: bool,
+    /// The folders whose tabs kaeru doesn't remember, as `~/.ssh`: a tab
+    /// last in one of them, or in a folder inside one, isn't offered once it
+    /// is gone, and its agent session isn't resumed. `~` stands for the home
+    /// folder.
+    pub never_remember: Vec<String>,
 }
 
 impl Default for Config {
@@ -35,6 +40,7 @@ impl Default for Config {
             ask_on_start: true,
             single_window_close: SingleWindowClose::Forget,
             codex_no_daemon: false,
+            never_remember: vec!["~/.ssh".into()],
         }
     }
 }
@@ -66,6 +72,7 @@ mod tests {
         let text = toml::to_string(&config).unwrap();
         assert!(text.contains("single-window-close = \"offer\""));
         assert!(text.contains("codex-no-daemon = true"));
+        assert!(text.contains("never-remember = [\"~/.ssh\"]"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }
 }

@@ -167,6 +167,7 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             adopted_ms: None,
+            not_remembered: false,
         });
         let seen = Seen {
             cwd: format!(r"C:\Users\demo\code\tab-{pid}"),

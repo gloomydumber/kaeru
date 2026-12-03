@@ -3,6 +3,7 @@
 //! `kaeru install` starts with, which grows from a tadpole.
 
 mod frog;
+mod manage;
 mod picker;
 
 use std::io::{self, IsTerminal, Write};
@@ -19,6 +20,7 @@ use ratatui::crossterm::{cursor, queue, terminal};
 
 use crate::agents::Agent;
 use crate::engine::note::{Note, ShellNote, TerminalRef};
+use crate::engine::remember;
 use crate::engine::rules::Liveness;
 use crate::engine::rules::TabState;
 use crate::engine::tabs::{self, Seen, Tab};
@@ -27,6 +29,7 @@ use crate::procs::{self, system::SystemTable};
 use crate::shells::{self, Shell};
 use crate::store::{self, Store, StoredNote};
 use crate::terminals::{self, Env, TabToOpen};
+use manage::{Action, Manager, Remember, Row, Section};
 use picker::{Choice, Entry, Picker};
 
 /// The exit code with which `kaeru` tells the shell snippet to close its tab:
@@ -74,7 +77,7 @@ pub fn pick() -> Result<ExitCode> {
     }
     let session = os::session_id()?;
     crate::install::adopt::refresh(&store, &mut table);
-    let reviewed = store::review(&store, &table, &session, config.single_window_close);
+    let reviewed = store::review(&store, &table, &session, &config);
     let waiting: Vec<StoredNote> = reviewed
         .iter()
         .filter(|one| one.state == TabState::Waiting)
@@ -117,7 +120,7 @@ pub fn pick() -> Result<ExitCode> {
         println!("kaeru's list is already open in another tab. Choose there, or close it first.");
         return Ok(ExitCode::SUCCESS);
     };
-    let mut picker = Picker::new(entries, config);
+    let mut picker = Picker::new(entries, config.clone());
     picker.color = colors_wanted();
     let choice = picker::run(&mut picker)?;
     if picker.config != config {
@@ -366,78 +369,174 @@ fn entry(tab: &Tab) -> Entry {
     }
 }
 
-/// Prints the tabs that kaeru tracks, one line each, for `kaeru list`: the
-/// open ones, the ones waiting to come back, which are the tabs that `kaeru`
-/// offers, and the ones whose terminal brought them back by itself, where
+/// Shows the tabs that kaeru tracks, for `kaeru list`: the open ones, the
+/// ones waiting to come back, which are the tabs that `kaeru` offers, and
+/// the ones whose terminal brought them back by itself, where
 /// `kaeru resume` continues their sessions. Like every run, it first deletes
-/// the notes of closed tabs. The lines fit the terminal's width.
+/// the notes of closed tabs. In a terminal, it shows them on a screen where
+/// you turn remembering on or off for an open tab and forget a gone one,
+/// and prints the list as it is when you leave. Otherwise, or while another
+/// tab holds kaeru's list, it only prints the list. The lines fit the
+/// terminal's width.
 ///
 /// # Errors
 ///
-/// Fails when the state folder or the session id can't be read.
+/// Fails when the state folder or the session id can't be read, or the
+/// screen can't be drawn.
 pub fn list() -> Result<()> {
     let store = Store::open()?;
+    let mut rows = listed(&store)?;
+    if rows.is_empty() {
+        println!("No tabs are tracked yet.");
+        return Ok(());
+    }
+    if can_draw() {
+        // Held while the screen shows, so that the picker doesn't reopen or
+        // forget tabs that this screen changes at the same moment.
+        match store.try_lock()? {
+            Some(_lock) => {
+                let mut manager = Manager::new(rows, colors_wanted());
+                manage::run(&mut manager, |action, row| apply(&store, action, row))?;
+                rows = listed(&store)?;
+            }
+            None => {
+                println!("kaeru's list is open in another tab, so this one only shows the tabs.")
+            }
+        }
+    }
+    print_rows(&rows);
+    Ok(())
+}
+
+/// Returns the tabs that kaeru tracks, as the rows of `kaeru list`, open
+/// ones first, after deleting the notes of closed tabs.
+fn listed(store: &Store) -> Result<Vec<Row>> {
     let config = store.config();
     let mut table = SystemTable::snapshot();
     let session = os::session_id()?;
-    crate::install::adopt::refresh(&store, &mut table);
-    let reviewed = store::review(&store, &table, &session, config.single_window_close);
+    crate::install::adopt::refresh(store, &mut table);
+    let reviewed = store::review(store, &table, &session, &config);
+    let home = dirs::home_dir().map(|home| home.display().to_string());
+    let mut rows = Vec::new();
     // A waiting tab is either offered, or left to its terminal, which brings
     // it back by itself, as the picker decides.
-    let notes_in = |state: TabState, left: bool| -> Vec<(Note, Seen)> {
-        reviewed
+    for (section, state, left) in [
+        (Section::Open, TabState::Open, false),
+        (Section::Waiting, TabState::Waiting, false),
+        (Section::Left, TabState::Waiting, true),
+    ] {
+        let stored: Vec<&StoredNote> = reviewed
             .iter()
-            .filter(|reviewed| reviewed.state == state)
+            .filter(|one| one.state == state)
             .filter(|one| {
                 state != TabState::Waiting
                     || shells::left_to_its_terminal(&one.stored.note, &reviewed) == left
             })
-            .map(|reviewed| {
-                (
-                    reviewed.stored.note.clone(),
-                    store::last_seen(&reviewed.stored),
-                )
-            })
-            .collect()
-    };
-    let open = tabs::group(&notes_in(TabState::Open, false));
-    let waiting = tabs::to_offer(&notes_in(TabState::Waiting, false), &config);
-    let left = tabs::group(&notes_in(TabState::Waiting, true));
-    if open.is_empty() && waiting.is_empty() && left.is_empty() {
-        println!("No tabs are tracked yet.");
-        return Ok(());
+            .map(|one| &one.stored)
+            .collect();
+        let notes: Vec<(Note, Seen)> = stored
+            .iter()
+            .map(|one| (one.note.clone(), store::last_seen(one)))
+            .collect();
+        let tabs = if section == Section::Waiting {
+            tabs::to_offer(&notes, &config)
+        } else {
+            tabs::group(&notes)
+        };
+        for tab in &tabs {
+            let shell = tab
+                .notes
+                .iter()
+                .find(|&&index| matches!(stored[index].note, Note::Shell(_)))
+                .map(|&index| stored[index]);
+            let remember = match shell.map(|one| &one.note) {
+                Some(Note::Shell(note)) if note.not_remembered => Remember::Off,
+                _ if remember::in_folders(&tab.cwd, &config.never_remember, home.as_deref()) => {
+                    Remember::Folder
+                }
+                _ => Remember::On,
+            };
+            rows.push(Row {
+                entry: entry(tab),
+                section,
+                paths: tab
+                    .notes
+                    .iter()
+                    .map(|&index| stored[index].path.clone())
+                    .collect(),
+                shell: shell.map(|one| one.path.clone()),
+                remember,
+            });
+        }
     }
-    // One set of columns for all the lists, so that they line up.
-    let entries: Vec<Entry> = open
-        .iter()
-        .chain(&waiting)
-        .chain(&left)
-        .map(entry)
-        .collect();
+    Ok(rows)
+}
+
+/// Makes a change that you asked for on the screen of `kaeru list`: turns
+/// remembering on or off in a tab's shell note, or deletes a gone tab's
+/// notes.
+///
+/// # Errors
+///
+/// Fails when a note can't be read or written.
+fn apply(store: &Store, action: Action, row: &Row) -> Result<()> {
+    match action {
+        Action::Toggle(_) => {
+            let path = row
+                .shell
+                .as_ref()
+                .context("kaeru doesn't track this tab's shell")?;
+            let Note::Shell(mut shell) = store.read(path).context("can't read the tab's note")?
+            else {
+                anyhow::bail!("the tab's note isn't a shell's");
+            };
+            shell.not_remembered = !shell.not_remembered;
+            store.save(&Note::Shell(shell))?;
+        }
+        Action::Forget(_) => {
+            for path in &row.paths {
+                if let Ok(note) = store.read(path) {
+                    store.remove(&StoredNote {
+                        path: path.clone(),
+                        note,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Prints the rows of `kaeru list`, one line each, under the title of their
+/// part of the list. An open tab that kaeru doesn't remember says so.
+fn print_rows(rows: &[Row]) {
+    // One set of columns for all the parts, so that they line up.
+    let entries: Vec<Entry> = rows.iter().map(|row| row.entry.clone()).collect();
     let fit = io::stdout()
         .is_terminal()
         .then(|| terminal::size().ok())
         .flatten()
         .map(|(columns, _)| usize::from(columns).saturating_sub(2));
     let lines = picker::columns(&entries, fit);
-    let (open_lines, rest) = lines.split_at(open.len());
-    let (waiting_lines, left_lines) = rest.split_at(waiting.len());
-    for (title, lines) in [
-        ("Open", open_lines),
-        ("Waiting to come back", waiting_lines),
-        (
-            "Brought back by their terminal (run kaeru resume in the tab)",
-            left_lines,
-        ),
-    ] {
-        if !lines.is_empty() {
-            println!("{title}:");
-            for line in lines {
-                println!("  {line}");
-            }
+    for section in [Section::Open, Section::Waiting, Section::Left] {
+        let mut in_it = rows
+            .iter()
+            .zip(&lines)
+            .filter(|(row, _)| row.section == section)
+            .peekable();
+        if in_it.peek().is_none() {
+            continue;
+        }
+        println!("{}:", manage::section_title(section));
+        for (row, line) in in_it {
+            let off = match row.remember {
+                Remember::On => "",
+                Remember::Off => "   (not remembered)",
+                Remember::Folder => "   (not remembered: never-remember folder)",
+            };
+            println!("  {line}{off}");
         }
     }
-    Ok(())
 }
 
 /// kaeru's frog, line by line, with the text to its right: kaeru's name and
@@ -703,7 +802,7 @@ pub fn resume(shell: Option<Shell>) -> Result<ExitCode> {
         say("This isn't a tab that its terminal restored, so no session waits in it.".into());
         return Ok(ExitCode::SUCCESS);
     };
-    let reviewed = store::review(&store, &table, &session, config.single_window_close);
+    let reviewed = store::review(&store, &table, &session, &config);
     // The session ran in this tab in the terminal's run before: the same tab
     // id, from a terminal process that is gone. It waits, or it still runs
     // without a window, because that terminal ended without ending it.
@@ -824,7 +923,7 @@ pub fn options() -> Result<()> {
         }
         return Ok(());
     }
-    let mut picker = Picker::options(config);
+    let mut picker = Picker::options(config.clone());
     picker.color = colors_wanted();
     picker::run(&mut picker)?;
     if picker.config == config {

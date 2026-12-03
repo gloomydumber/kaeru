@@ -12,7 +12,8 @@ use anyhow::{Context, Result};
 
 use crate::engine::config::Config;
 use crate::engine::note::Note;
-use crate::engine::rules::{self, Facts, SingleWindowClose, TabState, TerminalShape};
+use crate::engine::remember;
+use crate::engine::rules::{self, Facts, TabState, TerminalShape};
 use crate::engine::tabs::Seen;
 use crate::procs::{self, ProcessTable};
 
@@ -351,13 +352,17 @@ pub fn last_seen(stored: &StoredNote) -> Seen {
 }
 
 /// Returns what every note means now, and deletes the notes of closed tabs,
-/// as docs/architecture.md describes under Housekeeping.
+/// as docs/architecture.md describes under Housekeeping. It also deletes the
+/// notes of gone tabs that kaeru doesn't remember, as [`remember`] decides
+/// with the `never-remember` folders of `config`, so that they are neither
+/// offered nor resumed.
 pub fn review(
     store: &Store,
     table: &dyn ProcessTable,
     session: &str,
-    single_window_close: SingleWindowClose,
+    config: &Config,
 ) -> Vec<Reviewed> {
+    let single_window_close = config.single_window_close;
     let mut kept = Vec::new();
     for stored in store.notes() {
         let terminal = stored.note.terminal();
@@ -375,7 +380,28 @@ pub fn review(
             kept.push(Reviewed { stored, state });
         }
     }
-    kept
+    if !kept.iter().any(|one| one.state == TabState::Waiting) {
+        return kept;
+    }
+    let folders: Vec<String> = kept.iter().map(|one| last_seen(&one.stored).cwd).collect();
+    let notes: Vec<(&Note, &str)> = kept
+        .iter()
+        .zip(&folders)
+        .map(|(one, cwd)| (&one.stored.note, cwd.as_str()))
+        .collect();
+    let home = dirs::home_dir().map(|home| home.display().to_string());
+    let off = remember::not_remembered(&notes, &config.never_remember, home.as_deref());
+    kept.into_iter()
+        .zip(off)
+        .filter_map(|(one, off)| {
+            if off && one.state == TabState::Waiting {
+                store.remove(&one.stored);
+                None
+            } else {
+                Some(one)
+            }
+        })
+        .collect()
 }
 
 /// Reads one note file.
@@ -506,6 +532,7 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             adopted_ms: None,
+            not_remembered: false,
         })
     }
 
@@ -589,7 +616,7 @@ mod tests {
             (10, Some(1), "powershell.exe", Some(1_000)),
             (1, None, "WindowsTerminal.exe", Some(500)),
         ]);
-        let reviewed = review(&store, &table, "win-1", SingleWindowClose::Forget);
+        let reviewed = review(&store, &table, "win-1", &Config::default());
         let states: Vec<(&Path, TabState)> = reviewed
             .iter()
             .map(|reviewed| (reviewed.stored.path.as_path(), reviewed.state))
@@ -602,6 +629,45 @@ mod tests {
             ]
         );
         assert!(!closed.exists());
+    }
+
+    #[test]
+    fn review_forgets_gone_tabs_that_kaeru_doesnt_remember() {
+        let (_dir, store) = temp_store();
+        let not_remembered = |note: Note| match note {
+            Note::Shell(shell) => Note::Shell(ShellNote {
+                not_remembered: true,
+                ..shell
+            }),
+            Note::Agent(_) => note,
+        };
+        // An open tab keeps its note, and a gone one loses it.
+        let open = store
+            .save(&not_remembered(shell(10, 1_000, Some((1, 500)))))
+            .unwrap();
+        let gone = store
+            .save(&not_remembered(shell(20, 2_000, Some((2, 600)))))
+            .unwrap();
+        let remembered = store.save(&shell(30, 3_000, Some((2, 600)))).unwrap();
+        let table = FakeTable::new(&[
+            (10, Some(1), "powershell.exe", Some(1_000)),
+            (1, None, "WindowsTerminal.exe", Some(500)),
+        ]);
+        let reviewed = review(&store, &table, "win-1", &Config::default());
+        let kept: Vec<&Path> = reviewed
+            .iter()
+            .map(|reviewed| reviewed.stored.path.as_path())
+            .collect();
+        assert_eq!(kept, [open.as_path(), remembered.as_path()]);
+        assert!(!gone.exists());
+        // A gone tab in a folder of never-remember is forgotten too.
+        let config = Config {
+            never_remember: vec![r"C:\Users\demo\code".into()],
+            ..Config::default()
+        };
+        let reviewed = review(&store, &table, "win-1", &config);
+        assert_eq!(reviewed.len(), 1);
+        assert!(!remembered.exists());
     }
 
     #[test]

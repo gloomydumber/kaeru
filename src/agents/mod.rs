@@ -263,7 +263,7 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
         }
     }
     crate::install::adopt::refresh(store, &mut table);
-    store::review(store, &table, &session, store.config().single_window_close);
+    store::review(store, &table, &session, &store.config());
     Ok(())
 }
 
@@ -583,6 +583,7 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             adopted_ms: None,
+            not_remembered: false,
         };
         let shells = [shell(70, 7_000), shell(20, 2_000)];
         let found = tab_shell(&windows[0].1, &shells).unwrap();
@@ -692,6 +693,7 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             adopted_ms: None,
+            not_remembered: false,
         };
         let chain = lineage(&table, 30);
         let note = agent_note(

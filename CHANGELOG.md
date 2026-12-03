@@ -8,6 +8,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- `kaeru list` in a terminal shows a screen where Space turns remembering off or on for an open
+  tab, and `x` forgets a tab that waits to come back. A tab that kaeru doesn't remember isn't
+  offered once it is gone, and its agent session isn't resumed. When you leave, it prints the
+  list, which marks the open tabs that kaeru doesn't remember.
+- The `never-remember` option lists folders whose tabs kaeru never brings back, nor their agent
+  sessions. It starts with `~/.ssh`.
+- `kaeru install` lists the changes it would make and asks once whether to make them all.
+  Answer `e` to decide on each one, as before.
+- The `kaeru` list shows the tabs as a table, with a row that names the columns, inside a frame.
+- `kaeru adopt` says when it asks Ghostty for the ids of tabs, which takes a moment for each.
+- `kaeru doctor` and `kaeru install` print the names of the parts in bold, and their last line in
+  color. `kaeru doctor` says how many problems it found.
+
+### Fixed
+
+- `kaeru adopt`'s lines about Ghostty's ids no longer have a gap of spaces in the middle.
+
 ## [0.1.11] - 2026-12-03
 
 ### Added

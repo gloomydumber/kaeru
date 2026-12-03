@@ -49,8 +49,8 @@ The command line, built with clap. Each command calls into the modules below.
 
 ### `src/engine/`
 
-Notes (`note.rs`), the rule (`rules.rs`), the grouping of notes into tabs (`tabs.rs`) and the
-user's options (`config.rs`). A `Note` is either a `ShellNote` or an `AgentNote`. This
+Notes (`note.rs`), the rule (`rules.rs`), the grouping of notes into tabs (`tabs.rs`), which
+tabs kaeru doesn't remember (`remember.rs`) and the user's options (`config.rs`). A `Note` is either a `ShellNote` or an `AgentNote`. This
 is where kaeru makes its decisions, and it never calls the OS, so that every decision can be
 tested with made-up input.
 
@@ -104,7 +104,8 @@ session that Codex's shared server runs.
 ### `src/tui/`
 
 The picker and its options screen (`picker.rs`), reopening the tabs that the user picks, what
-`kaeru list` prints, and the frog that `kaeru install` starts with. The frog grows from a
+`kaeru list` prints, the screen where `kaeru list` changes what kaeru remembers (`manage.rs`),
+and the frog that `kaeru install` starts with. The frog grows from a
 tadpole (`frog.rs`): each frame is drawn at 20 frames a second from a small scene of lit, rounded
 shapes, not from stored pictures, with Braille characters, which have two by four dots each, so
 that edges are finer than whole characters. It plays only where it can look right: in a
@@ -682,7 +683,10 @@ In the picker, Space checks or unchecks the tab under the cursor, and Enter fini
 the cursor is, as in most checkbox lists. Every tab starts checked, so that Enter alone brings
 every tab back, and a stray key never forgets a tab: a tab is forgotten only after Space
 unchecked it. Enter reopens the checked tabs and forgets the others, and a line above the keys
-says first how many of each. The tabs' lines are fitted to the window: the terminal is named in
+says first how many of each. The tabs show as a table, with a dimmed row that names the columns,
+inside a frame with rounded corners that is as tall as the list needs. A screen narrower than 40
+columns or shorter than 10 lines gets no frame, so that the tabs keep that room. The tabs' lines
+are fitted to the window: the terminal is named in
 the heading instead of on each line when every tab ran in it, and long folders are shortened
 from the left, since their ends say the most.
 kaeru first deletes the notes of the tabs that weren't chosen. It deletes each chosen tab's
@@ -727,7 +731,10 @@ because those tabs would never come back. The same file holds `codex-no-daemon`,
 ## Setting up
 
 `kaeru install` changes files that aren't kaeru's, so it shows each change and asks first, and
-`kaeru uninstall` takes out exactly what it added.
+`kaeru uninstall` takes out exactly what it added. When there are two changes or more, it lists
+them all and asks once (`install::approve`): Enter makes them all, `n` none, and `e` asks about
+each, as with a single change. The question about Codex's `--no-daemon`, and the one about
+adopting open tabs, are choices rather than setup, so they are always asked on their own.
 
 - PowerShell profiles: the current user's console profile of Windows PowerShell, and of
   PowerShell 7 when `pwsh.exe` is on the PATH. Both are in the Documents folder that Windows
@@ -761,9 +768,10 @@ the shell, which have the same command line as the shell (`procs::without_forks`
 reopens its own tabs, because those tabs would come back twice. It exits with 1 when something
 needs fixing. It prints the same checklist as `kaeru install`: each line starts with a label,
 `ok` in green, `problem` in red, and `note` in yellow for what needs no fixing, then the part's
-name in a column, and then what it found, wrapped under its start when it is longer than the
+name in bold in a column, and then what it found, wrapped under its start when it is longer than the
 terminal is wide. As in the picker, the labels have no color when `NO_COLOR` is set or the
-output isn't a terminal. The note that Codex runs its hook only once you trust it shows until
+output isn't a terminal. The last line, in the color of the outcome, says whether there are
+problems, and how many. The note that Codex runs its hook only once you trust it shows until
 Codex's `config.toml` records that you did, under `[hooks.state]`, by the hook's file and place
 (verify: Codex doesn't document that format).
 
@@ -831,6 +839,27 @@ when it starts. So an adopted tab is tracked fully only once you replace it with
 kaeru deletes the notes of closed tabs whenever it runs: when a tab opens, when an agent session
 starts, and on `kaeru list`. So a tab that you closed right before the whole terminal, with
 nothing started in between, can be offered once.
+
+## Remembering
+
+kaeru remembers every tab at first. A tab isn't remembered when you turned that off for it in
+`kaeru list`, which sets `not_remembered` in its shell note, or when the folder it was last in
+is one of the `never-remember` folders of the options, or inside one. An agent session isn't
+remembered when its tab isn't, or when its own folder is in one of those folders. The rule is
+`remember::not_remembered`, and `store::review` applies it: once a tab that isn't remembered is
+gone, its notes are deleted, together with those of the closed tabs, so that it is neither
+offered nor resumed, in any terminal. While the tab is open, its note stays, so that
+`kaeru adopt` doesn't take it on again and `kaeru list` can show it and turn remembering back
+on. The flag belongs to the tab's shell: a terminal that brings the tab back by itself starts a
+new shell, which kaeru remembers again. The folders are checked when the tab is gone, so a tab
+that left a listed folder before is remembered.
+
+`kaeru list` shows its screen (`tui::manage`) only where it can draw, and while it holds the
+lock, so that the picker doesn't reopen a tab that the screen forgets at the same moment.
+Otherwise, it only prints the list. Space writes the flag into the tab's shell note at once, and
+`x` deletes a gone tab's notes at once, so leaving the screen in any way keeps every change. It
+prints the list as it is when you leave, so that the terminal still shows it after the screen
+closes.
 
 ## Invariants
 

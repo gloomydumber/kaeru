@@ -55,6 +55,12 @@ the one you work in.
    shows failures, such as oh-my-posh or starship. The prompt shows the failure.
 8. Close the test terminal. The next time you're asked, press `a` to uncheck every tab, check
    that the line above the keys says `forget`, and press Enter, to forget the test tabs.
+9. In the test terminal, open three tabs: E, a shell in some folder; F, a shell in `~\.ssh`; and
+   G, a shell in a third folder. Run `kaeru list` in E. E and G show `[x]`, and F shows `[-]`.
+   Move to E, press Space so that it shows `[ ]`, and press `q`: the printed list marks E and F
+   `(not remembered)`. Close the test terminal and open it again: the picker lists only G. Press
+   Esc, run `kaeru list`, move to G under Waiting to come back, and press `x`: G is gone, and
+   `kaeru` says that no tabs are waiting.
 
 To test adopting, take out kaeru's line with `kaeru uninstall`, keeping the notes, and open
 three tabs in the test terminal: one PowerShell tab with Claude Code in some folder, with one

@@ -73,17 +73,20 @@ kaeru solves this outside the terminal, so it works the same way everywhere:
 When you open your terminal again, the first new tab lists the tabs that were open:
 
 ```
- 🐸 kaeru: 4 tabs of Windows Terminal can come back
-
-  Agent sessions (2)
- > [x] api-server   Claude Code   40 minutes ago   ~\code\api-server
-   [x] mobile-app   Codex         2 hours ago      ~\code\mobile-app
-  Shells (2)
-   [x] web-ui       PowerShell    5 minutes ago    ~\code\web-ui
-   [ ] ~            PowerShell    1 day ago        ~
-
-  <enter> reopen 3, forget 1
-  <up/down> move   <space> check   <a> check all   <esc> later   <o> options
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ 🐸 kaeru: 4 tabs of Windows Terminal can come back                           │
+│                                                                              │
+│       Name         Session       Last used        Folder                     │
+│  Agent sessions (2)                                                          │
+│ > [x] api-server   Claude Code   40 minutes ago   ~\code\api-server          │
+│   [x] mobile-app   Codex         2 hours ago      ~\code\mobile-app          │
+│  Shells (2)                                                                  │
+│   [x] web-ui       PowerShell    5 minutes ago    ~\code\web-ui              │
+│   [ ] ~            PowerShell    1 day ago        ~                          │
+│                                                                              │
+│  <enter> reopen 3, forget 1                                                  │
+│  <up/down> move   <space> check   <a> check all   <esc> later   <o> options  │
+╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
 Every tab starts checked, so pressing Enter brings them all back. Each checked tab opens again in
@@ -109,6 +112,14 @@ tabs you had.
 A tab you closed yourself is not offered again. kaeru only brings back tabs that went away
 together with their whole terminal, for example when the terminal crashed or the computer
 restarted.
+
+To choose what kaeru keeps, run `kaeru list` in a terminal. It shows every tab that kaeru
+tracks. On an open tab, Space turns remembering off or on: a tab that kaeru doesn't remember,
+such as a quick `ssh` session, isn't offered once it is gone, and its agent session isn't
+resumed. On a tab that waits to come back, `x` forgets it. Tabs in the folders of the
+`never-remember` option, by default `~/.ssh`, are never remembered. When you leave with `q`,
+`kaeru list` prints the list, which also shows which open tabs aren't remembered. When its
+output isn't a terminal, it only prints the list.
 
 Git Bash's own windows (mintty) have no tabs: each window is a terminal of its own. So by
 default, kaeru brings them back after a restart or sign-out, and forgets a window that you
@@ -172,8 +183,8 @@ GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
    - With Rust: `cargo install kaeru --locked` builds it.
    - Download the archive for your system from the release page, and put `kaeru` or
      `kaeru.exe` in any folder on your PATH.
-2. Run `kaeru install`. To learn about your tabs, kaeru needs two things, and it asks before it
-   adds each one:
+2. Run `kaeru install`. To learn about your tabs, kaeru needs two things. It lists the changes it
+   would make and asks once whether to make them all, or answer `e` to decide on each one:
    - a line in your PowerShell profile, and in Git Bash's `~/.bashrc` when you have Git Bash,
      which tells kaeru about each new tab and keeps track of its folder (on macOS, the line
      goes in `~/.zshrc`, and in fish's `config.fish` when you have fish; on Linux, in
@@ -201,7 +212,7 @@ GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
 | Command | What it does |
 |---|---|
 | `kaeru` | Shows the tabs that are waiting to come back, and reopens the ones you pick. |
-| `kaeru list` | Prints the tabs that kaeru tracks, one line each: the open ones, and the ones waiting to come back. |
+| `kaeru list` | Shows the tabs that kaeru tracks: the open ones, and the ones waiting to come back. In a terminal, you can turn remembering off for an open tab, and forget a waiting one. |
 | `kaeru install` | Sets kaeru up, as [Install](#install) describes. |
 | `kaeru adopt` | Tracks the tabs that were open before kaeru was set up, and the Claude Code and Codex sessions in them, without changing the tabs. On macOS, it also asks Ghostty for the ids of its open tabs that kaeru doesn't have yet. |
 | `kaeru doctor` | Checks the setup, and says what to fix. |
@@ -238,6 +249,7 @@ on Linux.
 | Show this list in the first new tab | `ask-on-start` | on | Opens the list by itself after the terminal closed. When it's off, a new tab only says how many tabs wait, and you run `kaeru` to see them. |
 | Offer Git Bash windows that you closed | `single-window-close` | `"forget"` | What closing a Git Bash window (mintty) means. `"forget"`: you closed it on purpose, like a tab, so it comes back only after a restart or sign-out. `"offer"`: it is offered the next time, like a terminal that closed. |
 | Start Codex with `--no-daemon` in the tabs that kaeru tracks | `codex-no-daemon` | set by `kaeru install` | Runs Codex sessions in their tab, so that kaeru knows exactly where each one is. It applies to tabs opened after the change. |
+| (only in `config.toml`) | `never-remember` | `["~/.ssh"]` | Folders whose tabs kaeru never brings back, nor their agent sessions: a tab last in one of them, or in a folder inside one, is forgotten once it is gone. `~` stands for your home folder. Set it to `[]` to remember every folder. |
 
 ## Roadmap
 

@@ -193,14 +193,16 @@ impl Filled {
         if self.got == 1 {
             lines.push((
                 Outcome::Added,
-                "1 tab now has Ghostty's id, so kaeru resumes its agent session when Ghostty                  brings it back"
+                "1 tab now has Ghostty's id, so kaeru resumes its agent session when Ghostty \
+                 brings it back"
                     .to_string(),
             ));
         } else if self.got > 1 {
             lines.push((
                 Outcome::Added,
                 format!(
-                    "{} tabs now have Ghostty's id, so kaeru resumes their agent sessions when                      Ghostty brings them back",
+                    "{} tabs now have Ghostty's id, so kaeru resumes their agent sessions when \
+                     Ghostty brings them back",
                     self.got
                 ),
             ));
@@ -209,14 +211,16 @@ impl Filled {
         if missed == 1 {
             lines.push((
                 Outcome::Note,
-                "1 tab didn't say its id. A program in it may have set its title at the same                  moment. Run kaeru adopt again to try once more."
+                "1 tab didn't say its id. A program in it may have set its title at the same \
+                 moment. Run kaeru adopt again to try once more."
                     .to_string(),
             ));
         } else if missed > 1 {
             lines.push((
                 Outcome::Note,
                 format!(
-                    "{missed} tabs didn't say their id. A program in them may have set their                      title at the same moment. Run kaeru adopt again to try once more."
+                    "{missed} tabs didn't say their id. A program in them may have set their \
+                     title at the same moment. Run kaeru adopt again to try once more."
                 ),
             ));
         }
@@ -251,6 +255,10 @@ fn fill_ghostty_ids(store: &Store) -> Filled {
         .filter(|(_, shell)| processes.iter().any(|process| process.is(&shell.process)))
         .collect();
     let pids: Vec<u32> = open.iter().map(|(_, shell)| shell.process.pid).collect();
+    if !pids.is_empty() {
+        // Each tab takes a moment, so this says why kaeru waits.
+        println!("{}", asking_text(pids.len()));
+    }
     let ids = ghostty::probe_tab_ids_of(&pids);
     let mut filled = Filled {
         asked: open.len(),
@@ -271,6 +279,16 @@ fn fill_ghostty_ids(store: &Store) -> Filled {
         }
     }
     filled
+}
+
+/// Returns the line that `kaeru adopt` prints before it asks Ghostty for the
+/// ids of `tabs` tabs.
+fn asking_text(tabs: usize) -> String {
+    if tabs == 1 {
+        "Asking Ghostty for the id of 1 tab...".into()
+    } else {
+        format!("Asking Ghostty for the ids of {tabs} tabs...")
+    }
 }
 
 /// Returns whether a shell note's tab is a Ghostty tab without an id.
@@ -448,6 +466,7 @@ fn shell_notes(candidates: &[Candidate], session: &str, now_ms: u64) -> Vec<Shel
                 session: session.into(),
                 offered: false,
                 adopted_ms: Some(now_ms),
+                not_remembered: false,
             })
         })
         .collect()
@@ -929,6 +948,15 @@ mod tests {
         assert_eq!(more.len(), 1);
         assert!(more[0].1.starts_with("3 tabs now have"));
         assert!(Filled::default().lines().is_empty());
+        for (_, text) in one
+            .iter()
+            .chain(&more)
+            .chain(&Filled { asked: 4, got: 1 }.lines())
+        {
+            assert!(!text.contains("  "), "{text:?} has a gap of spaces");
+        }
+        assert_eq!(asking_text(1), "Asking Ghostty for the id of 1 tab...");
+        assert_eq!(asking_text(10), "Asking Ghostty for the ids of 10 tabs...");
     }
 
     #[test]

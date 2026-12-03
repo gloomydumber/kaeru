@@ -16,7 +16,9 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use ratatui::crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
+use ratatui::crossterm::style::{
+    Attribute, Color, Print, ResetColor, SetAttribute, SetForegroundColor,
+};
 use ratatui::crossterm::{queue, terminal};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
@@ -181,7 +183,7 @@ impl Checklist {
             .map_or(usize::MAX, |columns| columns.saturating_sub(indent + 1));
         let lines: Vec<String> = text.split('\n').flat_map(|part| wrap(part, room)).collect();
         let text = lines.join(&format!("\n{}", " ".repeat(indent)));
-        let rest = format!("{name:<width$}{text}\n", width = self.width);
+        let name = format!("{name:<width$}", width = self.width);
         let mut out = io::stdout().lock();
         // A line that can't be printed is lost, as with println.
         let _ = if self.color {
@@ -190,10 +192,33 @@ impl Checklist {
                 SetForegroundColor(outcome.color()),
                 Print(label),
                 ResetColor,
-                Print(rest)
+                SetAttribute(Attribute::Bold),
+                Print(name),
+                SetAttribute(Attribute::Reset),
+                Print(format!("{text}\n"))
             )
         } else {
-            queue!(out, Print(label), Print(rest))
+            queue!(out, Print(label), Print(name), Print(format!("{text}\n")))
+        };
+        let _ = out.flush();
+    }
+
+    /// Prints the line that ends the list, after an empty line, in the color
+    /// of `outcome`.
+    fn finish(&self, outcome: Outcome, text: &str) {
+        let mut out = io::stdout().lock();
+        // A line that can't be printed is lost, as with println.
+        let _ = if self.color {
+            queue!(
+                out,
+                Print("\n"),
+                SetForegroundColor(outcome.color()),
+                Print(text),
+                ResetColor,
+                Print("\n")
+            )
+        } else {
+            queue!(out, Print(format!("\n{text}\n")))
         };
         let _ = out.flush();
     }
@@ -266,9 +291,143 @@ fn explain(name: &str, change: &str, path: &Path) {
     );
 }
 
+/// What `kaeru install` does to a shell profile that lacks its lines, as a
+/// phrase that the profile's path ends.
+const PROFILE_CHANGE: &str = "kaeru adds 2 lines to the end of";
+
+/// Returns what `kaeru install` does to an agent's file that lacks the hook
+/// that runs `command`, as a phrase that the file's path ends.
+fn hook_change(command: &str) -> String {
+    format!("kaeru adds a SessionStart hook that runs {command:?} to")
+}
+
+/// How `kaeru install` decides about the changes it would make to files that
+/// aren't kaeru's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Approval {
+    /// You said yes to all of them at once.
+    All,
+    /// You said no to all of them at once.
+    None,
+    /// kaeru asks about each one.
+    Each,
+}
+
+/// A change that `kaeru install` would make to a file that isn't kaeru's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Change {
+    /// The shell or agent that the change is for.
+    name: &'static str,
+    /// What kaeru would do to the file, as a phrase that the file ends.
+    what: String,
+    /// The file.
+    path: PathBuf,
+}
+
+/// Returns the changes that `kaeru install` would make: kaeru's lines in
+/// each shell profile that lacks them, and its hook in each agent's file
+/// that lacks it. A file that can't be read isn't listed, and installing it
+/// fails with the reason later. Codex's hook isn't listed when Codex's
+/// `config.toml` declares hooks, since then you add it yourself.
+fn planned_changes(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for profile in profiles {
+        let lacks_line = read_or_empty(&profile.path)
+            .ok()
+            .and_then(|bytes| profile::has_line(&bytes, profile.kind).ok())
+            == Some(false);
+        if lacks_line {
+            changes.push(Change {
+                name: profile.shell,
+                what: PROFILE_CHANGE.into(),
+                path: profile.path.clone(),
+            });
+        }
+    }
+    for file in files {
+        if !file.agent_is_set_up()
+            || (file.command == CODEX_HOOK && codex_config_with_hooks().is_some())
+        {
+            continue;
+        }
+        if read_json(&file.path).is_ok_and(|root| !hooks::has_hook(&root, file.command)) {
+            changes.push(Change {
+                name: file.agent,
+                what: hook_change(file.command),
+                path: file.path.clone(),
+            });
+        }
+    }
+    changes
+}
+
+/// Shows the changes that `kaeru install` would make, when there are two or
+/// more, and asks once whether to make all of them, none, or to decide on
+/// each. With one change or none, kaeru asks about each one, as there is at
+/// most one question.
+fn approve(changes: &[Change], names: &[&str]) -> Result<Approval> {
+    if changes.len() < 2 {
+        return Ok(Approval::Each);
+    }
+    let width = name_column(names);
+    println!("\nkaeru would make {} changes:", changes.len());
+    for change in changes {
+        println!(
+            "  {:<width$}{} {}",
+            change.name,
+            change.what,
+            crate::tui::home_as_tilde(&change.path.display().to_string())
+        );
+    }
+    loop {
+        print!("  Make all of them? [Y/n/e] (e: ask about each one) ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        if io::stdin().lock().read_line(&mut line)? == 0 {
+            return Ok(Approval::None);
+        }
+        if let Some(approval) = approval_of(&line) {
+            return Ok(approval);
+        }
+    }
+}
+
+/// Returns what an answer to [`approve`]'s question means, or `None` when
+/// it is none of the answers, so that kaeru asks again. An empty answer is
+/// the default, yes.
+fn approval_of(answer: &str) -> Option<Approval> {
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "" | "y" | "yes" => Some(Approval::All),
+        "n" | "no" => Some(Approval::None),
+        "e" | "each" => Some(Approval::Each),
+        _ => None,
+    }
+}
+
+/// Returns whether to make a change: the answer given for all of them, or
+/// the answer to `question` when kaeru asks about each, after explaining the
+/// change with [`explain`].
+fn decide(
+    approval: Approval,
+    name: &str,
+    change: &str,
+    path: &Path,
+    question: &str,
+) -> Result<bool> {
+    match approval {
+        Approval::All => Ok(true),
+        Approval::None => Ok(false),
+        Approval::Each => {
+            explain(name, change, path);
+            ask(question)
+        }
+    }
+}
+
 /// Sets kaeru up, for `kaeru install`: the line in each PowerShell profile
 /// and in Git Bash's `~/.bashrc`, and a hook for each agent. It starts with
-/// kaeru's frog, asks before each change, and prints a line for each part.
+/// kaeru's frog, shows the changes it would make and asks once whether to
+/// make them all (or about each one), and prints a line for each part.
 ///
 /// # Errors
 ///
@@ -285,6 +444,7 @@ pub fn install() -> Result<()> {
         .chain(files.iter().map(|file| file.agent))
         .chain(["Open tabs"])
         .collect();
+    let approval = approve(&planned_changes(&profiles, &files), &names)?;
     let mut list = Checklist::new(&names);
     if profiles.is_empty() {
         list.line(
@@ -294,7 +454,7 @@ pub fn install() -> Result<()> {
         );
     }
     for profile in &profiles {
-        install_profile(&mut list, profile)?;
+        install_profile(&mut list, profile, approval)?;
     }
     for file in &files {
         if !file.agent_is_set_up() {
@@ -307,7 +467,7 @@ pub fn install() -> Result<()> {
             explain_codex_config(&mut list, &config);
             continue;
         }
-        if install_hook(&mut list, file)? && file.command == CODEX_HOOK {
+        if install_hook(&mut list, file, approval)? && file.command == CODEX_HOOK {
             list.line(
                 Outcome::Note,
                 file.agent,
@@ -413,27 +573,26 @@ pub fn uninstall() -> Result<()> {
 }
 
 /// Adds kaeru's lines to a shell profile, after asking, and prints its line.
-fn install_profile(list: &mut Checklist, profile: &Profile) -> Result<()> {
+fn install_profile(list: &mut Checklist, profile: &Profile, approval: Approval) -> Result<()> {
     let bytes = read_or_empty(&profile.path)?;
     let loads = loads_kaeru(profile.kind);
     if profile::has_line(&bytes, profile.kind)? {
         list.part(Outcome::Ok, profile.shell, loads);
+    } else if decide(
+        approval,
+        profile.shell,
+        PROFILE_CHANGE,
+        &profile.path,
+        "  Add them?",
+    )? {
+        write_file(&profile.path, &profile::add_line(&bytes, profile.kind)?)?;
+        list.part(Outcome::Added, profile.shell, loads);
     } else {
-        explain(
+        list.part(
+            Outcome::Skipped,
             profile.shell,
-            "kaeru adds 2 lines to the end of",
-            &profile.path,
+            "kaeru won't know about its tabs",
         );
-        if ask("  Add them?")? {
-            write_file(&profile.path, &profile::add_line(&bytes, profile.kind)?)?;
-            list.part(Outcome::Added, profile.shell, loads);
-        } else {
-            list.part(
-                Outcome::Skipped,
-                profile.shell,
-                "kaeru won't know about its tabs",
-            );
-        }
     }
     if let Some(problem) = bash_profile_problem(profile) {
         list.line(Outcome::Problem, profile.shell, &problem);
@@ -463,22 +622,15 @@ fn bash_profile_problem(profile: &Profile) -> Option<String> {
 /// Adds kaeru's hook to an agent's hook file, after asking, prints its line,
 /// and returns whether it added the hook. It keeps a copy of the file as it
 /// was, next to it.
-fn install_hook(list: &mut Checklist, file: &HookFile) -> Result<bool> {
+fn install_hook(list: &mut Checklist, file: &HookFile, approval: Approval) -> Result<bool> {
     let mut root = read_json(&file.path)?;
     let runs = "runs kaeru's hook";
     if hooks::has_hook(&root, file.command) {
         list.part(Outcome::Ok, file.agent, runs);
         return Ok(false);
     }
-    explain(
-        file.agent,
-        &format!(
-            "kaeru adds a SessionStart hook that runs {:?} to",
-            file.command
-        ),
-        &file.path,
-    );
-    if !ask("  Add it?")? {
+    let change = hook_change(file.command);
+    if !decide(approval, file.agent, &change, &file.path, "  Add it?")? {
         list.part(
             Outcome::Skipped,
             file.agent,
@@ -659,6 +811,51 @@ fn on_path(program: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_answer_makes_all_changes_none_or_asks_about_each() {
+        assert_eq!(approval_of("\n"), Some(Approval::All));
+        assert_eq!(approval_of(" Y\n"), Some(Approval::All));
+        assert_eq!(approval_of("no\n"), Some(Approval::None));
+        assert_eq!(approval_of("e\n"), Some(Approval::Each));
+        assert_eq!(approval_of("maybe\n"), None);
+    }
+
+    #[test]
+    fn the_planned_changes_are_the_files_that_lack_kaeru() {
+        let dir = tempfile::tempdir().unwrap();
+        let profiles = [Profile {
+            shell: "zsh",
+            path: dir.path().join(".zshrc"),
+            kind: profile::Kind::Zsh,
+        }];
+        let files = [HookFile {
+            agent: "Claude Code",
+            path: dir.path().join("settings.json"),
+            command: CLAUDE_HOOK,
+            name: None,
+        }];
+        let changes = planned_changes(&profiles, &files);
+        let names: Vec<&str> = changes.iter().map(|change| change.name).collect();
+        assert_eq!(names, ["zsh", "Claude Code"]);
+        fs::write(
+            &profiles[0].path,
+            profile::add_line(b"", profile::Kind::Zsh).unwrap(),
+        )
+        .unwrap();
+        let mut root = json!({});
+        hooks::add_hook(&mut root, CLAUDE_HOOK, None).unwrap();
+        write_json(&files[0].path, &root).unwrap();
+        assert!(planned_changes(&profiles, &files).is_empty());
+        // An agent that never ran here has no folder, so nothing to change.
+        let missing = [HookFile {
+            agent: "Claude Code",
+            path: dir.path().join("absent").join("settings.json"),
+            command: CLAUDE_HOOK,
+            name: None,
+        }];
+        assert!(planned_changes(&[], &missing).is_empty());
+    }
 
     #[test]
     fn the_summary_says_how_much_is_set_up() {

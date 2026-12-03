@@ -4,5 +4,6 @@
 
 pub mod config;
 pub mod note;
+pub mod remember;
 pub mod rules;
 pub mod tabs;

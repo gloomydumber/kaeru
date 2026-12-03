@@ -252,7 +252,7 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
         None => None,
     };
     crate::install::adopt::refresh(store, &mut table);
-    let reviewed = store::review(store, &table, &session, config.single_window_close);
+    let reviewed = store::review(store, &table, &session, &config);
     let note = path.as_ref().and_then(|path| store.read(path).ok());
     let claimed = note
         .as_ref()
@@ -742,6 +742,7 @@ fn shell_note(
         session: session.into(),
         offered: false,
         adopted_ms: None,
+        not_remembered: false,
     })))
 }
 
@@ -1653,6 +1654,7 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             adopted_ms: None,
+            not_remembered: false,
         });
         store.save(&note).unwrap();
         (dir, store)
@@ -1661,12 +1663,7 @@ mod tests {
     /// Returns what the store's notes mean when none of their processes run.
     fn review_with_nothing_running(store: &Store) -> Vec<Reviewed> {
         let table = FakeTable::new(&[]);
-        store::review(
-            store,
-            &table,
-            "win-1",
-            Config::default().single_window_close,
-        )
+        store::review(store, &table, "win-1", &Config::default())
     }
 
     /// Returns the terminal of a tab of the terminal whose adapter is
@@ -1708,6 +1705,7 @@ mod tests {
                 session: "win-1".into(),
                 offered: false,
                 adopted_ms: None,
+                not_remembered: false,
             }))
             .unwrap();
         if agent {
@@ -1746,6 +1744,7 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             adopted_ms: None,
+            not_remembered: false,
         })
     }
 
@@ -1825,12 +1824,7 @@ mod tests {
             (21, Some(20), "claude.exe", Some(3_000)),
             (20, None, "powershell.exe", Some(2_000)),
         ]);
-        let reviewed = store::review(
-            &store,
-            &table,
-            "win-1",
-            Config::default().single_window_close,
-        );
+        let reviewed = store::review(&store, &table, "win-1", &Config::default());
         assert_eq!(
             claim(
                 &store,
@@ -1913,12 +1907,7 @@ mod tests {
             (90, Some(10), "zsh", Some(40_500)),
             (10, None, "iTermServer-3.6.10", Some(40_000)),
         ]);
-        let reviewed = store::review(
-            &store,
-            &table,
-            "win-1",
-            Config::default().single_window_close,
-        );
+        let reviewed = store::review(&store, &table, "win-1", &Config::default());
         let left: Vec<(bool, bool)> = reviewed
             .iter()
             .filter(|one| one.state == TabState::Waiting)

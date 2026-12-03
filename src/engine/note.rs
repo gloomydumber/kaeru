@@ -112,6 +112,22 @@ pub struct ShellNote {
     /// loads the line, which writes the folder itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adopted_ms: Option<u64>,
+    /// Whether you turned remembering off for this tab in `kaeru list`, so
+    /// that once the tab is gone, it isn't offered and its agent session
+    /// isn't resumed. Its note stays while the tab is open, so that
+    /// `kaeru adopt` doesn't take the tab on again.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub not_remembered: bool,
+}
+
+/// Returns whether a flag is off, so that a note leaves it out, as notes
+/// written before the flag existed do.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 impl ShellNote {
@@ -187,6 +203,7 @@ mod tests {
                 session: "boot-1".into(),
                 offered: false,
                 adopted_ms: None,
+                not_remembered: false,
             }),
             Note::Agent(AgentNote {
                 process: ProcessRef {
@@ -227,6 +244,7 @@ mod tests {
             session: "s".into(),
             offered: false,
             adopted_ms: None,
+            not_remembered: false,
         }))
         .unwrap();
         assert_eq!(json["kind"], "shell");
