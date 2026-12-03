@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Changed
+
+- On the screen of `kaeru list`, a key that does nothing on the tab under the cursor is gray, such
+  as `x` on an open tab.
+
 ## [0.1.12] - 2026-12-03
 
 ### Added

@@ -125,14 +125,14 @@ impl Manager {
     /// or says why there is none.
     fn toggle(&mut self) -> Option<Step> {
         let row = self.rows.get(self.cursor)?;
-        let why = match (row.section, row.remember, &row.shell) {
-            (Section::Open, Remember::On | Remember::Off, Some(_)) => {
-                return Some(Step::Act(Action::Toggle(self.cursor)));
-            }
-            (Section::Open, Remember::Folder, _) => {
+        if can_toggle(row) {
+            return Some(Step::Act(Action::Toggle(self.cursor)));
+        }
+        let why = match (row.section, row.remember) {
+            (Section::Open, Remember::Folder) => {
                 "Its folder is in never-remember, in kaeru's options file, so it stays off."
             }
-            (Section::Open, _, None) => "kaeru doesn't track this tab's shell, so it can't.",
+            (Section::Open, _) => "kaeru doesn't track this tab's shell, so it can't.",
             _ => "Space is for open tabs. To forget a tab that is gone, press x.",
         };
         self.message = Some(why.into());
@@ -143,7 +143,7 @@ impl Manager {
     /// says why there is none.
     fn forget(&mut self) -> Option<Step> {
         let row = self.rows.get(self.cursor)?;
-        if row.section == Section::Open {
+        if !can_forget(row) {
             self.message = Some(
                 "An open tab can't be forgotten. To keep it from coming back, press Space.".into(),
             );
@@ -254,21 +254,28 @@ impl Manager {
         ])
     }
 
-    /// Returns the line that lists the keys.
+    /// Returns the line that lists the keys. A key that does nothing on the
+    /// row under the cursor is gray, so that you see it before you press it.
     fn keys(&self) -> Line<'static> {
+        let row = self.rows.get(self.cursor);
         let keys = [
-            ("up/down", "move"),
-            ("space", "remember on/off"),
-            ("x", "forget"),
-            ("q", "quit"),
+            ("up/down", "move", true),
+            ("space", "remember on/off", row.is_some_and(can_toggle)),
+            ("x", "forget", row.is_some_and(can_forget)),
+            ("q", "quit", true),
         ];
         let mut spans = vec![Span::raw("  ")];
-        for (index, (key, action)) in keys.iter().enumerate() {
+        for (index, (key, action, works)) in keys.into_iter().enumerate() {
             if index > 0 {
                 spans.push(Span::raw("   "));
             }
-            spans.push(Span::styled(format!("<{key}>"), self.paint(Color::Cyan)));
-            spans.push(Span::raw(format!(" {action}")));
+            let (key_color, action_style) = if works {
+                (Color::Cyan, Style::new())
+            } else {
+                (Color::DarkGray, self.paint(Color::DarkGray))
+            };
+            spans.push(Span::styled(format!("<{key}>"), self.paint(key_color)));
+            spans.push(Span::styled(format!(" {action}"), action_style));
         }
         Line::from(spans)
     }
@@ -382,6 +389,19 @@ where
     }
 }
 
+/// Says whether Space turns remembering on or off for this row: only for an
+/// open tab whose shell kaeru tracks and whose folder isn't in
+/// never-remember.
+fn can_toggle(row: &Row) -> bool {
+    row.section == Section::Open && row.remember != Remember::Folder && row.shell.is_some()
+}
+
+/// Says whether x forgets this row: only a tab that is gone can be
+/// forgotten.
+fn can_forget(row: &Row) -> bool {
+    row.section != Section::Open
+}
+
 #[cfg(test)]
 mod tests {
     use ratatui::backend::TestBackend;
@@ -454,6 +474,28 @@ mod tests {
         // The next key clears the message.
         manager.press(key(KeyCode::Char('j')));
         assert!(!text(&manager).iter().any(|line| line.contains("stays off")));
+    }
+
+    #[test]
+    fn a_key_that_does_nothing_on_the_row_is_gray() {
+        let color_of = |manager: &Manager, key: &str| {
+            manager
+                .keys()
+                .spans
+                .iter()
+                .find(|span| span.content == format!("<{key}>"))
+                .and_then(|span| span.style.fg)
+        };
+        let mut manager = manager();
+        manager.color = true;
+        assert_eq!(color_of(&manager, "space"), Some(Color::Cyan));
+        assert_eq!(color_of(&manager, "x"), Some(Color::DarkGray));
+        manager.cursor = 1; // its folder is in never-remember
+        assert_eq!(color_of(&manager, "space"), Some(Color::DarkGray));
+        manager.cursor = 2; // gone
+        assert_eq!(color_of(&manager, "space"), Some(Color::DarkGray));
+        assert_eq!(color_of(&manager, "x"), Some(Color::Cyan));
+        assert_eq!(color_of(&manager, "q"), Some(Color::Cyan));
     }
 
     #[test]
