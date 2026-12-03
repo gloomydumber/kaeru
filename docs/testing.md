@@ -182,7 +182,8 @@ tab, `claude` is the real Claude Code.
 8. With a kaeru older than 0.1.10, open a tab D, and a tab E with Claude Code, with one message
    sent and waiting for you. Update kaeru, open a new tab, and run `kaeru adopt`: it says that 2
    tabs now have Ghostty's id. D and E show their titles as before, and E's Claude Code works on.
-   `kaeru adopt` again finds nothing. Repeat step 5 with D and E.
+   `kaeru adopt` again finds nothing, and `kaeru doctor` says that all open tabs have Ghostty's
+   id. Repeat step 5 with D and E.
 
 ### Linux terminals
 

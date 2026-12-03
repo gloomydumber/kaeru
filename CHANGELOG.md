@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- On macOS, `kaeru doctor` counts the open Ghostty tabs that kaeru tracks, and says how many
+  have Ghostty's id and whether to run `kaeru adopt` for the others.
+
 ### Fixed
 
 - On macOS, `kaeru adopt` now finds the open tabs of Ghostty, Terminal, iTerm2 and Warp. macOS

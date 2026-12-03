@@ -541,7 +541,9 @@ its notes and says when an agent session waits there for `kaeru resume` (see
 a terminal and a shell of its own, so it gets an id of its own. `kaeru resume` reads the id the
 same way, and `kaeru doctor` reports Ghostty's own restore as `ok` when it can read the id, and
 as a problem otherwise, with Ghostty older than 1.3, or with its AppleScript off
-(`macos-applescript = false`), and then says to set `window-save-state = never`. Ghostty asking
+(`macos-applescript = false`), and then says to set `window-save-state = never`. When it can
+read the ids, it also counts the open Ghostty tabs that kaeru tracks and how many have the id
+in their notes, and says to run `kaeru adopt` for the others. Ghostty asking
 itself needs no permission from macOS (verify).
 
 A tab that opened before kaeru read Ghostty's ids, or that kaeru adopted, has no id in its note.

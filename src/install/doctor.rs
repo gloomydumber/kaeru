@@ -178,6 +178,33 @@ fn check_this_tab(report: &mut Checklist, store: &Store) {
                 };
                 if let Some((outcome, text)) = ghostty_restore(value.as_deref(), tab_ids) {
                     report.line(outcome, "Ghostty", &text);
+                    // The open Ghostty tabs that kaeru tracks, and how many
+                    // of them it would know when Ghostty brings them back.
+                    let open: Vec<&ShellNote> = shells
+                        .iter()
+                        .filter(|shell| {
+                            shell
+                                .terminal
+                                .as_ref()
+                                .is_some_and(|terminal| terminal.adapter == "ghostty")
+                                && table
+                                    .get(shell.process.pid)
+                                    .is_some_and(|process| process.is(&shell.process))
+                        })
+                        .collect();
+                    let with_id = open
+                        .iter()
+                        .filter(|shell| {
+                            shell
+                                .terminal
+                                .as_ref()
+                                .is_some_and(|terminal| terminal.tab_id.is_some())
+                        })
+                        .count();
+                    if tab_ids && let Some((outcome, text)) = ghostty_ids_text(open.len(), with_id)
+                    {
+                        report.line(outcome, "Ghostty tabs", &text);
+                    }
                 }
             }
         }
@@ -414,6 +441,36 @@ fn ghostty_restore(value: Option<&str>, tab_ids: bool) -> Option<(Outcome, Strin
     ))
 }
 
+/// Returns what `kaeru doctor` says about the `open` Ghostty tabs that kaeru
+/// tracks, of which `with_id` have Ghostty's id in their notes, or `None`
+/// when there are none. A tab without the id would come back twice after
+/// a crash, and `kaeru adopt` gives it the id.
+fn ghostty_ids_text(open: usize, with_id: usize) -> Option<(Outcome, String)> {
+    match (open, with_id) {
+        (0, _) => None,
+        (1, 1) => Some((Outcome::Ok, "1 open tab, with Ghostty's id".into())),
+        (open, with_id) if with_id >= open => Some((
+            Outcome::Ok,
+            format!("{open} open tabs, all with Ghostty's id"),
+        )),
+        (open, with_id) => {
+            let missing = open - with_id;
+            let (them, theirs) = if missing == 1 {
+                ("1 of them", "its")
+            } else {
+                ("the others", "theirs")
+            };
+            Some((
+                Outcome::Note,
+                format!(
+                    "{with_id} of {open} open tabs have Ghostty's id. Run kaeru adopt to give \
+                     {them} {theirs}, so that kaeru knows them when Ghostty brings them back."
+                ),
+            ))
+        }
+    }
+}
+
 /// Returns what `kaeru doctor` says about the adopted tabs, of which there
 /// are `count`.
 fn adopted_text(count: usize) -> String {
@@ -431,6 +488,28 @@ fn adopted_text(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_ghostty_tabs_are_counted_with_their_ids() {
+        assert_eq!(ghostty_ids_text(0, 0), None);
+        let (outcome, all) = ghostty_ids_text(12, 12).unwrap();
+        assert_eq!(outcome, Outcome::Ok);
+        assert_eq!(all, "12 open tabs, all with Ghostty's id");
+        assert_eq!(
+            ghostty_ids_text(1, 1).unwrap().1,
+            "1 open tab, with Ghostty's id"
+        );
+        let (outcome, some) = ghostty_ids_text(12, 4).unwrap();
+        assert_eq!(outcome, Outcome::Note);
+        assert!(some.starts_with("4 of 12 open tabs have Ghostty's id"));
+        assert!(some.contains("give the others theirs"));
+        assert!(
+            ghostty_ids_text(2, 1)
+                .unwrap()
+                .1
+                .contains("give 1 of them its")
+        );
+    }
 
     #[test]
     fn adopted_tabs_are_counted() {
