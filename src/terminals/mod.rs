@@ -51,6 +51,11 @@ pub struct TabToOpen {
     /// for bash to read with `--rcfile` instead of `~/.bashrc`. The tab
     /// then stays one bash process that you can type in afterwards.
     pub rcfile: Option<String>,
+    /// Whether the tab starts a window of its own, because it was in another
+    /// window than the tab that kaeru opened before it. The tabs after it
+    /// that were in its window then join that window. Only terminals that
+    /// tell kaeru their windows, such as Ghostty on macOS, set it.
+    pub new_window: bool,
 }
 
 /// Whether a terminal brings back its own tabs after it closed, with the
@@ -197,6 +202,7 @@ pub fn terminal_ref(
         process: process.to_ref()?,
         shape: adapter.shape(),
         tab_id: adapter.tab_id(env),
+        window: None,
         profile: adapter.profile(env),
         exe: process.exe.as_ref().map(|exe| exe.display().to_string()),
     })

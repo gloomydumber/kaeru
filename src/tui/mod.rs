@@ -216,6 +216,7 @@ fn same_terminal(a: &TerminalRef, b: &TerminalRef) -> bool {
 ///
 /// Fails, after trying every tab, when a terminal couldn't open one.
 fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize> {
+    let (tabs, own_window) = by_window(tabs, |tab| Path::new(&tab.cwd).is_dir());
     let chosen: Vec<usize> = tabs
         .iter()
         .flat_map(|tab| tab.notes.iter().copied())
@@ -276,6 +277,7 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize>
             Some(adapter) => {
                 let exe = tab.terminal.exe.as_deref().map(Path::new);
                 let mut open = tab_to_open(tab);
+                open.new_window = own_window[number];
                 if runs_in_bash(&open, &tab.terminal) {
                     shells::write_bash_run_file(store.dir(), &open.cwd, &open.run).map(|file| {
                         open.rcfile = Some(file.display().to_string());
@@ -303,6 +305,56 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize>
     failure.map_or(Ok(opened), Err)
 }
 
+/// Returns the tabs in the order to open them, with the tabs of each window
+/// together, in the order of each window's first tab, and says for each one
+/// whether it starts a window of its own: the first one that `opens` of
+/// each window after the first, for each terminal process. The first
+/// window's tabs join the terminal's front window, as tabs without a window
+/// do, and each window's other tabs join the window that its first tab
+/// started.
+fn by_window<'a>(tabs: &[&'a Tab], opens: impl Fn(&Tab) -> bool) -> (Vec<&'a Tab>, Vec<bool>) {
+    let key = |tab: &Tab| {
+        let terminal = &tab.terminal;
+        let window = terminal.window.clone()?;
+        Some((terminal.adapter.clone(), terminal.process, window))
+    };
+    // Each group is one window's tabs, or one tab without a window.
+    let mut groups: Vec<Vec<&'a Tab>> = Vec::new();
+    for &tab in tabs {
+        let found = key(tab).and_then(|wanted| {
+            groups
+                .iter()
+                .position(|group| key(group[0]).as_ref() == Some(&wanted))
+        });
+        match found {
+            Some(index) => groups[index].push(tab),
+            None => groups.push(vec![tab]),
+        }
+    }
+    let mut ordered = Vec::new();
+    let mut own_window = Vec::new();
+    let mut started = Vec::new();
+    for group in groups {
+        let window = key(group[0]);
+        let mut first = true;
+        for tab in group {
+            let starts = match &window {
+                Some((adapter, process, _)) if first && opens(tab) => {
+                    first = false;
+                    // The terminal's first window is its front one.
+                    let earlier = started.contains(&(adapter.clone(), *process));
+                    started.push((adapter.clone(), *process));
+                    earlier
+                }
+                _ => false,
+            };
+            ordered.push(tab);
+            own_window.push(starts);
+        }
+    }
+    (ordered, own_window)
+}
+
 /// Returns what a terminal needs to know to open a tab again.
 fn tab_to_open(tab: &Tab) -> TabToOpen {
     let run = tab
@@ -318,6 +370,7 @@ fn tab_to_open(tab: &Tab) -> TabToOpen {
         run,
         shell_exe: tab.agent.as_ref().and_then(|note| note.shell_exe.clone()),
         rcfile: None,
+        new_window: false,
     }
 }
 
@@ -1083,6 +1136,7 @@ mod tests {
             },
             shape: crate::engine::rules::TerminalShape::Tabs,
             tab_id: None,
+            window: None,
             profile: None,
             exe: Some(exe.into()),
         }
@@ -1099,6 +1153,72 @@ mod tests {
             last_prompt_ms: None,
             adopted: false,
         }
+    }
+
+    fn in_window(cwd: &str, window: Option<&str>) -> Tab {
+        let mut tab = tab(cwd, 1_000);
+        tab.terminal.adapter = "ghostty".into();
+        tab.terminal.window = window.map(Into::into);
+        tab
+    }
+
+    fn cwds_and_windows<'a>(ordered: &'a (Vec<&Tab>, Vec<bool>)) -> Vec<(&'a str, bool)> {
+        ordered
+            .0
+            .iter()
+            .map(|tab| tab.cwd.as_str())
+            .zip(ordered.1.iter().copied())
+            .collect()
+    }
+
+    #[test]
+    fn tabs_of_each_window_come_back_together_in_a_window_of_their_own() {
+        let tabs = [
+            in_window("a1", Some("window-a")),
+            in_window("b1", Some("window-b")),
+            in_window("a2", Some("window-a")),
+            in_window("loose", None),
+            in_window("b2", Some("window-b")),
+        ];
+        let tabs: Vec<&Tab> = tabs.iter().collect();
+        assert_eq!(
+            cwds_and_windows(&by_window(&tabs, |_| true)),
+            [
+                ("a1", false),
+                ("a2", false),
+                ("b1", true),
+                ("b2", false),
+                ("loose", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_window_whose_first_tab_cant_open_starts_with_its_next_tab() {
+        let tabs = [
+            in_window("a1", Some("window-a")),
+            in_window("b1", Some("window-b")),
+            in_window("b2", Some("window-b")),
+        ];
+        let tabs: Vec<&Tab> = tabs.iter().collect();
+        assert_eq!(
+            cwds_and_windows(&by_window(&tabs, |tab| tab.cwd != "b1")),
+            [("a1", false), ("b1", false), ("b2", true)]
+        );
+    }
+
+    #[test]
+    fn windows_of_another_terminal_process_dont_count() {
+        let tabs = [in_window("a1", Some("window-a")), {
+            let mut other = in_window("c1", Some("window-c"));
+            other.terminal.process.started_ms = 999;
+            other
+        }];
+        let tabs: Vec<&Tab> = tabs.iter().collect();
+        assert_eq!(
+            cwds_and_windows(&by_window(&tabs, |_| true)),
+            [("a1", false), ("c1", false)]
+        );
     }
 
     #[test]

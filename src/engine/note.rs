@@ -28,6 +28,11 @@ pub struct TerminalRef {
     /// terminal has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_id: Option<String>,
+    /// The terminal's id for the window that the tab was last seen in, for
+    /// terminals that tell it, so that tabs that come back together share a
+    /// window again. Only tabs of the same terminal process share one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
     /// The terminal profile to reopen the tab with, if the terminal has
     /// profiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,6 +189,7 @@ mod tests {
             },
             shape: TerminalShape::Tabs,
             tab_id: Some("00000000-0000-4000-8000-00000000000a".into()),
+            window: None,
             profile: None,
             exe: Some(r"C:\tools\terminal\WindowsTerminal.exe".into()),
         }

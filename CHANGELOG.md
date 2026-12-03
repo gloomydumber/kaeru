@@ -13,6 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 - On the screen of `kaeru list`, a key that does nothing on the tab under the cursor is gray, such
   as `x` on an open tab.
 
+### Fixed
+
+- Ghostty tabs from several windows come back in their own windows on macOS, instead of all in
+  one window. Tabs that are already open learn their window when the next tab opens, or when
+  you run `kaeru adopt`.
+
 ## [0.1.12] - 2026-12-03
 
 ### Added

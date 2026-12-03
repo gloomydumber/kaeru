@@ -137,6 +137,45 @@ const TERMINAL_TITLES: &str = r#"on run argv
     return listed as text
 end run"#;
 
+/// The AppleScript that returns each Ghostty terminal's id and the id of its
+/// window, one terminal per line, with a tab character between the two.
+/// A terminal doesn't tell its window, so the script goes through each
+/// window's tabs.
+#[cfg(target_os = "macos")]
+const TERMINAL_WINDOWS: &str = r#"on run argv
+    set separator to character id 9
+    set listed to {}
+    with timeout of 5 seconds
+        tell application id "com.mitchellh.ghostty"
+            repeat with candidate in windows
+                set windowId to id of candidate as text
+                repeat with eachTab in tabs of candidate
+                    repeat with eachTerminal in terminals of eachTab
+                        set end of listed to (id of eachTerminal as text) & separator & windowId
+                    end repeat
+                end repeat
+            end repeat
+        end tell
+    end timeout
+    set AppleScript's text item delimiters to linefeed
+    return listed as text
+end run"#;
+
+/// Returns the id of each open Ghostty terminal and the id of its window,
+/// or nothing when Ghostty can't tell.
+#[cfg(target_os = "macos")]
+pub fn windows_of_terminals() -> Vec<(String, String)> {
+    applescript::output(TERMINAL_WINDOWS, &[], PROBE_LIMIT)
+        .map(|printed| by_terminal(&printed))
+        .unwrap_or_default()
+}
+
+/// Returns nothing: Ghostty tells its windows only on macOS.
+#[cfg(not(target_os = "macos"))]
+pub fn windows_of_terminals() -> Vec<(String, String)> {
+    Vec::new()
+}
+
 /// Returns the id of the Ghostty terminal that this process runs in, which
 /// Ghostty keeps when it brings the tab back, or `None` when it can't be
 /// read. Ghostty doesn't tell the tab's shell the id, and its AppleScript
@@ -175,7 +214,7 @@ pub fn probe_tab_ids_of(pids: &[u32]) -> Vec<Option<String>> {
     use std::io::Write;
 
     let before_probe = applescript::output(TERMINAL_TITLES, &[], PROBE_LIMIT)
-        .map(|printed| titles(&printed))
+        .map(|printed| by_terminal(&printed))
         .unwrap_or_default();
     let ttys = std::process::Command::new("ps")
         .arg("-o")
@@ -233,10 +272,11 @@ fn probe(tty: &mut std::fs::File) -> Option<String> {
     the_one_id(&printed)
 }
 
-/// Returns the ids and titles that [`TERMINAL_TITLES`] printed, skipping a
-/// line whose id isn't a UUID.
+/// Returns the terminal ids and the text after each that
+/// [`TERMINAL_TITLES`] or [`TERMINAL_WINDOWS`] printed, skipping a line
+/// whose id isn't a UUID.
 #[cfg(any(target_os = "macos", test))]
-fn titles(printed: &str) -> Vec<(String, String)> {
+fn by_terminal(printed: &str) -> Vec<(String, String)> {
     printed
         .lines()
         .filter_map(|line| line.split_once('\t'))
@@ -288,13 +328,16 @@ fn the_one_id(printed: &str) -> Option<String> {
 }
 
 /// The AppleScript that opens a tab in Ghostty's front window, or a window
-/// when it has none, in the folder that `argv` names, and, when `argv`
-/// gives a line, types it into the tab's shell, as if you typed it. The tab
+/// when it has none or `argv` asks for one, in the folder that `argv`
+/// names, and, when `argv` gives a line, types it into the tab's shell, as
+/// if you typed it. A new window comes to the front, so the tabs after it
+/// join it. The tab
 /// starts your login shell, as Ghostty's own tabs do. Ghostty has
 /// AppleScript since version 1.3.
 const NEW_TAB: &str = r#"on run argv
     set startFolder to item 1 of argv
     set typed to item 2 of argv
+    set ownWindow to item 3 of argv is "new-window"
     with timeout of 30 seconds
         tell application id "com.mitchellh.ghostty"
             set settings to new surface configuration
@@ -302,7 +345,7 @@ const NEW_TAB: &str = r#"on run argv
             if typed is not "" then
                 set initial input of settings to typed & return
             end if
-            if (count of windows) is 0 then
+            if ownWindow or (count of windows) is 0 then
                 new window with configuration settings
             else
                 new tab in front window with configuration settings
@@ -311,16 +354,18 @@ const NEW_TAB: &str = r#"on run argv
     end timeout
 end run"#;
 
-/// Returns the arguments of [`NEW_TAB`] for one tab: its folder, and for a
-/// tab that runs something, the line that goes to the folder and runs it,
-/// which also works when the shell's startup files changed the folder.
+/// Returns the arguments of [`NEW_TAB`] for one tab: its folder, for a tab
+/// that runs something, the line that goes to the folder and runs it,
+/// which also works when the shell's startup files changed the folder, and
+/// whether the tab starts a window.
 fn new_tab_arguments(tab: &TabToOpen) -> Vec<String> {
     let typed = if tab.run.is_empty() {
         String::new()
     } else {
         shells::bash_run_line(&tab.cwd, &tab.run)
     };
-    vec![tab.cwd.clone(), typed]
+    let window = if tab.new_window { "new-window" } else { "" };
+    vec![tab.cwd.clone(), typed, window.into()]
 }
 
 /// Returns the arguments of `ghostty` that open one tab as a window, on
@@ -423,7 +468,7 @@ mod tests {
     fn titles_and_devices_are_read_from_what_was_printed() {
         let id = "00000000-0000-4000-8000-00000000000B";
         assert_eq!(
-            titles(&format!("{id}\t~/code/api-server\ntab-1\tother\n{id}\t\n")),
+            by_terminal(&format!("{id}\t~/code/api-server\ntab-1\tother\n{id}\t\n")),
             [
                 (id.to_string(), "~/code/api-server".to_string()),
                 (id.to_string(), String::new())
@@ -466,7 +511,15 @@ mod tests {
     #[test]
     fn a_plain_tab_opens_in_its_folder_and_types_nothing() {
         let folder = "/Users/demo/code/it's my 프로젝트";
-        assert_eq!(new_tab_arguments(&tab(folder, &[])), [folder, ""]);
+        assert_eq!(new_tab_arguments(&tab(folder, &[])), [folder, "", ""]);
+    }
+
+    #[test]
+    fn a_tab_from_another_window_asks_for_a_window() {
+        let folder = "/Users/demo/code/api-server";
+        let mut open = tab(folder, &[]);
+        open.new_window = true;
+        assert_eq!(new_tab_arguments(&open), [folder, "", "new-window"]);
     }
 
     #[test]
@@ -476,7 +529,8 @@ mod tests {
             new_tab_arguments(&tab(folder, &["claude", "--resume", ID])),
             [
                 folder.to_string(),
-                format!("cd -- '/Users/demo/code/web ui' && claude --resume {ID}")
+                format!("cd -- '/Users/demo/code/web ui' && claude --resume {ID}"),
+                String::new()
             ]
         );
     }

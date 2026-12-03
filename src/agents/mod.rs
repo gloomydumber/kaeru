@@ -687,6 +687,7 @@ mod tests {
                 },
                 shape: TerminalShape::SingleWindow,
                 tab_id: None,
+                window: None,
                 profile: None,
                 exe: None,
             }),

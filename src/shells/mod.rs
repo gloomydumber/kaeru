@@ -234,11 +234,13 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
     let mut note = shell_note(pid, &lineage, &env, &session, cwd)?;
     // A shell that loads its profile again keeps its note, so only a new
     // tab looks for an id that its terminal doesn't tell it.
+    let mut new_ghostty_tab = false;
     if let Some(Note::Shell(shell)) = &mut note
         && !store.path_of(&Note::Shell(shell.clone())).exists()
         && let Some(terminal) = &mut shell.terminal
     {
         terminals::find_tab_id(terminal);
+        new_ghostty_tab = terminal.adapter == "ghostty" && terminal.tab_id.is_some();
     }
     let console = note
         .as_ref()
@@ -251,6 +253,11 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
         Some(note) => Some(store.save(&note)?),
         None => None,
     };
+    // A new tab may be in a new window, and other tabs may have moved since
+    // the last one opened, so every Ghostty tab's note learns its window.
+    if new_ghostty_tab {
+        crate::install::adopt::note_ghostty_windows(store);
+    }
     crate::install::adopt::refresh(store, &mut table);
     let reviewed = store::review(store, &table, &session, &config);
     let note = path.as_ref().and_then(|path| store.read(path).ok());
@@ -1083,6 +1090,7 @@ mod tests {
             run: run.iter().map(|word| word.to_string()).collect(),
             shell_exe: None,
             rcfile: None,
+            new_window: false,
         };
         let resume = ["claude", "--resume", "00000000-0000-4000-8000-000000000001"];
         assert_eq!(
@@ -1648,6 +1656,7 @@ mod tests {
                 },
                 shape: TerminalShape::Tabs,
                 tab_id: None,
+                window: None,
                 profile: None,
                 exe: None,
             }),
@@ -1683,6 +1692,7 @@ mod tests {
             },
             shape: TerminalShape::Tabs,
             tab_id: Some(tab_id.into()),
+            window: None,
             profile: None,
             exe: None,
         }

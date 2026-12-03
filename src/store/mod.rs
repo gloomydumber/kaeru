@@ -526,6 +526,7 @@ mod tests {
                 process: ProcessRef { pid, started_ms },
                 shape: TerminalShape::Tabs,
                 tab_id: None,
+                window: None,
                 profile: None,
                 exe: None,
             }),

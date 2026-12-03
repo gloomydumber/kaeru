@@ -560,7 +560,19 @@ another terminal also inherits that tab's variables, such as Terminal's `TERM_SE
 Ghostty leaves as they are, so the adapter goes by `TERM_PROGRAM` and the process tree.
 
 kaeru reopens a tab with AppleScript's `new tab`, in Ghostty's front window, or with
-`new window` when Ghostty has none, and with the tab's folder as its working directory. For a
+`new window` when Ghostty has none or the tab starts a window, and with the tab's folder as its
+working directory. So that tabs come back in their windows, each Ghostty tab's notes keep the
+id of its window (`window`): a new tab's shell, after it found its own id, and `kaeru adopt`
+run one more AppleScript, which goes through each window's tabs, because a terminal doesn't
+tell its window, and writes each tab's window into its notes
+(`install::adopt::note_ghostty_windows`). The notes show the windows as they were when the last
+tab opened, so a tab that you moved to another window afterwards comes back in its old one.
+Window ids likely change when Ghostty starts again, so only tabs of the same Ghostty process
+share a window. When kaeru reopens tabs (`tui::by_window`), it puts each window's tabs together,
+in the order of each window's first tab. The first window's tabs join the front window, as tabs
+without a window do, and the first tab of each other window starts a new window, which comes
+to the front, so the window's next tabs join it. A window that you bring to the front while
+kaeru reopens tabs gets the rest of the tabs of the window that kaeru is reopening (verify). For a
 tab that ran an agent, the line that goes to the folder and resumes the session is the tab's
 initial input, which Ghostty types into the new shell (see [Tabs on macOS](#tabs-on-macos)).
 Ghostty has AppleScript since version 1.3, and only on macOS. Like iTerm2, Ghostty asks whether

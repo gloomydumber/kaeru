@@ -153,6 +153,7 @@ mod tests {
             },
             shape: TerminalShape::Tabs,
             tab_id: None,
+            window: None,
             profile: None,
             exe: None,
         }
