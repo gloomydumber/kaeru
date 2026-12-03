@@ -1,8 +1,10 @@
 //! `kaeru adopt`: notes for the tabs that were already open when kaeru was
 //! set up. Their shells never ran kaeru's line, and the agent sessions in
 //! them never ran the hook, so kaeru reads what it can about them from
-//! outside, and keeps their folders current each time it runs.
-//! docs/architecture.md explains it under Adopting open tabs.
+//! outside, and keeps their folders current each time it runs. It also
+//! gives open Ghostty tabs the id that Ghostty keeps for them, when their
+//! notes have none. docs/architecture.md explains it under Adopting open
+//! tabs.
 
 use std::path::Path;
 
@@ -16,7 +18,7 @@ use crate::procs::system::SystemTable;
 use crate::procs::{ProcInfo, START_TOLERANCE_MS};
 use crate::shells::{self, shell_name};
 use crate::store::Store;
-use crate::terminals::{self, Env, windows_terminal};
+use crate::terminals::{self, Env, ghostty, windows_terminal};
 
 /// The shells whose tabs kaeru adopts: the ones it has a line for, so that
 /// a tab that comes back is tracked fully.
@@ -49,7 +51,8 @@ pub struct Found {
     pub agents: Vec<AgentNote>,
 }
 
-/// Adopts the open tabs, for `kaeru adopt`, and prints a line for each.
+/// Adopts the open tabs, for `kaeru adopt`, and prints a line for each,
+/// and gives the open Ghostty tabs whose notes have no id their id.
 ///
 /// # Errors
 ///
@@ -61,14 +64,16 @@ pub fn adopt() -> Result<()> {
         bail!("kaeru's list is open in another tab. Try again once you closed it.");
     };
     let found = untracked(&store)?;
-    if found.shells.is_empty() {
-        println!("No open tabs to adopt. kaeru already tracks every tab that it can see.");
-        return Ok(());
-    }
-    let names: Vec<String> = found.shells.iter().map(terminal_name).collect();
+    let mut names: Vec<String> = found.shells.iter().map(terminal_name).collect();
+    names.push("Ghostty".into());
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut list = Checklist::new(&names);
     save(&store, &found, &mut list)?;
+    let filled = fill_ghostty_ids(&store);
+    if found.shells.is_empty() && filled.asked == 0 {
+        println!("No open tabs to adopt. kaeru already tracks every tab that it can see.");
+    }
+    filled.report(&mut list);
     Ok(())
 }
 
@@ -100,6 +105,7 @@ pub(super) fn offer(list: &mut Checklist) -> Result<()> {
     );
     if super::ask(&format!("  Track {them} too?"))? {
         save(&store, &found, list)?;
+        fill_ghostty_ids(&store).report(list);
     } else {
         list.line(
             Outcome::Skipped,
@@ -153,6 +159,123 @@ fn save(store: &Store, found: &Found, list: &mut Checklist) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// How many open Ghostty tabs had no id in their notes, and how many of
+/// them got one.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Filled {
+    asked: usize,
+    got: usize,
+}
+
+impl Filled {
+    /// Prints what the ids mean, or nothing when no tab needed one.
+    fn report(&self, list: &mut Checklist) {
+        if self.asked == 0 {
+            return;
+        }
+        let tabs = |count: usize| {
+            if count == 1 {
+                "1 tab".to_string()
+            } else {
+                format!("{count} tabs")
+            }
+        };
+        if self.got > 0 {
+            list.line(
+                Outcome::Added,
+                "Ghostty",
+                &format!(
+                    "{} now have Ghostty's id, so kaeru resumes their agent sessions when \
+                     Ghostty brings them back",
+                    tabs(self.got)
+                ),
+            );
+        }
+        let missed = self.asked - self.got;
+        if missed > 0 {
+            list.line(
+                Outcome::Note,
+                "Ghostty",
+                &format!(
+                    "{} didn't say their id. A program in them may have set their title at \
+                     the same moment. Run kaeru adopt again to try once more.",
+                    tabs(missed)
+                ),
+            );
+        }
+    }
+}
+
+/// Gives each open Ghostty tab whose note has no id the id that Ghostty
+/// keeps for it, which [`ghostty::probe_tab_ids_of`] reads, so that kaeru
+/// knows the tab when Ghostty brings it back. Tabs that opened before kaeru
+/// read Ghostty's ids, and adopted tabs, have none. Only macOS has them.
+fn fill_ghostty_ids(store: &Store) -> Filled {
+    if !cfg!(target_os = "macos") {
+        return Filled::default();
+    }
+    let waiting: Vec<(std::path::PathBuf, ShellNote)> = store
+        .notes()
+        .into_iter()
+        .filter_map(|stored| match stored.note {
+            Note::Shell(shell) if needs_ghostty_id(&shell) => Some((stored.path, shell)),
+            _ => None,
+        })
+        .collect();
+    if waiting.is_empty() {
+        return Filled::default();
+    }
+    let mut table = SystemTable::snapshot();
+    let pids: Vec<u32> = waiting.iter().map(|(_, shell)| shell.process.pid).collect();
+    let processes = table.details(&pids);
+    let open: Vec<(std::path::PathBuf, ShellNote)> = waiting
+        .into_iter()
+        .filter(|(_, shell)| processes.iter().any(|process| process.is(&shell.process)))
+        .collect();
+    let pids: Vec<u32> = open.iter().map(|(_, shell)| shell.process.pid).collect();
+    let ids = ghostty::probe_tab_ids_of(&pids);
+    let mut filled = Filled {
+        asked: open.len(),
+        got: 0,
+    };
+    for ((path, _), id) in open.iter().zip(ids) {
+        let Some(id) = id else { continue };
+        // The note as it is now, which kaeru may have changed meanwhile.
+        let Ok(Note::Shell(shell)) = store.read(path) else {
+            continue;
+        };
+        let Some(updated) = with_tab_id(&shell, id) else {
+            continue;
+        };
+        match store.save(&Note::Shell(updated)) {
+            Ok(_) => filled.got += 1,
+            Err(error) => store.log(&format!("adopt: {error:#}")),
+        }
+    }
+    filled
+}
+
+/// Returns whether a shell note's tab is a Ghostty tab without an id.
+fn needs_ghostty_id(shell: &ShellNote) -> bool {
+    shell
+        .terminal
+        .as_ref()
+        .is_some_and(|terminal| terminal.adapter == "ghostty" && terminal.tab_id.is_none())
+}
+
+/// Returns a Ghostty tab's note with the id `id`, or `None` when it isn't
+/// one that needs it.
+fn with_tab_id(shell: &ShellNote, id: String) -> Option<ShellNote> {
+    if !needs_ghostty_id(shell) {
+        return None;
+    }
+    let mut updated = shell.clone();
+    if let Some(terminal) = &mut updated.terminal {
+        terminal.tab_id = Some(id);
+    }
+    Some(updated)
 }
 
 /// Returns the name of the terminal a shell note's tab runs in.
@@ -697,6 +820,25 @@ mod tests {
         let other =
             FakeTable::new(&[(22, None, "bash.exe", Some(90_000))]).with_cwd(22, r"C:\Windows");
         assert!(refreshed(bash, &other.get(22).unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_ghostty_tab_without_an_id_gets_one() {
+        let table = table();
+        let mut shell = shell_notes(&candidates(&table, &[20]), "win-1", 9_000).remove(0);
+        // A Windows Terminal tab isn't Ghostty's.
+        assert!(with_tab_id(&shell, ID.into()).is_none());
+        let terminal = shell.terminal.as_mut().unwrap();
+        terminal.adapter = "ghostty".into();
+        terminal.tab_id = None;
+        let updated = with_tab_id(&shell, ID.into()).unwrap();
+        assert_eq!(
+            updated.terminal.as_ref().unwrap().tab_id.as_deref(),
+            Some(ID)
+        );
+        assert_eq!(updated.cwd, shell.cwd);
+        // A tab that has its id keeps it.
+        assert!(with_tab_id(&updated, "other".into()).is_none());
     }
 
     #[test]

@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- On macOS, `kaeru adopt` asks Ghostty for the ids of its open tabs whose notes have none, such
+  as tabs opened before 0.1.9, also while an agent runs in them. With the id, kaeru resumes the
+  tab's session when Ghostty brings the tab back, instead of offering the tab again.
+
 ## [0.1.9] - 2026-12-02
 
 ### Added

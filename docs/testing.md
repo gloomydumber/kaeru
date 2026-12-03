@@ -179,6 +179,10 @@ tab, `claude` is the real Claude Code.
    back, and its first tab shows the list. Press Enter, as in step 4. Take the line out again.
 7. Run `false` in a tab with a prompt theme that shows failures, such as starship. The prompt
    shows the failure.
+8. With a kaeru older than 0.1.10, open a tab D, and a tab E with Claude Code, with one message
+   sent and waiting for you. Update kaeru, open a new tab, and run `kaeru adopt`: it says that 2
+   tabs now have Ghostty's id. D and E show their titles as before, and E's Claude Code works on.
+   `kaeru adopt` again finds nothing. Repeat step 5 with D and E.
 
 ### Linux terminals
 

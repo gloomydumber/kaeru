@@ -542,8 +542,17 @@ a terminal and a shell of its own, so it gets an id of its own. `kaeru resume` r
 same way, and `kaeru doctor` reports Ghostty's own restore as `ok` when it can read the id, and
 as a problem otherwise, with Ghostty older than 1.3, or with its AppleScript off
 (`macos-applescript = false`), and then says to set `window-save-state = never`. Ghostty asking
-itself needs no permission from macOS (verify). An adopted Ghostty tab has no id, because kaeru
-can't set another tab's title. A Ghostty that you start from a tab of
+itself needs no permission from macOS (verify).
+
+A tab that opened before kaeru read Ghostty's ids, or that kaeru adopted, has no id in its note.
+`kaeru adopt` gives each open one its id (`ghostty::probe_tab_ids_of`), the same way from
+outside: `ps` names the device of the tab's shell, such as `/dev/ttys012`, which is yours, and
+a title written there goes to Ghostty as the tab's own output does, also while a program such as
+an agent runs in the tab. It asks one tab at a time, reads every terminal's title first, and
+gives the tab back its title afterwards. A program that sets the title at the same moment, as
+an agent may while it works, leaves the tab without an id, and running `kaeru adopt` again tries
+once more. A program that prints at the same moment could show the token's escape sequence
+mixed into its output on screen, but not in its input (verify). A Ghostty that you start from a tab of
 another terminal also inherits that tab's variables, such as Terminal's `TERM_SESSION_ID`, which
 Ghostty leaves as they are, so the adapter goes by `TERM_PROGRAM` and the process tree.
 
@@ -790,6 +799,9 @@ Linux).
   `codex::window_of`, as it places a session of Codex's shared server. When a window could
   show more than one, as after `/new`, it takes the one whose file changed last. The note
   records the file, which resuming needs.
+
+`kaeru adopt` also gives open Ghostty tabs whose notes have no id the id that Ghostty keeps
+for them, as [Ghostty](#ghostty) describes.
 
 An adopted tab's shell note has `adopted_ms`, when kaeru adopted it. An older kaeru ignores the
 field. The tab is otherwise like any other: the rule decides what its note means, the picker

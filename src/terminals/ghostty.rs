@@ -4,7 +4,8 @@
 //! `/bin/sh -c`. On macOS, it brings back its own tabs after a crash, or a
 //! quit that keeps windows, each with the id that its AppleScript gives the
 //! tab's terminal. It doesn't tell the tab's shell that id, so kaeru finds
-//! it with [`probe_tab_id`]. On Linux, Ghostty doesn't bring back its tabs.
+//! it with [`probe_tab_id`], or, for tabs that are already open, with
+//! [`probe_tab_ids_of`]. On Linux, Ghostty doesn't bring back its tabs.
 
 use std::path::Path;
 
@@ -119,6 +120,23 @@ end run"#;
 #[cfg(target_os = "macos")]
 const PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// The AppleScript that returns each Ghostty terminal's id and title, one
+/// terminal per line, with a tab character between the two.
+#[cfg(target_os = "macos")]
+const TERMINAL_TITLES: &str = r#"on run argv
+    set separator to character id 9
+    set listed to {}
+    with timeout of 5 seconds
+        tell application id "com.mitchellh.ghostty"
+            repeat with candidate in terminals
+                set end of listed to (id of candidate as text) & separator & (name of candidate)
+            end repeat
+        end tell
+    end timeout
+    set AppleScript's text item delimiters to linefeed
+    return listed as text
+end run"#;
+
 /// Returns the id of the Ghostty terminal that this process runs in, which
 /// Ghostty keeps when it brings the tab back, or `None` when it can't be
 /// read. Ghostty doesn't tell the tab's shell the id, and its AppleScript
@@ -130,26 +148,121 @@ const PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 pub fn probe_tab_id() -> Option<String> {
     use std::io::Write;
 
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.subsec_nanos());
-    let token = format!("kaeru-{}-{nanos:x}", std::process::id());
     let mut tty = std::fs::OpenOptions::new()
         .write(true)
         .open("/dev/tty")
         .ok()?;
-    tty.write_all(title_sequence(&token).as_bytes()).ok()?;
-    tty.flush().ok()?;
-    let printed = applescript::output(TERMINAL_WITH_TITLE, &[token], PROBE_LIMIT);
+    let id = probe(&mut tty);
     let _ = tty.write_all(title_sequence("").as_bytes());
     let _ = tty.flush();
-    the_one_id(&printed.ok()?)
+    id
 }
 
 /// Returns `None`: Ghostty brings back its own tabs only on macOS.
 #[cfg(not(target_os = "macos"))]
 pub fn probe_tab_id() -> Option<String> {
     None
+}
+
+/// Returns the ids of the Ghostty terminals that the shells with the ids
+/// `pids` run in, in the same order, with `None` for a shell whose id can't
+/// be read. It works as [`probe_tab_id`] does, from outside the tabs: it
+/// writes each title to the shell's terminal device, which goes to Ghostty
+/// as the tab's own output does, and then gives the tab back the title it
+/// had. It asks one tab at a time, so that each token is the only one.
+#[cfg(target_os = "macos")]
+pub fn probe_tab_ids_of(pids: &[u32]) -> Vec<Option<String>> {
+    use std::io::Write;
+
+    let before_probe = applescript::output(TERMINAL_TITLES, &[], PROBE_LIMIT)
+        .map(|printed| titles(&printed))
+        .unwrap_or_default();
+    let ttys = std::process::Command::new("ps")
+        .arg("-o")
+        .arg("pid=,tty=")
+        .arg("-p")
+        .arg(
+            pids.iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        )
+        .output()
+        .map(|output| devices(&String::from_utf8_lossy(&output.stdout)))
+        .unwrap_or_default();
+    pids.iter()
+        .map(|pid| {
+            let (_, device) = ttys.iter().find(|(shell, _)| shell == pid)?;
+            let mut tty = std::fs::OpenOptions::new().write(true).open(device).ok()?;
+            let id = probe(&mut tty);
+            let before = id
+                .as_deref()
+                .and_then(|id| before_probe.iter().find(|(terminal, _)| terminal == id))
+                .map_or("", |(_, title)| title.as_str());
+            let _ = tty.write_all(title_sequence(before).as_bytes());
+            let _ = tty.flush();
+            id
+        })
+        .collect()
+}
+
+/// Returns nothing for each shell: Ghostty brings back its own tabs only on
+/// macOS.
+#[cfg(not(target_os = "macos"))]
+pub fn probe_tab_ids_of(pids: &[u32]) -> Vec<Option<String>> {
+    vec![None; pids.len()]
+}
+
+/// Sets the title of the tab whose terminal device is `tty` to a token that
+/// is new each time, and returns the id of the one Ghostty terminal that
+/// shows it. The caller sets the title again.
+#[cfg(target_os = "macos")]
+fn probe(tty: &mut std::fs::File) -> Option<String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static PROBES: AtomicU32 = AtomicU32::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let count = PROBES.fetch_add(1, Ordering::Relaxed);
+    let token = format!("kaeru-{}-{nanos:x}-{count}", std::process::id());
+    tty.write_all(title_sequence(&token).as_bytes()).ok()?;
+    tty.flush().ok()?;
+    let printed = applescript::output(TERMINAL_WITH_TITLE, &[token], PROBE_LIMIT).ok()?;
+    the_one_id(&printed)
+}
+
+/// Returns the ids and titles that [`TERMINAL_TITLES`] printed, skipping a
+/// line whose id isn't a UUID.
+#[cfg(any(target_os = "macos", test))]
+fn titles(printed: &str) -> Vec<(String, String)> {
+    printed
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(id, _)| crate::agents::is_uuid(id))
+        .map(|(id, title)| (id.to_string(), title.to_string()))
+        .collect()
+}
+
+/// Returns each process's terminal device from what `ps -o pid=,tty=`
+/// printed, such as `ttys012` for `/dev/ttys012`, skipping a process
+/// without one, which `ps` shows as `??`.
+#[cfg(any(target_os = "macos", test))]
+fn devices(printed: &str) -> Vec<(u32, std::path::PathBuf)> {
+    printed
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            let name = words.next()?;
+            let name = name.strip_prefix("/dev/").unwrap_or(name);
+            if !name.starts_with("tty") {
+                return None;
+            }
+            Some((pid, format!("/dev/{name}").into()))
+        })
+        .collect()
 }
 
 /// Returns the escape sequence that sets a terminal's title.
@@ -304,6 +417,22 @@ mod tests {
         assert_eq!(the_one_id(&format!("{id}\n{id}\n")), None);
         assert_eq!(the_one_id("tab-1\n"), None);
         assert_eq!(title_sequence("kaeru-1-a"), "\x1b]2;kaeru-1-a\x07");
+    }
+
+    #[test]
+    fn titles_and_devices_are_read_from_what_was_printed() {
+        let id = "00000000-0000-4000-8000-00000000000B";
+        assert_eq!(
+            titles(&format!("{id}\t~/code/api-server\ntab-1\tother\n{id}\t\n")),
+            [
+                (id.to_string(), "~/code/api-server".to_string()),
+                (id.to_string(), String::new())
+            ]
+        );
+        assert_eq!(
+            devices("  501 ttys012\n  502 ??\n  503\n"),
+            [(501, std::path::PathBuf::from("/dev/ttys012"))]
+        );
     }
 
     #[test]

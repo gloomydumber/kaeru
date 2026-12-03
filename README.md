@@ -129,7 +129,8 @@ question by accident.
 On macOS, Terminal and iTerm2 bring back their own tabs only sometimes, such as after a crash
 or a restart that reopens windows. Their tabs that come back say the same, and kaeru reopens
 the others. So does Ghostty, from version 1.3 on, where kaeru asks Ghostty which tab is which.
-With an older Ghostty, `kaeru doctor` asks you to set `window-save-state = never` in Ghostty's
+For Ghostty tabs that were open before kaeru 0.1.10, run `kaeru adopt` once in any tab with a
+plain prompt, which asks Ghostty about them too. With an older Ghostty, `kaeru doctor` asks you to set `window-save-state = never` in Ghostty's
 config, which leaves bringing back tabs to kaeru.
 
 On Linux, GNOME Terminal and WezTerm bring back tabs as tabs of the window that shows the list.
@@ -202,7 +203,7 @@ GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
 | `kaeru` | Shows the tabs that are waiting to come back, and reopens the ones you pick. |
 | `kaeru list` | Prints the tabs that kaeru tracks, one line each: the open ones, and the ones waiting to come back. |
 | `kaeru install` | Sets kaeru up, as [Install](#install) describes. |
-| `kaeru adopt` | Tracks the tabs that were open before kaeru was set up, and the Claude Code and Codex sessions in them, without changing the tabs. |
+| `kaeru adopt` | Tracks the tabs that were open before kaeru was set up, and the Claude Code and Codex sessions in them, without changing the tabs. On macOS, it also asks Ghostty for the ids of its open tabs that kaeru doesn't have yet. |
 | `kaeru doctor` | Checks the setup, and says what to fix. |
 | `kaeru options` | Shows the options, and lets you change them. `o` in the list shows them too. |
 | `kaeru resume` | Resumes the agent session that ran in this tab, in a terminal that brought the tab back by itself, such as Warp. |
