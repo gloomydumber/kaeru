@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-03
+
 ### Added
 
 - On macOS, `kaeru doctor` counts the open Ghostty tabs that kaeru tracks, and says how many
@@ -224,7 +226,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - Building kaeru needs Rust 1.89 or newer.
 
-[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.10...HEAD
+[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.11...HEAD
+[0.1.11]: https://github.com/gloomydumber/kaeru/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/gloomydumber/kaeru/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/gloomydumber/kaeru/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/gloomydumber/kaeru/compare/v0.1.7...v0.1.8
