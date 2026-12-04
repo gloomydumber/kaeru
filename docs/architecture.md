@@ -743,9 +743,11 @@ because those tabs would never come back. The same file holds `codex-no-daemon`,
 ## Setting up
 
 `kaeru install` changes files that aren't kaeru's, so it shows each change and asks first, and
-`kaeru uninstall` takes out exactly what it added. When there are two changes or more, it lists
-them all and asks once (`install::approve`): Enter makes them all, `n` none, and `e` asks about
-each, as with a single change. The question about Codex's `--no-daemon`, and the one about
+`kaeru uninstall` takes out exactly what it added. When there are two changes or more, each of
+them lists them all and asks once (`install::approve`): Enter makes them all, `n` none, and `e`
+asks about each, as with a single change. Both print the same checklist as `kaeru doctor`.
+`kaeru uninstall` asks on its own whether to delete kaeru's notes and options, and no is the
+default, because they can't be brought back. The question about Codex's `--no-daemon`, and the one about
 adopting open tabs, are choices rather than setup, so they are always asked on their own.
 
 - PowerShell profiles: the current user's console profile of Windows PowerShell, and of

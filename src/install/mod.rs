@@ -80,14 +80,16 @@ fn hook_files() -> Vec<HookFile> {
     files
 }
 
-/// What happened to one part of the setup, which `kaeru install` prints as a
-/// colored label, as `kaeru doctor` does.
+/// What happened to one part of the setup, which `kaeru install` and
+/// `kaeru uninstall` print as a colored label, as `kaeru doctor` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     /// It was set up already.
     Ok,
     /// kaeru set it up now.
     Added,
+    /// kaeru took it out now.
+    Removed,
     /// You answered no.
     Skipped,
     /// Something is worth knowing.
@@ -102,6 +104,7 @@ impl Outcome {
         match self {
             Outcome::Ok => "ok",
             Outcome::Added => "added",
+            Outcome::Removed => "removed",
             Outcome::Skipped => "skipped",
             Outcome::Note => "note",
             Outcome::Problem => "problem",
@@ -111,7 +114,7 @@ impl Outcome {
     /// Returns the label's color.
     fn color(self) -> Color {
         match self {
-            Outcome::Ok | Outcome::Added => Color::Green,
+            Outcome::Ok | Outcome::Added | Outcome::Removed => Color::Green,
             Outcome::Skipped | Outcome::Note => Color::Yellow,
             Outcome::Problem => Color::Red,
         }
@@ -295,14 +298,24 @@ fn explain(name: &str, change: &str, path: &Path) {
 /// phrase that the profile's path ends.
 const PROFILE_CHANGE: &str = "kaeru adds 2 lines to the end of";
 
+/// What `kaeru uninstall` does to a shell profile that has kaeru's lines, as
+/// a phrase that the profile's path ends.
+const PROFILE_REMOVAL: &str = "kaeru takes its lines out of";
+
+/// Returns what `kaeru uninstall` does to an agent's file that has the hook
+/// that runs `command`, as a phrase that the file's path ends.
+fn hook_removal(command: &str) -> String {
+    format!("kaeru takes out its SessionStart hook that runs {command:?} from")
+}
+
 /// Returns what `kaeru install` does to an agent's file that lacks the hook
 /// that runs `command`, as a phrase that the file's path ends.
 fn hook_change(command: &str) -> String {
     format!("kaeru adds a SessionStart hook that runs {command:?} to")
 }
 
-/// How `kaeru install` decides about the changes it would make to files that
-/// aren't kaeru's.
+/// How `kaeru install` and `kaeru uninstall` decide about the changes they
+/// would make to files that aren't kaeru's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Approval {
     /// You said yes to all of them at once.
@@ -313,7 +326,8 @@ enum Approval {
     Each,
 }
 
-/// A change that `kaeru install` would make to a file that isn't kaeru's.
+/// A change that `kaeru install` or `kaeru uninstall` would make to a file
+/// that isn't kaeru's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Change {
     /// The shell or agent that the change is for.
@@ -361,11 +375,42 @@ fn planned_changes(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
     changes
 }
 
-/// Shows the changes that `kaeru install` would make, when there are two or
-/// more, and asks once whether to make all of them, none, or to decide on
-/// each. With one change or none, kaeru asks about each one, as there is at
-/// most one question.
-fn approve(changes: &[Change], names: &[&str]) -> Result<Approval> {
+/// Returns the changes that `kaeru uninstall` would make: taking kaeru's
+/// lines out of each shell profile that has them, and its hook out of each
+/// agent's file that has it. A file that can't be read isn't listed, and
+/// uninstalling fails with the reason later.
+fn planned_removals(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for profile in profiles {
+        let has_line = read_or_empty(&profile.path)
+            .ok()
+            .and_then(|bytes| profile::has_line(&bytes, profile.kind).ok())
+            == Some(true);
+        if has_line {
+            changes.push(Change {
+                name: profile.shell,
+                what: PROFILE_REMOVAL.into(),
+                path: profile.path.clone(),
+            });
+        }
+    }
+    for file in files {
+        if read_json(&file.path).is_ok_and(|root| hooks::has_hook(&root, file.command)) {
+            changes.push(Change {
+                name: file.agent,
+                what: hook_removal(file.command),
+                path: file.path.clone(),
+            });
+        }
+    }
+    changes
+}
+
+/// Shows the changes that `kaeru install` or `kaeru uninstall` would make,
+/// when there are two or more, and asks once, with `question`, whether to
+/// make all of them, none, or to decide on each. With one change or none,
+/// kaeru asks about each one, as there is at most one question.
+fn approve(changes: &[Change], names: &[&str], question: &str) -> Result<Approval> {
     if changes.len() < 2 {
         return Ok(Approval::Each);
     }
@@ -380,7 +425,7 @@ fn approve(changes: &[Change], names: &[&str]) -> Result<Approval> {
         );
     }
     loop {
-        print!("  Make all of them? [Y/n/e] (e: ask about each one) ");
+        print!("  {question} [Y/n/e] (e: ask about each one) ");
         io::stdout().flush()?;
         let mut line = String::new();
         if io::stdin().lock().read_line(&mut line)? == 0 {
@@ -444,7 +489,11 @@ pub fn install() -> Result<()> {
         .chain(files.iter().map(|file| file.agent))
         .chain(["Open tabs"])
         .collect();
-    let approval = approve(&planned_changes(&profiles, &files), &names)?;
+    let approval = approve(
+        &planned_changes(&profiles, &files),
+        &names,
+        "Make all of them?",
+    )?;
     let mut list = Checklist::new(&names);
     if profiles.is_empty() {
         list.line(
@@ -515,8 +564,11 @@ fn install_codex_no_daemon(list: &mut Checklist) -> Result<()> {
     Ok(())
 }
 
-/// Removes what `kaeru install` added, for `kaeru uninstall`. It asks before
-/// each change, and also offers to delete kaeru's notes and options.
+/// Removes what `kaeru install` added, for `kaeru uninstall`. Like
+/// `kaeru install`, it shows the changes it would make and asks once whether
+/// to make them all (or about each one), and prints a line for each part.
+/// It also offers to delete kaeru's notes and options, which you answer on
+/// its own, and which is no by default.
 ///
 /// # Errors
 ///
@@ -524,52 +576,104 @@ fn install_codex_no_daemon(list: &mut Checklist) -> Result<()> {
 /// file can't be read or written.
 pub fn uninstall() -> Result<()> {
     require_terminal("kaeru uninstall")?;
-    for profile in profile::profiles() {
+    let profiles = profile::profiles();
+    let files = hook_files();
+    let names: Vec<&str> = profiles
+        .iter()
+        .map(|profile| profile.shell)
+        .chain(files.iter().map(|file| file.agent))
+        .chain([NOTES])
+        .collect();
+    let approval = approve(
+        &planned_removals(&profiles, &files),
+        &names,
+        "Remove all of them?",
+    )?;
+    let mut list = Checklist::new(&names);
+    let mut removed = 0;
+    for profile in &profiles {
         let bytes = read_or_empty(&profile.path)?;
-        if profile::has_line(&bytes, profile.kind)?
-            && ask(&format!(
-                "Remove kaeru's lines from the {} profile, {}?",
-                profile.shell,
-                profile.path.display()
-            ))?
-        {
+        if !profile::has_line(&bytes, profile.kind)? {
+            continue;
+        }
+        if decide(
+            approval,
+            profile.shell,
+            PROFILE_REMOVAL,
+            &profile.path,
+            "  Remove them?",
+        )? {
             write_file(&profile.path, &profile::remove_line(&bytes, profile.kind)?)?;
-            println!("Removed.");
+            list.part(Outcome::Removed, profile.shell, "no longer loads kaeru");
+            removed += 1;
+        } else {
+            list.part(Outcome::Skipped, profile.shell, "still loads kaeru");
         }
     }
-    for file in hook_files() {
+    for file in &files {
         let mut root = read_json(&file.path)?;
-        if hooks::has_hook(&root, file.command)
-            && ask(&format!(
-                "Remove kaeru's hook from {}'s {}?",
-                file.agent,
-                file.path.display()
-            ))?
-        {
+        if !hooks::has_hook(&root, file.command) {
+            continue;
+        }
+        let change = hook_removal(file.command);
+        if decide(approval, file.agent, &change, &file.path, "  Remove it?")? {
             hooks::remove_hook(&mut root, file.command);
             write_json(&file.path, &root)?;
             let _ = fs::remove_file(backup_of(&file.path));
-            println!("Removed.");
+            list.part(Outcome::Removed, file.agent, "no longer runs kaeru's hook");
+            removed += 1;
+        } else {
+            list.part(Outcome::Skipped, file.agent, "still runs kaeru's hook");
         }
     }
     if let Some(config) = codex_config_with_hooks()
         && fs::read_to_string(&config).is_ok_and(|text| text.contains(CODEX_HOOK))
     {
-        println!(
-            "{} runs kaeru's hook. Take out its [[hooks.SessionStart]] entry with {CODEX_HOOK:?} \
-             yourself.",
-            config.display()
+        list.line(
+            Outcome::Note,
+            "Codex",
+            &format!(
+                "{} runs kaeru's hook: take out its [[hooks.SessionStart]] entry with \
+                 {CODEX_HOOK:?} yourself",
+                crate::tui::home_as_tilde(&config.display().to_string())
+            ),
         );
     }
     let store = Store::open()?;
-    if ask_default_no(&format!(
-        "Also delete kaeru's notes, log and options, in {}?",
-        store.dir().display()
-    ))? {
-        store.delete_all()?;
-        println!("Deleted.");
+    let dir = crate::tui::home_as_tilde(&store.dir().display().to_string());
+    if store.dir().exists() {
+        if ask_default_no(&format!(
+            "\nAlso delete kaeru's notes, log and options, in {dir}?"
+        ))? {
+            store.delete_all()?;
+            list.part(
+                Outcome::Removed,
+                NOTES,
+                "kaeru's notes, log and options are deleted",
+            );
+            removed += 1;
+        } else {
+            list.part(Outcome::Skipped, NOTES, &format!("kept in {dir}"));
+        }
+    }
+    match removed {
+        0 => list.finish(Outcome::Note, "Nothing was removed."),
+        _ => list.finish(Outcome::Ok, &removed_text(removed)),
     }
     Ok(())
+}
+
+/// The name of the line about kaeru's own files, in `kaeru uninstall`.
+const NOTES: &str = "Notes";
+
+/// Returns the line that ends `kaeru uninstall` when it removed `parts`
+/// parts, one or more.
+fn removed_text(parts: usize) -> String {
+    if parts == 1 {
+        "Removed 1 part. To remove kaeru itself, delete the kaeru program.".into()
+    } else {
+        format!("Removed {parts} parts. To remove kaeru itself, delete the kaeru program.")
+    }
 }
 
 /// Adds kaeru's lines to a shell profile, after asking, and prints its line.
@@ -855,6 +959,41 @@ mod tests {
             name: None,
         }];
         assert!(planned_changes(&[], &missing).is_empty());
+    }
+
+    #[test]
+    fn the_planned_removals_are_the_files_that_have_kaeru() {
+        let dir = tempfile::tempdir().unwrap();
+        let profiles = [Profile {
+            shell: "zsh",
+            path: dir.path().join(".zshrc"),
+            kind: profile::Kind::Zsh,
+        }];
+        let files = [HookFile {
+            agent: "Claude Code",
+            path: dir.path().join("settings.json"),
+            command: CLAUDE_HOOK,
+            name: None,
+        }];
+        assert!(planned_removals(&profiles, &files).is_empty());
+        fs::write(
+            &profiles[0].path,
+            profile::add_line(b"", profile::Kind::Zsh).unwrap(),
+        )
+        .unwrap();
+        let mut root = json!({});
+        hooks::add_hook(&mut root, CLAUDE_HOOK, None).unwrap();
+        write_json(&files[0].path, &root).unwrap();
+        let removals = planned_removals(&profiles, &files);
+        let names: Vec<&str> = removals.iter().map(|change| change.name).collect();
+        assert_eq!(names, ["zsh", "Claude Code"]);
+        assert_eq!(removals[0].what, PROFILE_REMOVAL);
+    }
+
+    #[test]
+    fn the_last_line_of_uninstall_counts_in_plain_words() {
+        assert!(removed_text(1).starts_with("Removed 1 part."));
+        assert!(removed_text(3).starts_with("Removed 3 parts."));
     }
 
     #[test]

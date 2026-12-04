@@ -262,7 +262,7 @@ until then, its tab comes back as a plain shell. Claude Code runs its hook as so
 | `kaeru doctor` | Checks the setup, and says what to fix. |
 | `kaeru options` | Shows the options, and lets you change them. `o` in the list shows them too. |
 | `kaeru resume` | Resumes the agent session that ran in this tab, in a terminal that brought the tab back by itself, such as Warp. |
-| `kaeru uninstall` | Takes out everything that `kaeru install` added, asking before each change. It can also delete kaeru's notes and options. |
+| `kaeru uninstall` | Takes out everything that `kaeru install` added. Like `kaeru install`, it lists the changes and asks once, and prints a line for each part. It can also delete kaeru's notes and options. |
 
 kaeru learns less about an adopted tab than about a new one, because it reads the tab from
 outside. It updates the tab's folder whenever kaeru runs, such as when you open a new tab, so a
@@ -307,7 +307,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M3 | Warp: resume agent sessions in the tabs that Warp brings back | done |
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | done |
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | done, tested without a real Linux desktop (verify) |
-| M6 | The list and messages: easier to read and use, on Windows first, then macOS and Linux | planned |
+| M6 | The list and messages: easier to read and use, on Windows first, then macOS and Linux | done, tested on Windows and macOS; Linux not yet on a real desktop (verify) |
 | M7 | Popular add-ons of each shell and terminal, one at a time, such as Oh My Zsh, Powerlevel10k, Oh My Posh and starship | planned |
 
 `kaeru adopt` is tested on Windows. On macOS and Linux it is built on the same process

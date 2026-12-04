@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Changed
+
+- `kaeru uninstall` lists the changes it would make and asks once whether to make them all, as
+  `kaeru install` does, and prints a line for each part, with a colored label.
+
 ## [0.1.13] - 2026-12-04
 
 ### Changed
