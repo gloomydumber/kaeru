@@ -164,6 +164,9 @@ tab, `claude` is the real Claude Code.
    A: it says that no session waits there.
 7. Run `false` in a tab with a prompt theme that shows failures, such as starship. The prompt
    shows the failure.
+8. Open two windows: one with tabs A and B, B with Claude Code, and one with tabs C, D and E.
+   Quit iTerm2 with Cmd+Q and start it again, and press Enter in the list. A and B come back
+   together in one window, and C, D and E in another.
 
 ### Ghostty
 
@@ -190,6 +193,8 @@ tab, `claude` is the real Claude Code.
    tabs now have Ghostty's id. D and E show their titles as before, and E's Claude Code works on.
    `kaeru adopt` again finds nothing, and `kaeru doctor` says that all open tabs have Ghostty's
    id. Repeat step 5 with D and E.
+9. Repeat step 8 of iTerm2 in Ghostty, answering Close Ghostty when you quit it: each window's
+   tabs come back together in a window of their own.
 
 ### Linux terminals
 
