@@ -166,7 +166,7 @@ end run"#;
 #[cfg(target_os = "macos")]
 pub fn windows_of_terminals() -> Vec<(String, String)> {
     applescript::output(TERMINAL_WINDOWS, &[], PROBE_LIMIT)
-        .map(|printed| by_terminal(&printed))
+        .map(|printed| applescript::by_id(&printed))
         .unwrap_or_default()
 }
 
@@ -214,7 +214,7 @@ pub fn probe_tab_ids_of(pids: &[u32]) -> Vec<Option<String>> {
     use std::io::Write;
 
     let before_probe = applescript::output(TERMINAL_TITLES, &[], PROBE_LIMIT)
-        .map(|printed| by_terminal(&printed))
+        .map(|printed| applescript::by_id(&printed))
         .unwrap_or_default();
     let ttys = std::process::Command::new("ps")
         .arg("-o")
@@ -270,19 +270,6 @@ fn probe(tty: &mut std::fs::File) -> Option<String> {
     tty.flush().ok()?;
     let printed = applescript::output(TERMINAL_WITH_TITLE, &[token], PROBE_LIMIT).ok()?;
     the_one_id(&printed)
-}
-
-/// Returns the terminal ids and the text after each that
-/// [`TERMINAL_TITLES`] or [`TERMINAL_WINDOWS`] printed, skipping a line
-/// whose id isn't a UUID.
-#[cfg(any(target_os = "macos", test))]
-fn by_terminal(printed: &str) -> Vec<(String, String)> {
-    printed
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .filter(|(id, _)| crate::agents::is_uuid(id))
-        .map(|(id, title)| (id.to_string(), title.to_string()))
-        .collect()
 }
 
 /// Returns each process's terminal device from what `ps -o pid=,tty=`
@@ -468,7 +455,7 @@ mod tests {
     fn titles_and_devices_are_read_from_what_was_printed() {
         let id = "00000000-0000-4000-8000-00000000000B";
         assert_eq!(
-            by_terminal(&format!("{id}\t~/code/api-server\ntab-1\tother\n{id}\t\n")),
+            applescript::by_id(&format!("{id}\t~/code/api-server\ntab-1\tother\n{id}\t\n")),
             [
                 (id.to_string(), "~/code/api-server".to_string()),
                 (id.to_string(), String::new())

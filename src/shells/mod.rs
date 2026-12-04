@@ -234,13 +234,15 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
     let mut note = shell_note(pid, &lineage, &env, &session, cwd)?;
     // A shell that loads its profile again keeps its note, so only a new
     // tab looks for an id that its terminal doesn't tell it.
-    let mut new_ghostty_tab = false;
+    let mut windows_of = None;
     if let Some(Note::Shell(shell)) = &mut note
         && !store.path_of(&Note::Shell(shell.clone())).exists()
         && let Some(terminal) = &mut shell.terminal
     {
         terminals::find_tab_id(terminal);
-        new_ghostty_tab = terminal.adapter == "ghostty" && terminal.tab_id.is_some();
+        if terminal.tab_id.is_some() && terminals::tells_windows(&terminal.adapter) {
+            windows_of = Some(terminal.adapter.clone());
+        }
     }
     let console = note
         .as_ref()
@@ -254,9 +256,9 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
         None => None,
     };
     // A new tab may be in a new window, and other tabs may have moved since
-    // the last one opened, so every Ghostty tab's note learns its window.
-    if new_ghostty_tab {
-        crate::install::adopt::note_ghostty_windows(store);
+    // the last one opened, so every tab of its terminal learns its window.
+    if let Some(adapter) = &windows_of {
+        crate::install::adopt::note_windows(store, adapter);
     }
     crate::install::adopt::refresh(store, &mut table);
     let reviewed = store::review(store, &table, &session, &config);

@@ -87,3 +87,16 @@ pub fn output(script: &str, arguments: &[String], limit: std::time::Duration) ->
     }
     Ok(printed)
 }
+
+/// Returns the pairs that a script printed one per line, with a tab
+/// character between the two, such as a tab's id and its window's id,
+/// skipping a line whose first part isn't a UUID.
+#[cfg(any(target_os = "macos", test))]
+pub fn by_id(printed: &str) -> Vec<(String, String)> {
+    printed
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(id, _)| crate::agents::is_uuid(id))
+        .map(|(id, value)| (id.to_string(), value.to_string()))
+        .collect()
+}

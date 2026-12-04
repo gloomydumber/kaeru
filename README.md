@@ -137,14 +137,14 @@ Run `kaeru resume` in that tab to continue the session there. kaeru doesn't ask 
 when the tab opens, because Warp is still setting the tab up then, and could answer the
 question by accident.
 
-On macOS, Terminal and iTerm2 bring back their own tabs only sometimes, such as after a crash
-or a restart that reopens windows. Their tabs that come back say the same, and kaeru reopens
-the others. So does Ghostty, from version 1.3 on, where kaeru asks Ghostty which tab is which.
-For Ghostty tabs that were open before kaeru 0.1.10, run `kaeru adopt` once in any tab with a
-plain prompt, which asks Ghostty about them too. When kaeru reopens Ghostty tabs from several
-windows, each window's tabs come back together: the first window's in the window where you ran
-`kaeru`, and each other window's in a new window. With an older Ghostty, `kaeru doctor` asks you to set `window-save-state = never` in Ghostty's
-config, which leaves bringing back tabs to kaeru.
+On macOS, Terminal and iTerm2 bring back their own tabs only sometimes, such as after a crash or a
+restart that reopens windows. Their tabs that come back say the same, and kaeru reopens the others.
+So does Ghostty, from version 1.3 on, where kaeru asks Ghostty which tab is which. For Ghostty tabs
+that were open before kaeru 0.1.10, run `kaeru adopt` once in any tab with a plain prompt, which
+asks Ghostty about them too. When kaeru reopens Ghostty or iTerm2 tabs from several windows, each
+window's tabs come back together: the first window's in the window where you ran `kaeru`, and each
+other window's in a new window. With an older Ghostty, `kaeru doctor` asks you to set
+`window-save-state = never` in Ghostty's config, which leaves bringing back tabs to kaeru.
 
 On Linux, GNOME Terminal and WezTerm bring back tabs as tabs of the window that shows the list.
 kitty and Ghostty don't let other programs open tabs, so there each tab comes back as a window.

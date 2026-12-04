@@ -208,6 +208,24 @@ pub fn terminal_ref(
     })
 }
 
+/// Says whether kaeru keeps the window of the terminal `adapter`'s tabs,
+/// which only Ghostty and iTerm2 on macOS tell, so that tabs come back in
+/// their windows (see [`windows_of_tabs`]).
+pub fn tells_windows(adapter: &str) -> bool {
+    cfg!(target_os = "macos") && matches!(adapter, "ghostty" | "iterm2")
+}
+
+/// Returns the id of each open tab of the terminal `adapter`, as its notes
+/// keep it in `tab_id`, and the id of the tab's window, or nothing for a
+/// terminal that doesn't tell its windows.
+pub fn windows_of_tabs(adapter: &str) -> Vec<(String, String)> {
+    match adapter {
+        "ghostty" => ghostty::windows_of_terminals(),
+        "iterm2" => iterm2::windows_of_sessions(),
+        _ => Vec::new(),
+    }
+}
+
 /// Finds a tab's id where the terminal doesn't tell the tab's shell, which
 /// is Ghostty on macOS (see [`ghostty::probe_tab_id`]), and adds it to
 /// `terminal`. It writes to the tab, so only the tab's own shell, or a

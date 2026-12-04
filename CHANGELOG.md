@@ -13,6 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 - `kaeru uninstall` lists the changes it would make and asks once whether to make them all, as
   `kaeru install` does, and prints a line for each part, with a colored label.
 
+### Fixed
+
+- iTerm2 tabs from several windows come back in their own windows, as Ghostty's do since 0.1.13,
+  instead of all in iTerm2's current window. Tabs that are already open learn their window when
+  the next tab opens, or when you run `kaeru adopt`.
+
 ## [0.1.13] - 2026-12-04
 
 ### Changed

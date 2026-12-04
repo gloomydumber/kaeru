@@ -80,7 +80,7 @@ pub fn adopt() -> Result<()> {
     let mut list = Checklist::new(&names);
     save(&store, &found, &mut list)?;
     let filled = fill_ghostty_ids(&store);
-    note_ghostty_windows(&store);
+    note_all_windows(&store);
     if found.shells.is_empty() && filled.asked == 0 {
         println!("No open tabs to adopt. kaeru already tracks every tab that it can see.");
     }
@@ -117,7 +117,7 @@ pub(super) fn offer(list: &mut Checklist) -> Result<()> {
     if super::ask(&format!("  Track {them} too?"))? {
         save(&store, &found, list)?;
         fill_ghostty_ids(&store).report(list);
-        note_ghostty_windows(&store);
+        note_all_windows(&store);
     } else {
         list.line(
             Outcome::Skipped,
@@ -283,33 +283,34 @@ fn fill_ghostty_ids(store: &Store) -> Filled {
     filled
 }
 
-/// Writes into the notes of Ghostty's open tabs the window that each tab is
-/// in now, which [`ghostty::windows_of_terminals`] reads, so that tabs that
-/// kaeru reopens together come back in their windows. A new tab's shell
-/// runs it, and so does `kaeru adopt`, so the notes show the windows as
-/// they were when the last tab opened. Only macOS has them.
-pub fn note_ghostty_windows(store: &Store) {
-    if !cfg!(target_os = "macos") {
+/// Writes into the notes of the open tabs of the terminal `adapter` the
+/// window that each tab is in now, which [`terminals::windows_of_tabs`]
+/// reads, so that tabs that kaeru reopens together come back in their
+/// windows. A new tab's shell runs it, and so does `kaeru adopt`, so the
+/// notes show the windows as they were when the last tab opened. Only
+/// Ghostty and iTerm2 on macOS tell their windows.
+pub fn note_windows(store: &Store, adapter: &str) {
+    if !terminals::tells_windows(adapter) {
         return;
     }
     let notes = store.notes();
     let has_id = |note: &Note| {
         note.terminal()
-            .is_some_and(|terminal| terminal.adapter == "ghostty" && terminal.tab_id.is_some())
+            .is_some_and(|terminal| terminal.adapter == adapter && terminal.tab_id.is_some())
     };
     if !notes.iter().any(|stored| has_id(&stored.note)) {
         return;
     }
-    let windows = ghostty::windows_of_terminals();
+    let windows = terminals::windows_of_tabs(adapter);
     for stored in notes {
-        if with_window(&stored.note, &windows).is_none() {
+        if with_window(&stored.note, adapter, &windows).is_none() {
             continue;
         }
         // The note as it is now, which kaeru may have changed meanwhile.
         let Some(updated) = store
             .read(&stored.path)
             .ok()
-            .and_then(|note| with_window(&note, &windows))
+            .and_then(|note| with_window(&note, adapter, &windows))
         else {
             continue;
         };
@@ -319,16 +320,17 @@ pub fn note_ghostty_windows(store: &Store) {
     }
 }
 
-/// Returns a Ghostty tab's note with the window that `windows` gives its
-/// terminal, or `None` when that isn't a change: the note isn't a Ghostty
-/// tab's, or its terminal isn't listed, or the note already has that window.
-fn with_window(note: &Note, windows: &[(String, String)]) -> Option<Note> {
+/// Returns the note of a tab of the terminal `adapter` with the window that
+/// `windows` gives its tab, or `None` when that isn't a change: the note is
+/// another terminal's, or its tab isn't listed, or the note already has
+/// that window.
+fn with_window(note: &Note, adapter: &str, windows: &[(String, String)]) -> Option<Note> {
     let terminal = note.terminal()?;
-    if terminal.adapter != "ghostty" {
+    if terminal.adapter != adapter {
         return None;
     }
     let id = terminal.tab_id.as_deref()?;
-    let (_, window) = windows.iter().find(|(terminal, _)| terminal == id)?;
+    let (_, window) = windows.iter().find(|(tab, _)| tab == id)?;
     if terminal.window.as_deref() == Some(window) {
         return None;
     }
@@ -339,6 +341,14 @@ fn with_window(note: &Note, windows: &[(String, String)]) -> Option<Note> {
     }?;
     terminal.window = Some(window.clone());
     Some(updated)
+}
+
+/// Writes into the notes of every open tab the window it is in now, for
+/// each terminal that tells its windows (see [`note_windows`]).
+fn note_all_windows(store: &Store) {
+    for adapter in ["ghostty", "iterm2"] {
+        note_windows(store, adapter);
+    }
 }
 
 /// Returns the line that `kaeru adopt` prints before it asks Ghostty for the
@@ -999,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ghostty_tab_learns_the_window_it_is_in() {
+    fn a_tab_learns_the_window_it_is_in() {
         let table = table();
         let mut shell = shell_notes(&candidates(&table, &[20]), "win-1", 9_000).remove(0);
         let windows = [
@@ -1007,12 +1017,14 @@ mod tests {
             ("other".to_string(), "window-a".to_string()),
         ];
         // A Windows Terminal tab isn't Ghostty's.
-        assert!(with_window(&Note::Shell(shell.clone()), &windows).is_none());
+        assert!(with_window(&Note::Shell(shell.clone()), "ghostty", &windows).is_none());
         let terminal = shell.terminal.as_mut().unwrap();
         terminal.adapter = "ghostty".into();
         terminal.tab_id = Some(ID.into());
         terminal.window = Some("window-a".into());
-        let Some(Note::Shell(updated)) = with_window(&Note::Shell(shell.clone()), &windows) else {
+        let Some(Note::Shell(updated)) =
+            with_window(&Note::Shell(shell.clone()), "ghostty", &windows)
+        else {
             panic!("the tab moved to another window");
         };
         assert_eq!(
@@ -1021,8 +1033,8 @@ mod tests {
         );
         assert_eq!(updated.cwd, shell.cwd);
         // A tab that is still in its window, or isn't listed, has no change.
-        assert!(with_window(&Note::Shell(updated.clone()), &windows).is_none());
-        assert!(with_window(&Note::Shell(updated), &windows[1..]).is_none());
+        assert!(with_window(&Note::Shell(updated.clone()), "ghostty", &windows).is_none());
+        assert!(with_window(&Note::Shell(updated), "ghostty", &windows[1..]).is_none());
     }
 
     #[test]

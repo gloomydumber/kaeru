@@ -509,7 +509,11 @@ the tab id, which stays the same when iTerm2 brings the tab back.
 
 kaeru reopens a tab with AppleScript's `create tab`, in iTerm2's current window and with the tab's
 profile, or with the default profile when that profile is gone, and in a new window when iTerm2
-has none. It then types the tab's line into the new tab with `write text` (see
+has none or the tab starts a window. Tabs come back in their windows as Ghostty's do (see
+[Ghostty](#ghostty)): each new tab's shell runs one AppleScript that lists every session's
+`unique ID`, which is the tab id, with its window's `id`, and writes each tab's window into its
+notes. A new window becomes iTerm2's current window, so the tabs after it join it. Asking
+iTerm2 from its own tab needs no permission from macOS (verify). It then types the tab's line into the new tab with `write text` (see
 [Tabs on macOS](#tabs-on-macos)). When iTerm2 asks whether to quit while a tab runs a program,
 it waits for an answer before it quits.
 
@@ -565,7 +569,7 @@ working directory. So that tabs come back in their windows, each Ghostty tab's n
 id of its window (`window`): a new tab's shell, after it found its own id, and `kaeru adopt`
 run one more AppleScript, which goes through each window's tabs, because a terminal doesn't
 tell its window, and writes each tab's window into its notes
-(`install::adopt::note_ghostty_windows`). The notes show the windows as they were when the last
+(`install::adopt::note_windows`, which iTerm2 shares, see [iTerm2](#iterm2)). The notes show the windows as they were when the last
 tab opened, so a tab that you moved to another window afterwards comes back in its old one.
 Window ids likely change when Ghostty starts again, so only tabs of the same Ghostty process
 share a window. When kaeru reopens tabs (`tui::by_window`), it puts each window's tabs together,

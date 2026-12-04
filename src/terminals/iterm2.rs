@@ -81,17 +81,19 @@ impl TerminalAdapter for ITerm2 {
 }
 
 /// The AppleScript that opens a tab in iTerm2's current window, or in a new
-/// window when it has none, with the profile that `argv` names, or the
-/// default one, and types the line that `argv` gives into the tab's shell.
+/// window when it has none or `argv` asks for one, with the profile that
+/// `argv` names, or the default one, and types the line that `argv` gives
+/// into the tab's shell.
 /// The tab starts your login shell, as iTerm2's own tabs do, and the line
 /// goes to the folder and resumes the agent session, as if you typed it.
 const NEW_TAB: &str = r#"on run argv
     set profileName to item 1 of argv
     set typed to item 2 of argv
+    set ownWindow to item 3 of argv is "new-window"
     with timeout of 30 seconds
         tell application id "com.googlecode.iterm2"
             set target to current window
-            if target is missing value then
+            if ownWindow or target is missing value then
                 try
                     set target to (create window with profile profileName)
                 on error
@@ -114,13 +116,56 @@ const NEW_TAB: &str = r#"on run argv
 end run"#;
 
 /// Returns the arguments of [`NEW_TAB`] for one tab: its profile, or nothing
-/// for the default one, and the line that goes to its folder and runs what
-/// it runs.
+/// for the default one, the line that goes to its folder and runs what it
+/// runs, and whether the tab starts a window. A new window becomes iTerm2's
+/// current one, so the tabs after it join it.
 fn new_tab_arguments(tab: &TabToOpen) -> Vec<String> {
+    let window = if tab.new_window { "new-window" } else { "" };
     vec![
         tab.profile.clone().unwrap_or_default(),
         shells::bash_run_line(&tab.cwd, &tab.run),
+        window.into(),
     ]
+}
+
+/// The AppleScript that returns the id of each iTerm2 session, a tab or one
+/// split of a tab, and the id of its window, one session per line, with a
+/// tab character between the two. A session's id is the one after the colon
+/// of its `ITERM_SESSION_ID`.
+#[cfg(target_os = "macos")]
+const SESSION_WINDOWS: &str = r#"on run argv
+    set separator to character id 9
+    set listed to {}
+    with timeout of 5 seconds
+        tell application id "com.googlecode.iterm2"
+            repeat with candidate in windows
+                set windowId to id of candidate as text
+                repeat with eachTab in tabs of candidate
+                    repeat with eachSession in sessions of eachTab
+                        set end of listed to (unique ID of eachSession) & separator & windowId
+                    end repeat
+                end repeat
+            end repeat
+        end tell
+    end timeout
+    set AppleScript's text item delimiters to linefeed
+    return listed as text
+end run"#;
+
+/// Returns the id of each open iTerm2 session and the id of its window, or
+/// nothing when iTerm2 can't tell, within two seconds, so that a new tab
+/// shows its prompt soon even then.
+#[cfg(target_os = "macos")]
+pub fn windows_of_sessions() -> Vec<(String, String)> {
+    applescript::output(SESSION_WINDOWS, &[], std::time::Duration::from_secs(2))
+        .map(|printed| applescript::by_id(&printed))
+        .unwrap_or_default()
+}
+
+/// Returns nothing: iTerm2 runs only on macOS.
+#[cfg(not(target_os = "macos"))]
+pub fn windows_of_sessions() -> Vec<(String, String)> {
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -209,8 +254,15 @@ mod tests {
         let folder = "/Users/demo/code/it's my 프로젝트";
         assert_eq!(
             new_tab_arguments(&tab(folder, &[])),
-            ["Work", r"cd -- '/Users/demo/code/it'\''s my 프로젝트'"]
+            ["Work", r"cd -- '/Users/demo/code/it'\''s my 프로젝트'", ""]
         );
+    }
+
+    #[test]
+    fn a_tab_from_another_window_asks_for_a_window() {
+        let mut open = tab("/Users/demo/code/api-server", &[]);
+        open.new_window = true;
+        assert_eq!(new_tab_arguments(&open)[2], "new-window");
     }
 
     #[test]
@@ -221,7 +273,8 @@ mod tests {
             new_tab_arguments(&agent),
             [
                 String::new(),
-                format!("cd -- /Users/demo/code/api-server && claude --resume {ID}")
+                format!("cd -- /Users/demo/code/api-server && claude --resume {ID}"),
+                String::new()
             ]
         );
     }
