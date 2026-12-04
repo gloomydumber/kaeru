@@ -157,18 +157,15 @@ The details are in [docs/architecture.md](docs/architecture.md).
 
 ## Install
 
-kaeru works on Windows, in Windows Terminal with PowerShell or Git Bash, in Git Bash's own
-windows and in Warp, on macOS, in Terminal, iTerm2, Ghostty and Warp with zsh, and on Linux, in
-GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
+Pick your system below. Each one takes three steps: install kaeru, run `kaeru install` once,
+and check the setup with `kaeru doctor`. You don't need Rust for any of them.
 
-1. Install kaeru. On macOS and Linux, run:
+### Windows
 
-   ```sh
-   curl --proto '=https' --tlsv1.2 -LsSf https://github.com/gloomydumber/kaeru/releases/latest/download/kaeru-installer.sh | sh
-   ```
+kaeru works in Windows Terminal with PowerShell or Git Bash, in Git Bash's own windows, and in
+Warp.
 
-   It downloads `kaeru` from the latest [release](https://github.com/gloomydumber/kaeru/releases)
-   and puts it in `~/.cargo/bin`, which it adds to your PATH. On Windows, run this in PowerShell:
+1. Install kaeru. Run this in PowerShell:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -c "irm https://github.com/gloomydumber/kaeru/releases/latest/download/kaeru-installer.ps1 | iex"
@@ -176,38 +173,83 @@ GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
 
    It downloads `kaeru.exe` from the latest
    [release](https://github.com/gloomydumber/kaeru/releases), puts it in `.cargo\bin` in your
-   home folder, and adds that folder to your PATH. You don't need Rust for this.
+   home folder, and adds that folder to your PATH. Or, with [Scoop](https://scoop.sh):
 
-   Other ways:
-   - With [Scoop](https://scoop.sh):
-     `scoop bucket add gloomydumber https://github.com/gloomydumber/scoop-bucket`, then
-     `scoop install gloomydumber/kaeru`.
-   - With Rust: `cargo install kaeru --locked` builds it.
-   - Download the archive for your system from the release page, and put `kaeru` or
-     `kaeru.exe` in any folder on your PATH.
-2. Run `kaeru install`. To learn about your tabs, kaeru needs two things. It lists the changes it
-   would make and asks once whether to make them all, or answer `e` to decide on each one:
-   - a line in your PowerShell profile, and in Git Bash's `~/.bashrc` when you have Git Bash,
-     which tells kaeru about each new tab and keeps track of its folder (on macOS, the line
-     goes in `~/.zshrc`, and in fish's `config.fish` when you have fish; on Linux, in
-     `~/.bashrc`, `~/.zshrc` and `config.fish`, for the shells you have);
-   - a `SessionStart` hook for each agent you use, Claude Code and Codex, which tells kaeru
-     which conversation runs in which tab. It keeps a copy of each agent's file as it was.
+   ```powershell
+   scoop bucket add gloomydumber https://github.com/gloomydumber/scoop-bucket
+   scoop install gloomydumber/kaeru
+   ```
 
-   If you use Codex, it also asks whether the tabs it tracks should start Codex with
-   `--no-daemon`. Otherwise Codex runs its sessions in a shared background server, which hides
-   which tab a session runs in, so kaeru has to work that out from when and where the session
-   started. Codex's remote control needs that server, so the sessions started this way can't
-   use it.
+2. Open a new tab and run `kaeru install`. It adds a line to your PowerShell profile, and to
+   Git Bash's `~/.bashrc` when you have Git Bash, and sets up your agents, as
+   [What kaeru install does](#what-kaeru-install-does) describes.
+3. Open a new tab and run `kaeru doctor`. It checks the setup and says what to fix.
 
-   Last, when tabs are already open, it asks whether to track them too. Their
-   shells started before the line was there, so without this, kaeru can't bring them back
-   until you replace them with new tabs. You can also do this later with `kaeru adopt`.
-3. If you use Codex, start it. It asks about the new kaeru hook: trust it, because Codex runs a
-   new hook only after you trust it. Codex's `/hooks` lists it too. Codex runs the hook at a
-   session's first message, so kaeru learns about a Codex session once you sent one; until
-   then, its tab comes back as a plain shell. Claude Code runs its hook as soon as it starts.
-4. Open a new tab and run `kaeru doctor`. It checks the setup and says what to fix.
+### macOS
+
+kaeru works in Terminal, iTerm2, Ghostty and Warp, with zsh and fish.
+
+1. Install kaeru. Run this in a terminal:
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -LsSf https://github.com/gloomydumber/kaeru/releases/latest/download/kaeru-installer.sh | sh
+   ```
+
+   It downloads `kaeru` from the latest [release](https://github.com/gloomydumber/kaeru/releases)
+   and puts it in `~/.cargo/bin`, which it adds to your PATH.
+2. Open a new tab and run `kaeru install`. It adds a line to `~/.zshrc`, and to fish's
+   `config.fish` when you have fish, and sets up your agents, as
+   [What kaeru install does](#what-kaeru-install-does) describes.
+3. Open a new tab and run `kaeru doctor`. It checks the setup and says what to fix.
+
+### Linux
+
+kaeru works in GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish.
+
+1. Install kaeru. Run this in a terminal:
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -LsSf https://github.com/gloomydumber/kaeru/releases/latest/download/kaeru-installer.sh | sh
+   ```
+
+   It downloads `kaeru` from the latest [release](https://github.com/gloomydumber/kaeru/releases)
+   and puts it in `~/.cargo/bin`, which it adds to your PATH.
+2. Open a new tab and run `kaeru install`. It adds a line to `~/.bashrc`, `~/.zshrc` and fish's
+   `config.fish`, for the shells you have, and sets up your agents, as
+   [What kaeru install does](#what-kaeru-install-does) describes.
+3. Open a new tab and run `kaeru doctor`. It checks the setup and says what to fix.
+
+### Other ways to install
+
+- With Rust, on any system: `cargo install kaeru --locked` builds it.
+- Download the archive for your system from the
+  [release page](https://github.com/gloomydumber/kaeru/releases), and put `kaeru` or
+  `kaeru.exe` in any folder on your PATH.
+
+### What kaeru install does
+
+To learn about your tabs, kaeru needs two things. `kaeru install` lists the changes it would
+make and asks once whether to make them all, or answer `e` to decide on each one:
+
+- the line in your shell's startup file, which tells kaeru about each new tab and keeps track
+  of its folder;
+- a `SessionStart` hook for each agent you use, Claude Code and Codex, which tells kaeru which
+  conversation runs in which tab. It keeps a copy of each agent's file as it was.
+
+If you use Codex, it also asks whether the tabs it tracks should start Codex with
+`--no-daemon`. Otherwise Codex runs its sessions in a shared background server, which hides
+which tab a session runs in, so kaeru has to work that out from when and where the session
+started. Codex's remote control needs that server, so the sessions started this way can't use
+it.
+
+Last, when tabs are already open, it asks whether to track them too. Their shells started
+before the line was there, so without this, kaeru can't bring them back until you replace them
+with new tabs. You can also do this later with `kaeru adopt`.
+
+If you use Codex, start it once afterwards. It asks about the new kaeru hook: trust it, because
+Codex runs a new hook only after you trust it. Codex's `/hooks` lists it too. Codex runs the
+hook at a session's first message, so kaeru learns about a Codex session once you sent one;
+until then, its tab comes back as a plain shell. Claude Code runs its hook as soon as it starts.
 
 ## Commands
 
@@ -215,7 +257,7 @@ GNOME Terminal, kitty, WezTerm and Ghostty with bash, zsh and fish.
 |---|---|
 | `kaeru` | Shows the tabs that are waiting to come back, and reopens the ones you pick. |
 | `kaeru list` | Shows the tabs that kaeru tracks: the open ones, and the ones waiting to come back. In a terminal, you can turn remembering off for an open tab, and forget a waiting one. |
-| `kaeru install` | Sets kaeru up, as [Install](#install) describes. |
+| `kaeru install` | Sets kaeru up, as [What kaeru install does](#what-kaeru-install-does) describes. |
 | `kaeru adopt` | Tracks the tabs that were open before kaeru was set up, and the Claude Code and Codex sessions in them, without changing the tabs. On macOS, it also asks Ghostty for the ids of its open tabs that kaeru doesn't have yet. |
 | `kaeru doctor` | Checks the setup, and says what to fix. |
 | `kaeru options` | Shows the options, and lets you change them. `o` in the list shows them too. |
