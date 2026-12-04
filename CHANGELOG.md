@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-04
+
 ### Changed
 
 - `kaeru uninstall` lists the changes it would make and asks once whether to make them all, as
@@ -271,7 +273,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - Building kaeru needs Rust 1.89 or newer.
 
-[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/gloomydumber/kaeru/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/gloomydumber/kaeru/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/gloomydumber/kaeru/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/gloomydumber/kaeru/compare/v0.1.10...v0.1.11
