@@ -313,8 +313,9 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 `kaeru adopt` is tested on Windows. On macOS and Linux it is built on the same process
 information, but not yet tested on a real Mac or Linux desktop (verify).
 
-Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a
-tab was running, and more package managers (winget, which is in review, and Homebrew).
+Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a tab
+was running, the terminals' own split panes, and more package managers (winget, which is in review,
+and Homebrew).
 
 ## Contributing
 
