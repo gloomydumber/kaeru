@@ -2028,8 +2028,18 @@ mod tests {
         let mut messages = Vec::new();
         assert!(offer(&store, &reviewed, &config, false, &mut messages).unwrap());
         assert!(messages.is_empty(), "the list says it all");
-        let reviewed = review_with_nothing_running(&store);
-        assert!(!offer(&store, &reviewed, &config, false, &mut messages).unwrap());
+        // A test that starts a program at this moment gives it a copy of the
+        // lock file until the program runs, and a tab that finds the lock
+        // held waits quietly, so the reminder can take a moment.
+        let reminded = (0..100).any(|_| {
+            let reviewed = review_with_nothing_running(&store);
+            assert!(!offer(&store, &reviewed, &config, false, &mut messages).unwrap());
+            if messages.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            !messages.is_empty()
+        });
+        assert!(reminded);
         assert_eq!(store.notes().len(), 1, "the tab still waits");
         assert_eq!(
             messages,
