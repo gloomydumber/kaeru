@@ -182,7 +182,7 @@ prompt, after the `precmd` functions. So when the snippet has a message, the pic
 to resume at the first prompt, it first runs `p10k clear-instant-prompt`, which gives the shell
 its terminal back, and with nothing to show, it leaves the instant prompt alone. That command
 isn't in Powerlevel10k's help, but Powerlevel10k keeps its behavior, since it gets no new
-features (verify on a real Mac with Powerlevel10k).
+features. This is tested on macOS.
 bash and zsh write the file with `>|`, which writes even when the `noclobber` option is on.
 In fish, the snippet handles the `fish_prompt` event, and fish keeps the last command's status
 for the prompt around event handlers. fish's `>` always writes, because fish has no

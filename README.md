@@ -308,7 +308,7 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M4 | macOS: Terminal, iTerm2 and Ghostty, with zsh | done |
 | M5 | Linux: GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fish | done, tested without a real Linux desktop (verify) |
 | M6 | The list and messages: easier to read and use, on Windows first, then macOS and Linux | done, tested on Windows and macOS; Linux not yet on a real desktop (verify) |
-| M7 | Popular add-ons of each shell and terminal, one at a time, such as Oh My Zsh, Powerlevel10k, Oh My Posh and starship, and tmux: its sessions come back with their windows and panes after a restart, with each pane's agent session resumed | in progress: Powerlevel10k's instant prompt works with kaeru (verify) |
+| M7 | Popular add-ons of each shell and terminal, one at a time, such as Oh My Zsh, Powerlevel10k, Oh My Posh and starship, and tmux: its sessions come back with their windows and panes after a restart, with each pane's agent session resumed | in progress: Powerlevel10k's instant prompt works with kaeru |
 
 `kaeru adopt` is tested on Windows. On macOS and Linux it is built on the same process
 information, but not yet tested on a real Mac or Linux desktop (verify).
