@@ -77,6 +77,9 @@ enum ShellEvent {
         /// The shell's parent, when the OS doesn't record it
         #[arg(long)]
         parent: Option<u32>,
+        /// Print the messages after the path, for the shell to show later
+        #[arg(long)]
+        defer_messages: bool,
     },
 }
 
@@ -108,8 +111,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Shell {
-            event: ShellEvent::Start { pid, parent },
-        }) => Ok(shells::start(pid, parent)),
+            event:
+                ShellEvent::Start {
+                    pid,
+                    parent,
+                    defer_messages,
+                },
+        }) => Ok(shells::start(pid, parent, defer_messages)),
         Some(Command::Hook { agent }) => agents::run_hook(agent).map(|()| ExitCode::SUCCESS),
     }
 }

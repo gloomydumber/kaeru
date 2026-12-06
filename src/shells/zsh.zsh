@@ -9,6 +9,7 @@ __kaeru_init() {
     # Loaded once, also when ~/.zshrc runs again in the same shell.
     (( ${+__kaeru_cwd_file} )) && return
     typeset -g __kaeru_cwd_file= __kaeru_ask= __kaeru_last_cwd= __kaeru_tty=
+    typeset -g __kaeru_messages=
     # Whether the shell has a terminal, as a tab's shell has.
     { : </dev/tty } 2>/dev/null && __kaeru_tty=1
     # kaeru resume prints the code that resumes the session, and this runs it
@@ -26,10 +27,18 @@ __kaeru_init() {
             eval "$code"
         fi
     }
+    # The first line is the tab's .cwd file, and the lines after it are what
+    # kaeru has to say. They show at the first prompt and not while ~/.zshrc
+    # runs, when a prompt theme such as Powerlevel10k may already show its
+    # instant prompt and warns about anything printed below it.
     local output
-    output=$(command kaeru shell start --pid $$)
+    output=$(command kaeru shell start --pid $$ --defer-messages)
     # Exit code 3: tabs are waiting, and this tab is the one that asks.
     (( $? == 3 )) && __kaeru_ask=1
+    if [[ $output == *$'\n'* ]]; then
+        __kaeru_messages=${output#*$'\n'}
+        output=${output%%$'\n'*}
+    fi
     # A tab that kaeru reopened gets the code that resumes its session from
     # KAERU_RUN, which kaeru shell start has seen, and runs it at the first
     # prompt, once ~/.zshrc has set everything up. Programs started in the
@@ -37,7 +46,10 @@ __kaeru_init() {
     typeset -g __kaeru_run=${KAERU_RUN-}
     unset KAERU_RUN
     __kaeru_cwd_file=$output
-    [[ -n $__kaeru_cwd_file ]] || return
+    if [[ -z $__kaeru_cwd_file ]]; then
+        [[ -n $__kaeru_messages ]] && print -r -- "$__kaeru_messages" >&2
+        return
+    fi
     # Programs in this tab, such as an agent and its hook, learn the tab's
     # shell from this, for when the OS can't tell.
     export KAERU_SHELL_PID=$$
@@ -59,6 +71,19 @@ __kaeru_precmd() {
     # ended didn't end by itself.
     if [[ -n $__kaeru_tty ]] && ! { : </dev/tty } 2>/dev/null; then
         return $last
+    fi
+    # Powerlevel10k's instant prompt keeps the shell's input and output
+    # redirected until it draws the real prompt, after this function, so
+    # the picker, a resumed session and messages would neither show nor
+    # read keys. Ending the instant prompt first gives them the terminal.
+    # Without anything to show, the instant prompt stays as it is.
+    if [[ -n $__kaeru_ask$__kaeru_run$__kaeru_messages ]] \
+        && (( ${+__p9k_instant_prompt_active} && ${+functions[p10k]} )); then
+        p10k clear-instant-prompt
+    fi
+    if [[ -n $__kaeru_messages ]]; then
+        print -r -- "$__kaeru_messages" >&2
+        __kaeru_messages=
     fi
     if [[ -n $__kaeru_ask ]]; then
         # The picker waits for the user, so it shows at the first prompt and

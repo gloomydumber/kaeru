@@ -8,6 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Fixed
+
+- In zsh with Powerlevel10k's instant prompt, kaeru's messages no longer cause a warning about
+  console output during zsh initialization, and the list of waiting tabs and a resumed agent
+  session at a tab's first prompt show and take keys. kaeru shows its messages at the first
+  prompt.
+
 ## [0.1.14] - 2026-12-04
 
 ### Changed

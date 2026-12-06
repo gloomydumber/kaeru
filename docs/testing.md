@@ -196,6 +196,18 @@ tab, `claude` is the real Claude Code.
 9. Repeat step 8 of iTerm2 in Ghostty, answering Close Ghostty when you quit it: each window's
    tabs come back together in a window of their own.
 
+### Powerlevel10k
+
+Test in zsh with Powerlevel10k's instant prompt on, as `p10k configure` sets it up, in any macOS
+or Linux terminal.
+
+1. Open a new tab. No warning about console output during zsh initialization shows, and the
+   prompt shows at once.
+2. Quit the terminal with tabs open, start it again, and open a new tab. The list shows, takes
+   your keys, and reopens the tabs. A tab that comes back with an agent session resumes it.
+3. With tabs still waiting, press Esc in the list, and open one more tab. The reminder that
+   tabs are waiting shows above the prompt, without the warning.
+
 ### Linux terminals
 
 Run this in GNOME Terminal, kitty, WezTerm and Ghostty, and in each of bash, zsh and fish in one

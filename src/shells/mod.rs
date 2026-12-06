@@ -76,6 +76,8 @@ struct Started {
     /// The agent session that ran in this tab before its terminal restored
     /// the tab, and waits to be resumed.
     resume: Option<ToResume>,
+    /// What the tab says, one line each.
+    messages: Vec<String>,
 }
 
 /// An agent session that ran in a tab before its terminal restored the tab.
@@ -169,42 +171,46 @@ fn with_codex_function(snippet: &str, config: &Config) -> String {
 /// the path of the tab's `.cwd` file for the snippet, or nothing when the
 /// shell isn't a tab, and exits with code 3 when the tab should show the
 /// picker. `parent` is the shell's parent, for a shell whose parent the OS
-/// doesn't record. It never fails the shell: problems go to the log.
-pub fn start(pid: u32, parent: Option<u32>) -> ExitCode {
+/// doesn't record. Its messages go to stderr, or with `defer_messages`, to
+/// stdout after the path, which is then always the first line, so that the
+/// snippet shows them at the first prompt. It never fails the shell:
+/// problems go to the log.
+pub fn start(pid: u32, parent: Option<u32>, defer_messages: bool) -> ExitCode {
     let Ok(store) = Store::open() else {
         return ExitCode::SUCCESS;
     };
     match record(&store, pid, parent) {
-        Ok(started) => {
-            if let Some(cwd_file) = started.cwd_file {
-                println!("{}", cwd_file.display());
-            }
+        Ok(mut started) => {
             // A tab that the picker reopens says how far the reopening has
             // come, since the terminal shows it, and not the picker's tab.
             let cwd = std::env::current_dir()
                 .map(|cwd| cwd.display().to_string())
                 .unwrap_or_default();
             if let Some(tab) = store.take_reopening(&cwd) {
-                eprintln!("{}", back_message(tab.number, tab.total));
+                started.messages.push(back_message(tab.number, tab.total));
             }
             // The terminal is still setting the tab up and sends it input,
             // so kaeru doesn't ask here, which would read that input as the
             // answer. You resume the session when the tab is ready.
-            match started.resume {
-                Some(ToResume {
-                    agent,
-                    orphan: false,
-                }) => eprintln!(
-                    "kaeru: this tab had a {agent} session. To resume it here, run kaeru resume."
-                ),
-                Some(ToResume {
-                    agent,
-                    orphan: true,
-                }) => eprintln!(
-                    "kaeru: this tab had a {agent} session, which still runs without a window \
-                     since the terminal closed. To end it and resume it here, run kaeru resume."
-                ),
-                None => {}
+            if let Some(resume) = &started.resume {
+                started.messages.push(resume_message(resume));
+            }
+            let path = started
+                .cwd_file
+                .as_ref()
+                .map(|cwd_file| cwd_file.display().to_string());
+            if defer_messages {
+                println!("{}", path.unwrap_or_default());
+                for message in &started.messages {
+                    println!("{message}");
+                }
+            } else {
+                if let Some(path) = path {
+                    println!("{path}");
+                }
+                for message in &started.messages {
+                    eprintln!("{message}");
+                }
             }
             if started.ask {
                 return ExitCode::from(if started.console {
@@ -268,6 +274,7 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
         .map(|note| claim(store, &reviewed, note, now_ms(), &table))
         .unwrap_or_default();
     // Only a tab's own shell says anything, so a shell nested in it doesn't.
+    let mut messages = Vec::new();
     let ask = match &note {
         Some(note) => {
             let command_line = lineage
@@ -280,7 +287,7 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
                 .flatten();
             let askable = askable(reviewed, restored);
             let runs = runs_a_command(command_line) || std::env::var_os(RUN_VAR).is_some();
-            offer(store, &askable, &config, runs)?
+            offer(store, &askable, &config, runs, &mut messages)?
         }
         None => false,
     };
@@ -289,6 +296,7 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
         ask,
         console,
         resume: claimed.resume,
+        messages,
     })
 }
 
@@ -418,7 +426,8 @@ pub fn now_ms() -> u64 {
 /// Tells a new tab about the tabs that are waiting, and returns whether it
 /// shows the picker. It does when the user wants that, the shell wasn't
 /// started to run a command, as a reopened agent tab is, and no other tab has
-/// asked about these tabs yet. Otherwise it prints a one-line reminder.
+/// asked about these tabs yet. Otherwise it adds a one-line reminder to
+/// `messages`.
 /// Waiting notes are deleted when the options leave all of them out, because
 /// they would never come back.
 fn offer(
@@ -426,6 +435,7 @@ fn offer(
     reviewed: &[Reviewed],
     config: &Config,
     runs_a_command: bool,
+    messages: &mut Vec<String>,
 ) -> Result<bool> {
     // Tabs that their terminal brings back by itself aren't offered.
     let waiting: Vec<&StoredNote> = reviewed
@@ -472,8 +482,24 @@ fn offer(
     } else {
         (format!("{count} tabs are"), "them")
     };
-    eprintln!("kaeru: {tabs} waiting to come back. Run kaeru to see {them}.");
+    messages.push(format!(
+        "kaeru: {tabs} waiting to come back. Run kaeru to see {them}."
+    ));
     Ok(false)
+}
+
+/// Returns what a tab that its terminal brought back says about the agent
+/// session that ran in it.
+fn resume_message(resume: &ToResume) -> String {
+    let agent = &resume.agent;
+    if resume.orphan {
+        format!(
+            "kaeru: this tab had a {agent} session, which still runs without a window since \
+             the terminal closed. To end it and resume it here, run kaeru resume."
+        )
+    } else {
+        format!("kaeru: this tab had a {agent} session. To resume it here, run kaeru resume.")
+    }
 }
 
 /// Returns what a reopened tab says: how many tabs are back with it, and
@@ -1857,7 +1883,16 @@ mod tests {
         let store = Store::at(dir.path().to_path_buf()).unwrap();
         save_tab(&store, "warp", 20, "tab-a", true);
         let reviewed = review_with_nothing_running(&store);
-        assert!(!offer(&store, &reviewed, &Config::default(), false).unwrap());
+        assert!(
+            !offer(
+                &store,
+                &reviewed,
+                &Config::default(),
+                false,
+                &mut Vec::new()
+            )
+            .unwrap()
+        );
         assert_eq!(store.notes().len(), 2, "the notes wait for Warp's tab");
     }
 
@@ -1933,7 +1968,16 @@ mod tests {
         assert!(left.contains(&(true, true)), "{left:?}");
         assert!(left.contains(&(false, false)), "{left:?}");
         assert_eq!(left.len(), 2);
-        assert!(offer(&store, &reviewed, &Config::default(), false).unwrap());
+        assert!(
+            offer(
+                &store,
+                &reviewed,
+                &Config::default(),
+                false,
+                &mut Vec::new()
+            )
+            .unwrap()
+        );
     }
 
     #[test]
@@ -1981,10 +2025,33 @@ mod tests {
         let (_dir, store) = store_with_a_waiting_tab();
         let config = Config::default();
         let reviewed = review_with_nothing_running(&store);
-        assert!(offer(&store, &reviewed, &config, false).unwrap());
+        let mut messages = Vec::new();
+        assert!(offer(&store, &reviewed, &config, false, &mut messages).unwrap());
+        assert!(messages.is_empty(), "the list says it all");
         let reviewed = review_with_nothing_running(&store);
-        assert!(!offer(&store, &reviewed, &config, false).unwrap());
+        assert!(!offer(&store, &reviewed, &config, false, &mut messages).unwrap());
         assert_eq!(store.notes().len(), 1, "the tab still waits");
+        assert_eq!(
+            messages,
+            ["kaeru: 1 tab is waiting to come back. Run kaeru to see it."]
+        );
+    }
+
+    #[test]
+    fn a_restored_tab_says_how_to_resume_its_session() {
+        let resume = ToResume {
+            agent: "Claude Code".into(),
+            orphan: false,
+        };
+        assert_eq!(
+            resume_message(&resume),
+            "kaeru: this tab had a Claude Code session. To resume it here, run kaeru resume."
+        );
+        let orphan = ToResume {
+            orphan: true,
+            ..resume
+        };
+        assert!(resume_message(&orphan).contains("still runs without a window"));
     }
 
     #[test]
@@ -1993,7 +2060,16 @@ mod tests {
         // Another tab's picker holds the lock while it asks or reopens.
         let held = store.try_lock().unwrap().unwrap();
         let reviewed = review_with_nothing_running(&store);
-        assert!(!offer(&store, &reviewed, &Config::default(), false).unwrap());
+        assert!(
+            !offer(
+                &store,
+                &reviewed,
+                &Config::default(),
+                false,
+                &mut Vec::new()
+            )
+            .unwrap()
+        );
         assert!(!store.notes()[0].note.offered(), "it asks later, not now");
         drop(held);
         // A test that starts a program at this moment gives it a copy of the
@@ -2001,7 +2077,14 @@ mod tests {
         // to be free.
         let asked = (0..100).any(|_| {
             let reviewed = review_with_nothing_running(&store);
-            let asked = offer(&store, &reviewed, &Config::default(), false).unwrap();
+            let asked = offer(
+                &store,
+                &reviewed,
+                &Config::default(),
+                false,
+                &mut Vec::new(),
+            )
+            .unwrap();
             if !asked {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
@@ -2014,7 +2097,7 @@ mod tests {
     fn a_reopened_agent_tab_never_asks() {
         let (_dir, store) = store_with_a_waiting_tab();
         let reviewed = review_with_nothing_running(&store);
-        assert!(!offer(&store, &reviewed, &Config::default(), true).unwrap());
+        assert!(!offer(&store, &reviewed, &Config::default(), true, &mut Vec::new()).unwrap());
         assert!(!store.notes()[0].note.offered());
     }
 
@@ -2026,7 +2109,7 @@ mod tests {
             ..Config::default()
         };
         let reviewed = review_with_nothing_running(&store);
-        assert!(!offer(&store, &reviewed, &config, false).unwrap());
+        assert!(!offer(&store, &reviewed, &config, false, &mut Vec::new()).unwrap());
         assert!(store.notes().is_empty());
     }
 }

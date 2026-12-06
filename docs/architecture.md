@@ -173,6 +173,16 @@ a subshell. In Git Bash, it uses `pwd -W`, which prints the Windows path, such a
 kaeru reads that as `C:\code`. The bash snippet runs in bash 3.2 and later, the bash that macOS
 ships. In zsh, the snippet adds a `precmd` function with `add-zsh-hook`, so that other `precmd`
 functions, such as prompt themes, keep working, and it also returns the last command's status.
+The zsh snippet runs `kaeru shell start --defer-messages`, which prints kaeru's messages, such as
+the reminder about waiting tabs, after the path of the `.cwd` file instead of to stderr, and
+shows them at the first prompt. Powerlevel10k's instant prompt draws a prompt at the top of
+`~/.zshrc`, and while the rest of the file runs, it redirects input to `/dev/null` and output to
+a file, and warns about anything printed there. It keeps both redirected until it draws the real
+prompt, after the `precmd` functions. So when the snippet has a message, the picker or a session
+to resume at the first prompt, it first runs `p10k clear-instant-prompt`, which gives the shell
+its terminal back, and with nothing to show, it leaves the instant prompt alone. That command
+isn't in Powerlevel10k's help, but Powerlevel10k keeps its behavior, since it gets no new
+features (verify on a real Mac with Powerlevel10k).
 bash and zsh write the file with `>|`, which writes even when the `noclobber` option is on.
 In fish, the snippet handles the `fish_prompt` event, and fish keeps the last command's status
 for the prompt around event handlers. fish's `>` always writes, because fish has no
