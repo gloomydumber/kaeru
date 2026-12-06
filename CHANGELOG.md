@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-06
+
 ### Fixed
 
 - In zsh with Powerlevel10k's instant prompt, kaeru's messages no longer cause a warning about
@@ -280,7 +282,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - Building kaeru needs Rust 1.89 or newer.
 
-[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.15...HEAD
+[0.1.15]: https://github.com/gloomydumber/kaeru/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/gloomydumber/kaeru/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/gloomydumber/kaeru/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/gloomydumber/kaeru/compare/v0.1.11...v0.1.12
