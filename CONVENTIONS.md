@@ -22,6 +22,11 @@ actually does.
   built yet says so when you run it.
 - When two places disagree, find out which one is right and fix the other. Don't add a third
   version.
+- The docs can be behind the code, but they don't drift from it. Being behind means that
+  something built isn't described yet, which is normal for a while, because docs follow the
+  code. Drift means that a doc says something that is no longer true, such as an option that was
+  renamed or a step that changed. Drift is removed as soon as it is found, and a change that
+  would cause it updates the docs in the same commit, as the rule above says.
 - When a program can check a rule, a test checks it. `tests/conventions.rs` checks the rules
   listed at the end of this page, and CI runs it with the other tests.
 
@@ -125,6 +130,23 @@ Doc comments also follow
 - Commands are written in backticks, such as `kaeru list`, so that the checks can find them.
 - `README.md` is for users, `docs/` explains the design to contributors, and `AGENTS.md` has
   the commands for anyone who works on the code.
+
+### Preparing for the documentation site
+
+A documentation site for users is planned, once most of the roadmap is built. It will be built
+with Starlight or Vocs, which is not decided yet. Until then, the docs are written so that they
+can move to the site without being rewritten:
+
+- A way to get what kaeru doesn't do yet, such as joining tabs back into split panes by hand,
+  goes in the Tips section of `README.md`, as one short item that names the terminal or shell,
+  so that it isn't lost. Each item stays true: it is marked (verify) until it is checked, and it
+  is taken out when kaeru does the job itself, because it would drift otherwise (rule 1).
+- Text that differs by system says so per system (Windows, macOS, Linux), so that the site can
+  show it as tabs.
+- When the site comes, it becomes the user guide, with the tips and the long parts of the
+  README. The README keeps what kaeru is, how to install it, and a link to the site, and
+  `docs/` stays for contributors. Each fact is still in one place (rule 1), and the checks of
+  `tests/conventions.rs` are extended to the site's pages when it comes.
 
 ## 6. Commits and pull requests
 

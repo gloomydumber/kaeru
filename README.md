@@ -295,6 +295,15 @@ on Linux.
 | Start Codex with `--no-daemon` in the tabs that kaeru tracks | `codex-no-daemon` | set by `kaeru install` | Runs Codex sessions in their tab, so that kaeru knows exactly where each one is. It applies to tabs opened after the change. |
 | (only in `config.toml`) | `never-remember` | `["~/.ssh"]` | Folders whose tabs kaeru never brings back, nor their agent sessions: a tab last in one of them, or in a folder inside one, is forgotten once it is gone. `~` stands for your home folder. Set it to `[]` to remember every folder. |
 
+## Tips
+
+Ways to get what kaeru doesn't do yet.
+
+- Windows Terminal split panes: kaeru brings back the work of each pane, but as a tab of its
+  own, because it doesn't know the layout yet. To join a tab back into another tab as a pane, go
+  to it, open the command palette with Ctrl+Shift+P, type `move pane`, and choose to move it to
+  the other tab. What runs in it, such as a resumed agent session, keeps running (verify).
+
 ## Roadmap
 
 kaeru is built in milestones. Each milestone is finished and tested before the next one starts.
@@ -314,8 +323,8 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 information, but not yet tested on a real Mac or Linux desktop (verify).
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a tab
-was running, the terminals' own split panes, and more package managers (winget, which is in review,
-and Homebrew).
+was running, the terminals' own split panes, more package managers (winget, which is in review,
+and Homebrew), and a documentation site, built with Starlight or Vocs (not decided yet).
 
 ## Contributing
 
