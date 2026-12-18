@@ -257,20 +257,31 @@ impl Picker {
     /// Returns the lines of the tabs screen.
     fn tab_lines(&self) -> Vec<Line<'static>> {
         let count = self.entries.len();
-        let tabs = if count == 1 {
-            "1 tab".to_string()
-        } else {
-            format!("{count} tabs")
+        let tabs = |count: usize| {
+            if count == 1 {
+                "1 tab".to_string()
+            } else {
+                format!("{count} tabs")
+            }
         };
         // When every tab ran in one terminal, the heading names it, and the
         // lines leave it out.
         let of = one_terminal(&self.entries)
             .map(|terminal| format!(" of {terminal}"))
             .unwrap_or_default();
-        let mut lines = vec![
-            Line::from(format!(" 🐸 kaeru: {tabs}{of} can come back")),
-            Line::default(),
-        ];
+        // The closed tabs are counted apart, so that the number of tabs that
+        // can come back is the number that went away with their terminal.
+        let heading = match (self.waiting, count - self.waiting) {
+            (waiting, 0) => format!("{}{of} can come back", tabs(waiting)),
+            (0, closed) => format!("{}{of} that you closed can come back", tabs(closed)),
+            (waiting, closed) => {
+                format!(
+                    "{}{of} can come back, and {closed} that you closed",
+                    tabs(waiting)
+                )
+            }
+        };
+        let mut lines = vec![Line::from(format!(" 🐸 kaeru: {heading}")), Line::default()];
         let fit = (self.width > CHECK_WIDTH).then(|| self.width - CHECK_WIDTH);
         let mut texts = table(&self.entries, fit);
         let header = texts.remove(0);
@@ -700,8 +711,13 @@ mod tests {
         assert!(lines.iter().any(|line| line == "  Recently closed (2)"));
         // A closed tab is only in that section, with or without an agent.
         assert!(!lines.iter().any(|line| line.contains("Agent sessions")));
+        assert!(
+            lines[0].contains("1 tab of Windows Terminal can come back, and 2 that you closed")
+        );
         let only_closed = Picker::new(vec![entry("docs", false)], 0, Config::default());
         assert_eq!(done_text(&only_closed).trim(), "<enter> reopen nothing");
+        let heading = only_closed.tab_lines()[0].to_string();
+        assert!(heading.contains("1 tab of Windows Terminal that you closed can come back"));
     }
 
     #[test]
