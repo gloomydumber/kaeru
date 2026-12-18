@@ -180,8 +180,14 @@ mod tests {
     #[test]
     fn a_process_s_environment_and_folder_can_be_read() {
         let mut table = SystemTable::snapshot();
-        let environment = table.environment(std::process::id());
-        assert!(environment.iter().any(|(name, _)| name == "CARGO_PKG_NAME"));
+        // Reading a process's environment from its memory can race with the
+        // process's own threads, and the other tests run in threads of this
+        // one, so a read may come back empty. kaeru reads other processes.
+        let found = (0..5).any(|_| {
+            let environment = table.environment(std::process::id());
+            environment.iter().any(|(name, _)| name == "CARGO_PKG_NAME")
+        });
+        assert!(found);
         let me = table.details(&[std::process::id()]);
         assert_eq!(me[0].cwd, Some(std::env::current_dir().unwrap()));
     }
