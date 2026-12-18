@@ -762,6 +762,12 @@ single window could be. A tab where the user ran `kaeru` stays open. Through `wi
 lineage doesn't lead back to the shell that asks, so it takes the shell from `KAERU_SHELL_PID`,
 which the bash snippet exports.
 
+A terminal that kaeru starts to open tabs gets neither of these variables (`launch::new_command`).
+Windows Terminal gives the tabs it opens the environment of the program that asked for them, so
+without that, every reopened tab would keep them: `kaeru` run there would act as the picker of a
+new tab, which leaves out the recently closed tabs and can close its own tab, and an agent's hook
+there could take another tab's shell from `KAERU_SHELL_PID`.
+
 The picker's options say which kinds of tabs are offered, whether the first new tab asks, what
 closing a single-window terminal means, and whether tracked tabs start Codex with
 `--no-daemon`. `o` in the picker shows them, and so does

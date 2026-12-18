@@ -29,6 +29,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ### Fixed
 
+- In a tab that kaeru reopened, for example in Windows Terminal, `kaeru` acted like the list that
+  a new tab shows by itself, and could close its own tab after bringing the others back. The
+  terminals that kaeru starts no longer pass kaeru's own variables to the tabs they open.
 - With the `codex-no-daemon` option on, `codex` works again with a Codex older than 0.156, which
   stopped at the unknown `--no-daemon`. kaeru adds it only when Codex lists it in its help, and
   `kaeru doctor` says when your Codex lacks it.

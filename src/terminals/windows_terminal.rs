@@ -72,7 +72,7 @@ fn launch(wt: &Path, arguments: &str) -> Result<()> {
 
     use anyhow::Context;
 
-    std::process::Command::new(wt)
+    super::launch::new_command(wt)
         .raw_arg(arguments)
         .spawn()
         .with_context(|| format!("can't start {}", wt.display()))?;

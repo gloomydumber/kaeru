@@ -49,7 +49,8 @@ contract. In short, an adapter answers eight questions:
    - `find` with a fake lineage (`procs::fake::FakeTable`), shaped like the real process tree;
    - the command that `reopen` runs, for folders with spaces, quotes and non-ASCII characters.
      Build the command in a pure function and test that function, and keep the code that
-     launches it thin.
+     launches it thin. Start the terminal's program with `launch::new_command`, which leaves out
+     kaeru's own variables, so that the tabs it opens don't inherit them.
 5. Add a manual checklist to [testing.md](testing.md), and update the
    [roadmap](../README.md#roadmap).
 

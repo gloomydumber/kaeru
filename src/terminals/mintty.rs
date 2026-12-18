@@ -116,7 +116,7 @@ fn mintty_arguments(git_bash: Option<&Path>, tab: &TabToOpen) -> Vec<String> {
 fn launch(mintty: &Path, arguments: &[String], git_bash: bool) -> Result<()> {
     use anyhow::Context;
 
-    let mut command = std::process::Command::new(mintty);
+    let mut command = super::launch::new_command(mintty);
     command.args(arguments);
     if git_bash && std::env::var_os("MSYSTEM").is_none() {
         command.env("MSYSTEM", "MINGW64");

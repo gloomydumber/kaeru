@@ -44,7 +44,7 @@ impl TerminalAdapter for ExampleTerminal {
     fn reopen(&self, exe: Option<&Path>, tabs: &[TabToOpen]) -> Result<()> {
         let program = exe.unwrap_or(Path::new("example-terminal"));
         for tab in tabs {
-            std::process::Command::new(program)
+            super::launch::new_command(program)
                 .args(new_tab_args(tab))
                 .spawn()?;
         }
