@@ -207,7 +207,7 @@ pub fn run_hook(agent: Agent) -> Result<()> {
 }
 
 /// Writes the note of the session that the hook reports, replacing earlier
-/// notes of the same conversation, and deletes the notes of closed tabs.
+/// notes of the same conversation, and reviews the notes.
 fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
     let start = agent.parse(input)?;
     let mut table = SystemTable::snapshot();
@@ -246,8 +246,13 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
         let named = env
             .get(SHELL_PID_VAR)
             .and_then(|pid| pid.parse::<u32>().ok())
-            .and_then(|pid| shells.iter().find(|shell| shell.process.pid == pid))
-            .filter(|shell| procs::liveness(&table, &shell.process) == Liveness::Running)
+            .and_then(|pid| {
+                // The note of a closed tab can have the same process id.
+                shells.iter().find(|shell| {
+                    shell.process.pid == pid
+                        && procs::liveness(&table, &shell.process) == Liveness::Running
+                })
+            })
             .map(|shell| NamedShell {
                 note: shell.clone(),
                 exe: table
@@ -386,6 +391,7 @@ fn agent_note(
         transcript: start.transcript_path,
         session: session.into(),
         offered: false,
+        closed_ms: None,
     }))
 }
 
@@ -462,6 +468,7 @@ fn server_session_note(
         transcript: start.transcript_path,
         session: session.into(),
         offered: false,
+        closed_ms: None,
     })
 }
 
@@ -604,6 +611,7 @@ mod tests {
             terminal: None,
             session: "win-1".into(),
             offered: false,
+            closed_ms: None,
             adopted_ms: None,
             not_remembered: false,
         };
@@ -636,6 +644,7 @@ mod tests {
             transcript: None,
             session: "win-1".into(),
             offered: false,
+            closed_ms: None,
         };
         let started_in = r"C:\Users\demo\code";
         save_agent_note(&store, note(30, started_in)).unwrap();
@@ -715,6 +724,7 @@ mod tests {
             }),
             session: "win-1".into(),
             offered: false,
+            closed_ms: None,
             adopted_ms: None,
             not_remembered: false,
         };

@@ -28,7 +28,17 @@ pub enum Section {
     /// The tab's terminal brought it back by itself, and its agent session
     /// waits for `kaeru resume`.
     Left,
+    /// You closed the tab, and `kaeru` can still bring it back.
+    Closed,
 }
+
+/// The parts of the list, in the order they are shown.
+pub const SECTIONS: [Section; 4] = [
+    Section::Open,
+    Section::Waiting,
+    Section::Left,
+    Section::Closed,
+];
 
 /// Whether kaeru remembers an open tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,7 +211,7 @@ impl Manager {
                 format!("{}{header}", " ".repeat(CHECK_WIDTH)),
                 self.paint(Color::DarkGray).add_modifier(Modifier::BOLD),
             ));
-            for section in [Section::Open, Section::Waiting, Section::Left] {
+            for section in SECTIONS {
                 let in_it = self
                     .rows
                     .iter()
@@ -297,6 +307,7 @@ pub fn section_title(section: Section) -> &'static str {
         Section::Open => "Open",
         Section::Waiting => "Waiting to come back",
         Section::Left => "Brought back by their terminal (run kaeru resume in the tab)",
+        Section::Closed => "Recently closed",
     }
 }
 
@@ -312,7 +323,7 @@ fn about(row: &Row) -> String {
         (Section::Open, Remember::Folder) => {
             "Its folder is in never-remember, so kaeru won't bring it back.".into()
         }
-        (Section::Waiting, _) => {
+        (Section::Waiting | Section::Closed, _) => {
             "Run kaeru to bring this tab back, or press x to forget it.".into()
         }
         (Section::Left, _) => {
@@ -435,6 +446,23 @@ mod tests {
             ],
             false,
         )
+    }
+
+    #[test]
+    fn a_closed_tab_shows_last_and_can_be_forgotten() {
+        let mut manager = manager();
+        manager
+            .rows
+            .push(row("docs", Section::Closed, Remember::On));
+        let lines = text(&manager);
+        let place = |wanted: &str| lines.iter().position(|line| line.contains(wanted));
+        assert!(place("Recently closed (1)") > place("Waiting to come back (1)"));
+        for _ in 0..3 {
+            manager.press(key(KeyCode::Down));
+        }
+        assert_eq!(manager.press(key(KeyCode::Char(' '))), None);
+        let step = manager.press(key(KeyCode::Char('x')));
+        assert_eq!(step, Some(Step::Act(Action::Forget(3))));
     }
 
     fn key(code: KeyCode) -> KeyEvent {

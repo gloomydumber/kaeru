@@ -27,7 +27,7 @@ struct Cli {
 /// The commands. Their doc comments are the `--help` text.
 #[derive(Subcommand)]
 enum Command {
-    /// Show the tabs kaeru is tracking and the ones waiting to come back
+    /// Show the open, waiting and recently closed tabs
     List,
     /// Set up the shell snippet and the agent hooks, asking before each change
     Install,

@@ -1,10 +1,11 @@
-//! The picker's two screens: the waiting tabs, which the user picks from, and
-//! the options, which `kaeru options` also shows by themselves. Its state
-//! changes only through [`Picker::press`], so that the keys can be tested
-//! without a terminal.
+//! The picker's two screens: the waiting and the recently closed tabs, which
+//! the user picks from, and the options, which `kaeru options` also shows by
+//! themselves. Its state changes only through [`Picker::press`], so that the
+//! keys can be tested without a terminal.
 
 use std::ffi::OsStr;
 use std::io;
+use std::ops::Range;
 
 use anyhow::Result;
 use ratatui::Terminal;
@@ -18,6 +19,8 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::engine::config::Config;
 use crate::engine::rules::SingleWindowClose;
+
+use super::manage::{Section, section_title};
 
 /// One tab, as the picker shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +44,8 @@ pub struct Entry {
 /// What the user chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
-    /// Reopen the checked tabs, and forget the others.
+    /// Reopen the checked tabs, and forget the other waiting ones. The other
+    /// closed ones stay as they are.
     Done,
     /// Decide later. The tabs keep waiting.
     Later,
@@ -76,9 +80,11 @@ pub(super) const NO_CURSOR: &str = "   ";
 /// The picker's state.
 #[derive(Debug, Clone)]
 pub struct Picker {
-    /// The tabs, in the order they are shown: tabs with an agent session
-    /// first.
+    /// The tabs, in the order they are shown: the waiting ones, with those
+    /// that ran an agent session first, and then the closed ones.
     pub entries: Vec<Entry>,
+    /// How many of `entries` are waiting. The ones after them are closed.
+    waiting: usize,
     /// Which tabs are checked, by their place in `entries`.
     pub checked: Vec<bool>,
     /// The options, as the user left them.
@@ -101,12 +107,15 @@ pub struct Picker {
 }
 
 impl Picker {
-    /// Returns a picker for these tabs, with every tab checked and the cursor
-    /// on the first one, so that Enter brings every tab back.
-    pub fn new(entries: Vec<Entry>, config: Config) -> Self {
-        let checked = vec![true; entries.len()];
+    /// Returns a picker for these tabs, of which the first `waiting` wait to
+    /// come back and the others are closed. Every waiting tab is checked and
+    /// the cursor is on the first tab, so that Enter brings every waiting tab
+    /// back.
+    pub fn new(entries: Vec<Entry>, waiting: usize, config: Config) -> Self {
+        let checked = (0..entries.len()).map(|index| index < waiting).collect();
         Picker {
             entries,
+            waiting,
             checked,
             config,
             color: true,
@@ -123,7 +132,7 @@ impl Picker {
         Picker {
             screen: Screen::Options,
             only_options: true,
-            ..Picker::new(Vec::new(), config)
+            ..Picker::new(Vec::new(), 0, config)
         }
     }
 
@@ -152,14 +161,43 @@ impl Picker {
                 }
             }
             KeyCode::Char('a') => {
-                let all = self.checked.iter().all(|checked| *checked);
-                self.checked.fill(!all);
+                let all = self.all_checked();
+                let part = self.part_under_cursor();
+                self.checked[part].fill(!all);
             }
             KeyCode::Char('n' | 'q') | KeyCode::Esc => return Some(Choice::Later),
             KeyCode::Char('o') => self.screen = Screen::Options,
             _ => {}
         }
         None
+    }
+
+    /// Returns the places of the waiting tabs when the cursor is on one, and
+    /// of the closed tabs otherwise. The `a` key works on this part, so that
+    /// it never mixes the two.
+    fn part_under_cursor(&self) -> Range<usize> {
+        if self.cursor < self.waiting {
+            0..self.waiting
+        } else {
+            self.waiting..self.entries.len()
+        }
+    }
+
+    /// Returns whether every tab of the part that the cursor is in is
+    /// checked.
+    fn all_checked(&self) -> bool {
+        self.checked[self.part_under_cursor()]
+            .iter()
+            .all(|checked| *checked)
+    }
+
+    /// Returns how many tabs Enter forgets: the waiting ones that aren't
+    /// checked.
+    pub fn forgotten(&self) -> usize {
+        self.checked[..self.waiting]
+            .iter()
+            .filter(|checked| !**checked)
+            .count()
     }
 
     /// Handles a key on the options screen. Leaving it goes back to the
@@ -240,28 +278,30 @@ impl Picker {
             format!("{}{header}", " ".repeat(CHECK_WIDTH)),
             self.paint(Color::DarkGray).add_modifier(Modifier::BOLD),
         ));
-        for (title, agent) in [("Agent sessions", true), ("Shells", false)] {
-            let count = self
-                .entries
-                .iter()
-                .filter(|entry| entry.agent == agent)
-                .count();
-            if count == 0 {
+        let (waiting, closed): (Vec<usize>, Vec<usize>) =
+            (0..count).partition(|&index| index < self.waiting);
+        let (agents, shells): (Vec<usize>, Vec<usize>) = waiting
+            .into_iter()
+            .partition(|&index| self.entries[index].agent);
+        for (title, places) in [
+            ("Agent sessions", agents),
+            ("Shells", shells),
+            (section_title(Section::Closed), closed),
+        ] {
+            if places.is_empty() {
                 continue;
             }
             let bold = Style::new().add_modifier(Modifier::BOLD);
-            lines.push(Line::styled(format!("  {title} ({count})"), bold));
-            for (index, entry) in self.entries.iter().enumerate() {
-                if entry.agent == agent {
-                    let under_cursor = index == self.cursor;
-                    lines.push(self.check_line(self.checked[index], &texts[index], under_cursor));
-                }
+            lines.push(Line::styled(format!("  {title} ({})", places.len()), bold));
+            for index in places {
+                let under_cursor = index == self.cursor;
+                lines.push(self.check_line(self.checked[index], &texts[index], under_cursor));
             }
         }
         lines.push(Line::default());
         lines.push(self.done_text());
         // The label says what a does next, as it flips every box one way.
-        let all = if self.checked.iter().all(|checked| *checked) {
+        let all = if self.all_checked() {
             "clear all"
         } else {
             "check all"
@@ -280,7 +320,7 @@ impl Picker {
     /// and how many it forgets.
     fn done_text(&self) -> Line<'static> {
         let reopen = self.checked.iter().filter(|checked| **checked).count();
-        let forget = self.checked.len() - reopen;
+        let forget = self.forgotten();
         let counts = [
             ("reopen", reopen, Color::Green),
             ("forget", forget, Color::Red),
@@ -292,6 +332,9 @@ impl Picker {
             Span::styled("<enter>", self.paint(Color::Cyan)),
             Span::raw(" "),
         ];
+        if reopen + forget == 0 {
+            spans.push(Span::raw("reopen nothing"));
+        }
         for (index, (what, count, color)) in counts.enumerate() {
             if index > 0 {
                 spans.push(Span::raw(", "));
@@ -627,8 +670,48 @@ mod tests {
                 entry("web-ui", false),
                 entry("프로젝트", false),
             ],
+            3,
             Config::default(),
         )
+    }
+
+    /// Returns a picker with one waiting tab, and two closed ones.
+    fn picker_with_closed_tabs() -> Picker {
+        Picker::new(
+            vec![
+                entry("api-server", false),
+                entry("web-ui", true),
+                entry("docs", false),
+            ],
+            1,
+            Config::default(),
+        )
+    }
+
+    #[test]
+    fn closed_tabs_start_unchecked_and_enter_keeps_them() {
+        let mut picker = picker_with_closed_tabs();
+        assert_eq!(picker.checked, [true, false, false]);
+        assert_eq!(done_text(&picker).trim(), "<enter> reopen 1");
+        picker.press(key(KeyCode::Char(' ')));
+        assert_eq!(done_text(&picker).trim(), "<enter> forget 1");
+        assert_eq!(picker.forgotten(), 1);
+        let lines: Vec<String> = picker.tab_lines().iter().map(Line::to_string).collect();
+        assert!(lines.iter().any(|line| line == "  Recently closed (2)"));
+        // A closed tab is only in that section, with or without an agent.
+        assert!(!lines.iter().any(|line| line.contains("Agent sessions")));
+        let only_closed = Picker::new(vec![entry("docs", false)], 0, Config::default());
+        assert_eq!(done_text(&only_closed).trim(), "<enter> reopen nothing");
+    }
+
+    #[test]
+    fn a_checks_the_part_that_the_cursor_is_in() {
+        let mut picker = picker_with_closed_tabs();
+        picker.press(key(KeyCode::Char('a')));
+        assert_eq!(picker.checked, [false, false, false]);
+        picker.press(key(KeyCode::Down));
+        picker.press(key(KeyCode::Char('a')));
+        assert_eq!(picker.checked, [false, true, true]);
     }
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -803,7 +886,7 @@ mod tests {
         assert!(heading(&picker()).contains("3 tabs of Windows Terminal can come back"));
         let mut mixed = vec![entry("web-ui", false), entry("api", false)];
         mixed[1].terminal = "Warp".into();
-        let mixed = Picker::new(mixed, Config::default());
+        let mixed = Picker::new(mixed, 2, Config::default());
         assert!(heading(&mixed).contains("2 tabs can come back"));
         assert!(columns(&mixed.entries, None)[1].ends_with("Warp"));
     }
@@ -818,7 +901,7 @@ mod tests {
         assert!(text[0].contains("3 tabs of Windows Terminal"));
         assert!(text.iter().any(|line| line == "  Agent sessions (1)"));
         assert!(text.iter().any(|line| line == "  Shells (2)"));
-        let only_shells = Picker::new(vec![entry("web-ui", false)], Config::default());
+        let only_shells = Picker::new(vec![entry("web-ui", false)], 1, Config::default());
         let text: Vec<String> = only_shells
             .tab_lines()
             .iter()
@@ -890,7 +973,7 @@ mod tests {
     #[test]
     fn a_long_list_scrolls_to_keep_the_cursor_in_view() {
         let entries: Vec<Entry> = (0..30).map(|i| entry(&format!("tab-{i}"), false)).collect();
-        let mut picker = Picker::new(entries, Config::default());
+        let mut picker = Picker::new(entries, 30, Config::default());
         let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
         let shown = |terminal: &Terminal<TestBackend>| -> String {
             terminal
@@ -912,6 +995,7 @@ mod tests {
         // Down to the last tab, and the end of the list shows.
         let mut picker = Picker::new(
             (0..30).map(|i| entry(&format!("tab-{i}"), false)).collect(),
+            30,
             Config::default(),
         );
         let mut keys = std::iter::repeat_n(KeyCode::Down, 30).chain([KeyCode::Char('d')]);

@@ -71,7 +71,7 @@ pub fn doctor() -> Result<ExitCode> {
     let adopted = store
         .notes()
         .iter()
-        .filter(|stored| matches!(&stored.note, Note::Shell(shell) if shell.adopted()))
+        .filter(|stored| matches!(&stored.note, Note::Shell(shell) if shell.adopted() && shell.closed_ms.is_none()))
         .count();
     if adopted > 0 {
         report.line(Outcome::Note, "Open tabs", &adopted_text(adopted));

@@ -2,6 +2,8 @@
 //! the note of the shell it ran in, so that the tab is listed once and comes
 //! back once, with the session resumed.
 
+use std::cmp::Reverse;
+
 use crate::engine::config::Config;
 use crate::engine::note::{AgentNote, Note, ProcessRef, TerminalRef};
 
@@ -127,8 +129,49 @@ pub fn to_offer(waiting: &[(Note, Seen)], config: &Config) -> Vec<Tab> {
     tabs
 }
 
+/// How many closed tabs kaeru keeps, so that the state folder stays small.
+const MOST_CLOSED_TABS: usize = 20;
+
+/// Returns the closed tabs that can still be brought back, the one that
+/// kaeru found closed last first, without the kinds of tabs that the options
+/// leave out. There are at most [`MOST_CLOSED_TABS`].
+pub fn recently_closed(closed: &[(Note, Seen)], config: &Config) -> Vec<Tab> {
+    let mut tabs = to_offer(closed, config);
+    tabs.sort_by_key(|tab| {
+        let times = tab.notes.iter().map(|&index| closed[index].0.closed_ms());
+        Reverse(times.max())
+    });
+    tabs.truncate(MOST_CLOSED_TABS);
+    tabs
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn closed_tabs_are_newest_first_and_the_oldest_fall_out() {
+        let closed: Vec<(Note, Seen)> = (0..25u32)
+            .flat_map(|number| {
+                let pid = 10 + number * 10;
+                let tab = [shell(pid, 1_000), agent(pid + 1, 2_000, Some((pid, 1_000)))];
+                tab.map(|(mut note, seen)| {
+                    note.set_closed_ms(Some(u64::from(number)));
+                    (note, seen)
+                })
+            })
+            .collect();
+        let tabs = recently_closed(&closed, &Config::default());
+        // The cap counts tabs, so each agent stays with its shell.
+        assert_eq!(tabs.len(), MOST_CLOSED_TABS);
+        assert!(tabs.iter().all(|tab| tab.notes.len() == 2));
+        assert_eq!(tabs[0].notes, [48, 49]);
+        assert_eq!(tabs[19].notes, [10, 11]);
+        let no_agents = Config {
+            offer_agents: false,
+            ..Config::default()
+        };
+        assert!(recently_closed(&closed, &no_agents).is_empty());
+    }
+
     #[test]
     fn an_adopted_shell_makes_an_adopted_tab() {
         let (Note::Shell(mut note), seen) = shell(20, 2_000) else {
@@ -167,6 +210,7 @@ mod tests {
             terminal: Some(terminal()),
             session: "win-1".into(),
             offered: false,
+            closed_ms: None,
             adopted_ms: None,
             not_remembered: false,
         });
@@ -190,6 +234,7 @@ mod tests {
             transcript: None,
             session: "win-1".into(),
             offered: false,
+            closed_ms: None,
         });
         (note, Seen::default())
     }

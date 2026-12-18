@@ -83,6 +83,7 @@ mod tests {
             terminal: None,
             session: "boot-1".into(),
             offered: false,
+            closed_ms: None,
             adopted_ms: None,
             not_remembered,
         })
@@ -104,6 +105,7 @@ mod tests {
             transcript: None,
             session: "boot-1".into(),
             offered: false,
+            closed_ms: None,
         })
     }
 

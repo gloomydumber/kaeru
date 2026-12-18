@@ -93,6 +93,23 @@ impl Note {
             Note::Agent(note) => note.offered = true,
         }
     }
+
+    /// Returns when kaeru first found the note's tab closed, if it did.
+    pub fn closed_ms(&self) -> Option<u64> {
+        match self {
+            Note::Shell(note) => note.closed_ms,
+            Note::Agent(note) => note.closed_ms,
+        }
+    }
+
+    /// Records when kaeru found the note's tab closed, or that it is open
+    /// after all.
+    pub fn set_closed_ms(&mut self, closed_ms: Option<u64>) {
+        match self {
+            Note::Shell(note) => note.closed_ms = closed_ms,
+            Note::Agent(note) => note.closed_ms = closed_ms,
+        }
+    }
 }
 
 /// A shell running in a terminal tab.
@@ -111,6 +128,11 @@ pub struct ShellNote {
     /// Whether the user was already asked about this tab.
     #[serde(default)]
     pub offered: bool,
+    /// When kaeru first found the tab closed, in milliseconds since the Unix
+    /// epoch, or `None` for a tab that isn't closed. kaeru doesn't run when a
+    /// tab closes, so the tab closed some time before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_ms: Option<u64>,
     /// For a tab that `kaeru adopt` took on, whose shell doesn't load
     /// kaeru's line, when kaeru last read the shell's folder from outside,
     /// in milliseconds since the Unix epoch. `None` for a tab whose shell
@@ -174,6 +196,11 @@ pub struct AgentNote {
     /// Whether the user was already asked about this session.
     #[serde(default)]
     pub offered: bool,
+    /// When kaeru first found the tab closed, in milliseconds since the Unix
+    /// epoch, or `None` for a tab that isn't closed. kaeru doesn't run when a
+    /// tab closes, so the tab closed some time before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_ms: Option<u64>,
 }
 
 #[cfg(test)]
@@ -208,6 +235,7 @@ mod tests {
                 terminal: Some(terminal()),
                 session: "boot-1".into(),
                 offered: false,
+                closed_ms: None,
                 adopted_ms: None,
                 not_remembered: false,
             }),
@@ -229,6 +257,7 @@ mod tests {
                 transcript: None,
                 session: "boot-1".into(),
                 offered: true,
+                closed_ms: None,
             }),
         ];
         for note in notes {
@@ -249,6 +278,7 @@ mod tests {
             terminal: None,
             session: "s".into(),
             offered: false,
+            closed_ms: None,
             adopted_ms: None,
             not_remembered: false,
         }))

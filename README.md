@@ -61,8 +61,9 @@ kaeru solves this outside the terminal, so it works the same way everywhere:
 - It brings back agent sessions, not only tabs. Each agent tab comes back with the same
   conversation, resumed with the agent's own command, so you continue where you stopped.
 - It works in many terminals, shells and systems, with the same list and the same keys.
-- It brings back only what you lost. A tab you closed yourself stays closed; only the tabs that
-  went away with their whole terminal are offered again, and you choose which ones come back.
+- It brings back only what you lost. A tab you closed yourself stays closed unless you ask for it;
+  only the tabs that went away with their whole terminal are offered again, and you choose which
+  ones come back.
 - It stays out of your way. There is no program running in the background: a line in your shell
   profile and a hook in each agent tell kaeru what it needs, and it keeps small notes on disk.
 - It works with the terminal you already like. Where a terminal restores its own tabs, kaeru
@@ -111,22 +112,24 @@ because Windows Terminal doesn't tell other programs where its tabs are. When th
 up by itself in a new tab, that tab closes once the others are back, so that you end up with the
 tabs you had.
 
-A tab you closed yourself is not offered again. kaeru only brings back tabs that went away
-together with their whole terminal, for example when the terminal crashed or the computer
-restarted.
+kaeru only offers tabs by itself when they went away together with their whole terminal, for
+example when the terminal crashed or the computer restarted. A tab you closed yourself isn't one
+of them. If you closed it by mistake, or a whole window, run `kaeru`: it lists the last 20 closed
+tabs under Recently closed, unchecked. Check the ones you want with Space and press Enter. kaeru
+keeps them until you restart the computer or sign out. Warp's tabs aren't listed.
 
-To choose what kaeru keeps, run `kaeru list` in a terminal. It shows every tab that kaeru
-tracks. On an open tab, Space turns remembering off or on: a tab that kaeru doesn't remember,
-such as a quick `ssh` session, isn't offered once it is gone, and its agent session isn't
-resumed. On a tab that waits to come back, `x` forgets it. Tabs in the folders of the
-`never-remember` option, by default `~/.ssh`, are never remembered. When you leave with `q`,
-`kaeru list` prints the list, which also shows which open tabs aren't remembered. When its
-output isn't a terminal, it only prints the list.
+To choose what kaeru keeps, run `kaeru list` in a terminal. It shows every tab that kaeru tracks. On
+an open tab, Space turns remembering off or on: a tab that kaeru doesn't remember, such as a quick
+`ssh` session, isn't offered once it is gone, and its agent session isn't resumed. On a tab that
+waits to come back, or that you closed, `x` forgets it. Tabs in the folders of the `never-remember`
+option, by default `~/.ssh`, are never remembered. When you leave with `q`, `kaeru list` prints the
+list, which also shows which open tabs aren't remembered. When its output isn't a terminal, it only
+prints the list.
 
-Git Bash's own windows (mintty) have no tabs: each window is a terminal of its own. So by
-default, kaeru brings them back after a restart or sign-out, and forgets a window that you
-closed. The options can make it offer closed windows too. Each one comes back as a window in
-its folder, and the list shows in the first new Git Bash window.
+Git Bash's own windows (mintty) have no tabs: each window is a terminal of its own. So by default,
+kaeru brings them back after a restart or sign-out, and treats a window that you closed as a closed
+tab. The options can make it offer closed windows too. Each one comes back as a window in its
+folder, and the list shows in the first new Git Bash window.
 
 Warp brings back its own tabs and their folders, but not the agent sessions in them. So kaeru
 doesn't list Warp's tabs. Instead, a tab that Warp brought back says that it had a session:
@@ -262,8 +265,8 @@ you resume, so its tab comes back as a plain shell until then too.
 
 | Command | What it does |
 |---|---|
-| `kaeru` | Shows the tabs that are waiting to come back, and reopens the ones you pick. |
-| `kaeru list` | Shows the tabs that kaeru tracks: the open ones, and the ones waiting to come back. In a terminal, you can turn remembering off for an open tab, and forget a waiting one. |
+| `kaeru` | Shows the tabs that are waiting to come back and the ones you closed recently, and reopens the ones you pick. |
+| `kaeru list` | Shows the tabs that kaeru tracks: the open ones, the ones waiting to come back, and the ones you closed recently. In a terminal, you can turn remembering off for an open tab, and forget one that is gone. |
 | `kaeru install` | Sets kaeru up, as [What kaeru install does](#what-kaeru-install-does) describes. |
 | `kaeru adopt` | Tracks the tabs that were open before kaeru was set up, and the Claude Code and Codex sessions in them, without changing the tabs. On macOS, it also asks Ghostty for the ids of its open tabs that kaeru doesn't have yet. |
 | `kaeru doctor` | Checks the setup, and says what to fix. |
@@ -298,7 +301,7 @@ on Linux.
 | Offer tabs that ran an agent session | `offer-agents` | on | Lists tabs where an agent session, such as Claude Code, ran. |
 | Offer tabs that ran only a shell | `offer-shells` | on | Lists plain shell tabs too. |
 | Show this list in the first new tab | `ask-on-start` | on | Opens the list by itself after the terminal closed. When it's off, a new tab only says how many tabs wait, and you run `kaeru` to see them. |
-| Offer Git Bash windows that you closed | `single-window-close` | `"forget"` | What closing a Git Bash window (mintty) means. `"forget"`: you closed it on purpose, like a tab, so it comes back only after a restart or sign-out. `"offer"`: it is offered the next time, like a terminal that closed. |
+| Offer Git Bash windows that you closed | `single-window-close` | `"forget"` | What closing a Git Bash window (mintty) means. `"forget"`: you closed it on purpose, like a tab, so kaeru lists it under Recently closed. `"offer"`: it is offered the next time, like a terminal that closed. |
 | Start Codex with `--no-daemon` in the tabs that kaeru tracks | `codex-no-daemon` | set by `kaeru install` | Runs Codex sessions in their tab, so that kaeru knows exactly where each one is. It applies to tabs opened after the change. |
 | (only in `config.toml`) | `never-remember` | `["~/.ssh"]` | Folders whose tabs kaeru never brings back, nor their agent sessions: a tab last in one of them, or in a folder inside one, is forgotten once it is gone. `~` stands for your home folder. Set it to `[]` to remember every folder. |
 
@@ -317,12 +320,6 @@ Ways to get what kaeru doesn't do yet.
   instead, with `/rename` in Claude Code. The agent shows that name as the tab's title when kaeru
   resumes the session. A tab renamed in the terminal keeps its name and ignores the agent's.
   Codex's way of naming a session works the same way (verify).
-- A window closed by mistake: in a terminal where one app runs all the windows, such as Windows
-  Terminal or iTerm2, closing one window while another stays open counts as closing its tabs, so
-  kaeru doesn't offer them. The agent sessions in them aren't lost, because each agent keeps its
-  conversations. Open a tab in the session's folder and pick it from the agent's list of recent
-  sessions: `claude --resume` in Claude Code, or `codex resume` in Codex, which lists the
-  sessions of the current folder (`--all` lists every folder).
 
 ## Roadmap
 

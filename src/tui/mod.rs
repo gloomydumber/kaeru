@@ -19,6 +19,7 @@ use ratatui::crossterm::style::{
 use ratatui::crossterm::{cursor, queue, terminal};
 
 use crate::agents::Agent;
+use crate::engine::config::Config;
 use crate::engine::note::{Note, ShellNote, TerminalRef};
 use crate::engine::remember;
 use crate::engine::rules::Liveness;
@@ -27,7 +28,7 @@ use crate::engine::tabs::{self, Seen, Tab};
 use crate::os;
 use crate::procs::{self, system::SystemTable};
 use crate::shells::{self, Shell};
-use crate::store::{self, Store, StoredNote};
+use crate::store::{self, Reviewed, Store, StoredNote};
 use crate::terminals::{self, Env, TabToOpen};
 use manage::{Action, Manager, Remember, Row, Section};
 use picker::{Choice, Entry, Picker};
@@ -69,7 +70,7 @@ pub fn pick() -> Result<ExitCode> {
     // and each of them takes over its notes as it starts.
     let lineage = table.lineage(std::process::id());
     if let Some((_, terminal)) = terminals::tab_of(&terminals::all(), &env, &lineage) {
-        let wait = shells::restore_settle(&terminal, shells::now_ms());
+        let wait = shells::restore_settle(&terminal, store::now_ms());
         if !wait.is_zero() {
             std::thread::sleep(wait);
             table = SystemTable::snapshot();
@@ -88,23 +89,33 @@ pub fn pick() -> Result<ExitCode> {
         .iter()
         .map(|stored| (stored.note.clone(), store::last_seen(stored)))
         .collect();
-    let tabs = tabs::to_offer(&notes, &config);
+    let mut tabs = tabs::to_offer(&notes, &config);
     if tabs.is_empty() {
         // Notes that the options leave out would never come back.
         for stored in &waiting {
             store.remove(stored);
         }
+    }
+    let by_itself = env.contains_key(NEW_TAB_VAR);
+    let mut stored = waiting;
+    let closed_tabs = add_closed(&mut stored, &reviewed, &config, by_itself);
+    if tabs.is_empty() && closed_tabs.is_empty() {
         // A new tab that showed the list by itself found the tabs gone
         // meanwhile, as when their terminal brought them back itself, and
         // has nothing to say.
-        if !env.contains_key(NEW_TAB_VAR) {
+        if !by_itself {
             println!("No tabs are waiting to come back. To change the options, run kaeru options.");
         }
         return Ok(ExitCode::SUCCESS);
     }
+    let offered = tabs.len();
+    tabs.extend(closed_tabs);
     let entries: Vec<Entry> = tabs.iter().map(entry).collect();
     if !can_draw() {
-        for line in picker::columns(&entries, None) {
+        for (index, line) in picker::columns(&entries, None).iter().enumerate() {
+            if index == offered {
+                println!("{}:", manage::section_title(Section::Closed));
+            }
             println!("{line}");
         }
         if std::env::var_os("MSYSTEM").is_some() && std::io::stdin().is_terminal() {
@@ -120,7 +131,7 @@ pub fn pick() -> Result<ExitCode> {
         println!("kaeru's list is already open in another tab. Choose there, or close it first.");
         return Ok(ExitCode::SUCCESS);
     };
-    let mut picker = Picker::new(entries, config.clone());
+    let mut picker = Picker::new(entries, offered, config.clone());
     picker.color = colors_wanted();
     let choice = picker::run(&mut picker)?;
     if picker.config != config {
@@ -134,8 +145,9 @@ pub fn pick() -> Result<ExitCode> {
         .notes()
         .into_iter()
         .filter_map(|stored| match stored.note {
-            Note::Shell(shell) => Some(shell),
-            Note::Agent(_) => None,
+            // A closed tab's process id can belong to this tab's shell now.
+            Note::Shell(shell) if shell.closed_ms.is_none() => Some(shell),
+            _ => None,
         })
         .collect();
     // The shell that shows the picker, and its tab's terminal.
@@ -156,14 +168,14 @@ pub fn pick() -> Result<ExitCode> {
             .clone()
     });
     // The tab closes only when it was new and every tab came back next to it.
-    let close = env.contains_key(NEW_TAB_VAR)
+    let close = by_itself
         && !to_open.is_empty()
         && to_open.iter().all(|tab| {
             here.as_ref()
                 .is_some_and(|here| same_terminal(here, &tab.terminal))
         });
-    let reopened = reopen(&store, &waiting, &to_open)?;
-    let forgotten = picker.checked.iter().filter(|checked| !**checked).count();
+    let reopened = reopen(&store, &stored, &to_open)?;
+    let forgotten = picker.forgotten();
     if forgotten > 0 {
         println!("Forgot {}.", count(forgotten));
     }
@@ -173,6 +185,7 @@ pub fn pick() -> Result<ExitCode> {
         for stored in store.notes() {
             if let Note::Shell(shell) = &stored.note
                 && Some(shell.process.pid) == asking
+                && shell.closed_ms.is_none()
             {
                 store.remove(&stored);
             }
@@ -181,6 +194,37 @@ pub fn pick() -> Result<ExitCode> {
     } else {
         Ok(ExitCode::SUCCESS)
     }
+}
+
+/// Adds the notes of the closed tabs among `reviewed` to the end of `stored`,
+/// and returns those tabs, with the places of their notes in `stored`. A
+/// list that shows `by_itself` is about the tabs that went away with their
+/// terminal, so it gets none.
+fn add_closed(
+    stored: &mut Vec<StoredNote>,
+    reviewed: &[Reviewed],
+    config: &Config,
+    by_itself: bool,
+) -> Vec<Tab> {
+    if by_itself {
+        return Vec::new();
+    }
+    let first = stored.len();
+    stored.extend(
+        reviewed
+            .iter()
+            .filter(|one| one.state == TabState::Closed)
+            .map(|one| one.stored.clone()),
+    );
+    let notes: Vec<(Note, Seen)> = stored[first..]
+        .iter()
+        .map(|one| (one.note.clone(), store::last_seen(one)))
+        .collect();
+    let mut tabs = tabs::recently_closed(&notes, config);
+    for index in tabs.iter_mut().flat_map(|tab| &mut tab.notes) {
+        *index += first;
+    }
+    tabs
 }
 
 /// Returns the checked tabs in the order they were first opened, which is the
@@ -209,7 +253,8 @@ fn same_terminal(a: &TerminalRef, b: &TerminalRef) -> bool {
 /// tabs together, such as Windows Terminal, gets its tabs that follow each
 /// other in one go instead, and each of them that runs something waits a
 /// pause longer than the one before it. The waiting notes of tabs that
-/// weren't chosen are deleted first, which forgets them. A chosen tab's
+/// weren't chosen are deleted first, which forgets them, and the notes of
+/// closed tabs that weren't chosen stay. A chosen tab's
 /// notes are deleted just before the tab opens, so that the new tab
 /// doesn't ask about them again, and so that the tabs not opened yet keep
 /// waiting if kaeru is stopped partway. The notes of tabs that couldn't be
@@ -218,14 +263,14 @@ fn same_terminal(a: &TerminalRef, b: &TerminalRef) -> bool {
 /// # Errors
 ///
 /// Fails, after trying every tab, when a terminal couldn't open one.
-fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize> {
+fn reopen(store: &Store, notes: &[StoredNote], tabs: &[&Tab]) -> Result<usize> {
     let (tabs, own_window) = by_window(tabs, |tab| Path::new(&tab.cwd).is_dir());
     let chosen: Vec<usize> = tabs
         .iter()
         .flat_map(|tab| tab.notes.iter().copied())
         .collect();
-    for (index, stored) in waiting.iter().enumerate() {
-        if !chosen.contains(&index) {
+    for (index, stored) in notes.iter().enumerate() {
+        if !chosen.contains(&index) && stored.note.closed_ms().is_none() {
             store.remove(stored);
         }
     }
@@ -262,21 +307,21 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize>
         }
         let first = tabs[batch[0]];
         let mut opens = Vec::new();
-        let mut notes = Vec::new();
+        let mut taken = Vec::new();
         let mut delay_s = 0;
         for &number in &batch {
             let tab = tabs[number];
             // A shell note keeps the folder its tab was last in, in case the
             // tab can't open and the note is written back.
-            notes.extend(tab.notes.iter().map(|&index| {
-                let mut note = waiting[index].note.clone();
+            taken.extend(tab.notes.iter().map(|&index| {
+                let mut note = notes[index].note.clone();
                 if let Note::Shell(shell) = &mut note {
-                    shell.cwd = store::last_seen(&waiting[index]).cwd;
+                    shell.cwd = store::last_seen(&notes[index]).cwd;
                 }
                 note
             }));
             for &index in &tab.notes {
-                store.remove(&waiting[index]);
+                store.remove(&notes[index]);
             }
             if !Path::new(&tab.cwd).is_dir() {
                 println!("Not reopened, because its folder is gone: {}", tab.cwd);
@@ -321,7 +366,7 @@ fn reopen(store: &Store, waiting: &[StoredNote], tabs: &[&Tab]) -> Result<usize>
         match result {
             Ok(()) => opened += opens.len(),
             Err(error) => {
-                for note in &notes {
+                for note in &taken {
                     let _ = store.save(note);
                 }
                 failure.get_or_insert(error);
@@ -469,14 +514,13 @@ fn entry(tab: &Tab) -> Entry {
 }
 
 /// Shows the tabs that kaeru tracks, for `kaeru list`: the open ones, the
-/// ones waiting to come back, which are the tabs that `kaeru` offers, and
-/// the ones whose terminal brought them back by itself, where
-/// `kaeru resume` continues their sessions. Like every run, it first deletes
-/// the notes of closed tabs. In a terminal, it shows them on a screen where
-/// you turn remembering on or off for an open tab and forget a gone one,
-/// and prints the list as it is when you leave. Otherwise, or while another
-/// tab holds kaeru's list, it only prints the list. The lines fit the
-/// terminal's width.
+/// ones waiting to come back, which are the tabs that `kaeru` offers, the
+/// ones whose terminal brought them back by itself, where `kaeru resume`
+/// continues their sessions, and the ones you closed recently. In a
+/// terminal, it shows them on a screen where you turn remembering on or off
+/// for an open tab and forget a gone one, and prints the list as it is when
+/// you leave. Otherwise, or while another tab holds kaeru's list, it only
+/// prints the list. The lines fit the terminal's width.
 ///
 /// # Errors
 ///
@@ -508,7 +552,7 @@ pub fn list() -> Result<()> {
 }
 
 /// Returns the tabs that kaeru tracks, as the rows of `kaeru list`, open
-/// ones first, after deleting the notes of closed tabs.
+/// ones first.
 fn listed(store: &Store) -> Result<Vec<Row>> {
     let config = store.config();
     let mut table = SystemTable::snapshot();
@@ -523,6 +567,7 @@ fn listed(store: &Store) -> Result<Vec<Row>> {
         (Section::Open, TabState::Open, false),
         (Section::Waiting, TabState::Waiting, false),
         (Section::Left, TabState::Waiting, true),
+        (Section::Closed, TabState::Closed, false),
     ] {
         let stored: Vec<&StoredNote> = reviewed
             .iter()
@@ -537,10 +582,10 @@ fn listed(store: &Store) -> Result<Vec<Row>> {
             .iter()
             .map(|one| (one.note.clone(), store::last_seen(one)))
             .collect();
-        let tabs = if section == Section::Waiting {
-            tabs::to_offer(&notes, &config)
-        } else {
-            tabs::group(&notes)
+        let tabs = match section {
+            Section::Waiting => tabs::to_offer(&notes, &config),
+            Section::Closed => tabs::recently_closed(&notes, &config),
+            Section::Open | Section::Left => tabs::group(&notes),
         };
         for tab in &tabs {
             let shell = tab
@@ -617,7 +662,7 @@ fn print_rows(rows: &[Row]) {
         .flatten()
         .map(|(columns, _)| usize::from(columns).saturating_sub(2));
     let lines = picker::columns(&entries, fit);
-    for section in [Section::Open, Section::Waiting, Section::Left] {
+    for section in manage::SECTIONS {
         let mut in_it = rows
             .iter()
             .zip(&lines)
@@ -1183,6 +1228,40 @@ mod tests {
         assert_eq!(shell_name(Some("powershell")), "PowerShell");
         assert_eq!(shell_name(Some("bash")), "Bash");
         assert_eq!(shell_name(Some("fish")), "fish");
+    }
+
+    #[test]
+    fn closed_tabs_that_arent_chosen_stay_and_waiting_ones_are_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        let save = |pid, closed_ms| {
+            let note = Note::Shell(ShellNote {
+                process: crate::engine::note::ProcessRef { pid, started_ms: 1 },
+                shell: "zsh".into(),
+                cwd: "/home/demo/code/web-ui".into(),
+                terminal: Some(terminal("terminal")),
+                session: "win-1".into(),
+                offered: false,
+                closed_ms,
+                adopted_ms: None,
+                not_remembered: false,
+            });
+            let path = store.save(&note).unwrap();
+            StoredNote { path, note }
+        };
+        let mut stored = vec![save(10, None)];
+        let reviewed = [Reviewed {
+            stored: save(20, Some(5)),
+            state: TabState::Closed,
+        }];
+        let config = Config::default();
+        assert!(add_closed(&mut stored, &reviewed, &config, true).is_empty());
+        let closed = add_closed(&mut stored, &reviewed, &config, false);
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].notes, [1], "its place after the waiting note");
+        reopen(&store, &stored, &[]).unwrap();
+        assert!(!stored[0].path.exists());
+        assert!(stored[1].path.exists());
     }
 
     fn terminal(exe: &str) -> TerminalRef {

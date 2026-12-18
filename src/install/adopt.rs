@@ -16,8 +16,8 @@ use crate::engine::note::{AgentNote, Note, ProcessRef, ShellNote};
 use crate::os;
 use crate::procs::system::SystemTable;
 use crate::procs::{ProcInfo, START_TOLERANCE_MS};
-use crate::shells::{self, shell_name};
-use crate::store::Store;
+use crate::shells::shell_name;
+use crate::store::{self, Store};
 use crate::terminals::{self, Env, ghostty, windows_terminal};
 
 /// The shells whose tabs kaeru adopts: the ones it has a line for, so that
@@ -409,7 +409,7 @@ fn shell_title(shell: &str) -> &str {
 /// Fails when the session id can't be read.
 pub fn untracked(store: &Store) -> Result<Found> {
     let session = os::session_id()?;
-    let now = shells::now_ms();
+    let now = store::now_ms();
     let mut table = SystemTable::snapshot();
     let notes = store.notes();
     let noted: Vec<ProcessRef> = notes.iter().map(|stored| *stored.note.process()).collect();
@@ -535,6 +535,7 @@ fn shell_notes(candidates: &[Candidate], session: &str, now_ms: u64) -> Vec<Shel
                 terminal: Some(terminal),
                 session: session.into(),
                 offered: false,
+                closed_ms: None,
                 adopted_ms: Some(now_ms),
                 not_remembered: false,
             })
@@ -698,6 +699,7 @@ fn agent_note(
         transcript,
         session: session.into(),
         offered: false,
+        closed_ms: None,
     })
 }
 

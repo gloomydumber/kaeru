@@ -43,7 +43,7 @@ the one you work in.
    - B: Claude Code in another folder, with one message sent;
    - C: Codex in a third folder, with one message sent;
    - D: a plain shell.
-3. Close tab D, then open a new tab. `kaeru list` no longer shows D.
+3. Close tab D, then open a new tab. `kaeru list` shows D under Recently closed.
 4. Close the whole test terminal window.
 5. Open the test terminal again. The picker lists A, B and C, but not D.
 6. Press Enter: every tab starts checked, so the checked tabs come back together, in the order
@@ -60,7 +60,7 @@ the one you work in.
    Move to E, press Space so that it shows `[ ]`, and press `q`: the printed list marks E and F
    `(not remembered)`. Close the test terminal and open it again: the picker lists only G. Press
    Esc, run `kaeru list`, move to G under Waiting to come back, and press `x`: G is gone, and
-   `kaeru` says that no tabs are waiting.
+   `kaeru` doesn't list it.
 10. Open three tabs with agent sessions in the test terminal, each with one message sent, and
     close the test terminal. Open it again, press Enter in the picker, and at once click your
     main terminal's window. All three tabs still open in the test terminal's window, and their
@@ -133,7 +133,7 @@ tab, `claude` is the real Claude Code.
 1. Run `kaeru install`, and let it add its line to `~/.zshrc`. Open a new Terminal window:
    `kaeru doctor` says that the tab of Terminal is tracked.
 2. Open three tabs: A in some folder, B with Claude Code in another folder, with one message
-   sent, and C, a plain shell. Close C, then run `kaeru list` in A: it no longer shows C.
+   sent, and C, a plain shell. Close C, then run `kaeru list` in A: C is under Recently closed.
 3. Quit Terminal with Cmd+Q, and answer Terminate if it asks. `kaeru list` in your other
    terminal shows A and B waiting, with B as Claude Code.
 4. Start Terminal. Its new window shows the list with A and B. Press Enter: A comes back in its
@@ -152,7 +152,7 @@ tab, `claude` is the real Claude Code.
 1. Run `kaeru install`, and let it add its line to `~/.zshrc`. Open a new iTerm2 tab:
    `kaeru doctor` says that the tab of iTerm2 is tracked.
 2. Open three tabs: A in some folder, B with Claude Code in another folder, with one message
-   sent, and C, a plain shell. Close C, then run `kaeru list` in A: it no longer shows C.
+   sent, and C, a plain shell. Close C, then run `kaeru list` in A: C is under Recently closed.
 3. Quit iTerm2 with Cmd+Q, and answer Quit if it asks. Within a minute, `kaeru list` in your
    other terminal shows A and B waiting, with B as Claude Code.
 4. Start iTerm2. Its first tab shows the list with A and B. Press Enter: A comes back in its
@@ -171,6 +171,9 @@ tab, `claude` is the real Claude Code.
 8. Open two windows: one with tabs A and B, B with Claude Code, and one with tabs C, D and E.
    Quit iTerm2 with Cmd+Q and start it again, and press Enter in the list. A and B come back
    together in one window, and C, D and E in another.
+9. Close the window with C, D and E, and open a new tab in the other one: no list shows. Run
+   `kaeru`: C, D and E are under Recently closed, unchecked. Move to one, press `a` and Enter:
+   the three tabs come back.
 
 ### Ghostty
 
@@ -180,7 +183,7 @@ tab, `claude` is the real Claude Code.
    sessions, with `ok`. The new tab's title isn't left as a `kaeru-` token, and the tab shows its
    prompt about as fast as before. A split gets the same `ok`.
 2. Open three tabs: A in some folder, B with Claude Code in another folder, with one message
-   sent, and C, a plain shell. Close C, then run `kaeru list` in A: it no longer shows C.
+   sent, and C, a plain shell. Close C, then run `kaeru list` in A: C is under Recently closed.
 3. Quit Ghostty with Cmd+Q, and answer Close Ghostty if it asks. `kaeru list` in your other
    terminal shows A and B waiting, with B as Claude Code.
 4. Start Ghostty. Its first tab shows the list with A and B. Press Enter: A comes back in its
@@ -197,8 +200,9 @@ tab, `claude` is the real Claude Code.
    tabs now have Ghostty's id. D and E show their titles as before, and E's Claude Code works on.
    `kaeru adopt` again finds nothing, and `kaeru doctor` says that all open tabs have Ghostty's
    id. Repeat step 5 with D and E.
-9. Repeat step 8 of iTerm2 in Ghostty, answering Close Ghostty when you quit it: each window's
-   tabs come back together in a window of their own.
+9. Repeat steps 8 and 9 of iTerm2 in Ghostty, answering Close Ghostty when you quit it: each
+   window's tabs come back together in a window of their own, and the closed window's tabs come
+   back from Recently closed.
 
 ### Powerlevel10k
 
@@ -220,7 +224,7 @@ of them.
 1. Run `kaeru install`, and let it add its line to your shell's startup file. Open a new tab:
    `kaeru doctor` says that the tab is tracked.
 2. Open three tabs: A in some folder, B with Claude Code in another folder, with one message
-   sent, and C, a plain shell. Close C, then run `kaeru list` in A: it no longer shows C.
+   sent, and C, a plain shell. Close C, then run `kaeru list` in A: C is under Recently closed.
 3. End the terminal from your other terminal, as a crash would, such as
    `pkill -9 -x kitty`. `kaeru list` there shows A and B waiting, with B as Claude Code.
 4. Start the terminal. Its first tab shows the list with A and B. Press Enter: A comes back in

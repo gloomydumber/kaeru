@@ -15,6 +15,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   Copilot CLI's `hooks` folder when the `copilot` command is on the PATH, and `kaeru uninstall`
   deletes it. Bringing a session back in a real terminal tab is not tested yet (verify).
 
+- Tabs and windows that you closed by mistake can come back: `kaeru` and `kaeru list` show the
+  last 20 closed tabs under Recently closed, until you restart the computer or sign out. They
+  start unchecked, and kaeru never offers them by itself. Bringing back a closed window is not
+  tested in a real terminal yet (verify).
+
 ### Changed
 
 - In Windows Terminal, kaeru opens all the restored tabs at once, in the window used last, and

@@ -226,7 +226,7 @@ pub fn start(pid: u32, parent: Option<u32>, defer_messages: bool) -> ExitCode {
 }
 
 /// Writes the note of the shell with the id `pid`, unless it has one,
-/// deletes the notes of closed tabs, and tells the tab about waiting tabs.
+/// reviews the notes, and tells the tab about waiting tabs.
 fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
     let mut table = SystemTable::snapshot();
     let mut lineage = table.lineage(pid);
@@ -271,7 +271,7 @@ fn record(store: &Store, pid: u32, parent: Option<u32>) -> Result<Started> {
     let note = path.as_ref().and_then(|path| store.read(path).ok());
     let claimed = note
         .as_ref()
-        .map(|note| claim(store, &reviewed, note, now_ms(), &table))
+        .map(|note| claim(store, &reviewed, note, store::now_ms(), &table))
         .unwrap_or_default();
     // Only a tab's own shell says anything, so a shell nested in it doesn't.
     let mut messages = Vec::new();
@@ -412,15 +412,6 @@ pub fn restore_settle(terminal: &TerminalRef, now_ms: u64) -> Duration {
     }
     let age = now_ms.saturating_sub(terminal.process.started_ms);
     Duration::from_millis(RESTORE_SETTLE_MS.saturating_sub(age))
-}
-
-/// Returns the time now, in milliseconds since the Unix epoch.
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| u64::try_from(since.as_millis()).ok())
-        .unwrap_or(0)
 }
 
 /// Tells a new tab about the tabs that are waiting, and returns whether it
@@ -810,6 +801,7 @@ fn shell_note(
         terminal: Some(terminal),
         session: session.into(),
         offered: false,
+        closed_ms: None,
         adopted_ms: None,
         not_remembered: false,
     })))
@@ -1842,6 +1834,7 @@ mod tests {
             }),
             session: "win-1".into(),
             offered: false,
+            closed_ms: None,
             adopted_ms: None,
             not_remembered: false,
         });
@@ -1894,6 +1887,7 @@ mod tests {
                 terminal: Some(tab_in(adapter, tab_id, 1_000)),
                 session: "win-1".into(),
                 offered: false,
+                closed_ms: None,
                 adopted_ms: None,
                 not_remembered: false,
             }))
@@ -1915,6 +1909,7 @@ mod tests {
                     transcript: None,
                     session: "win-1".into(),
                     offered: false,
+                    closed_ms: None,
                 }))
                 .unwrap();
         }
@@ -1933,6 +1928,7 @@ mod tests {
             terminal: Some(tab_in(adapter, tab_id, terminal_started_ms)),
             session: "win-1".into(),
             offered: false,
+            closed_ms: None,
             adopted_ms: None,
             not_remembered: false,
         })

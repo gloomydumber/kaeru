@@ -37,8 +37,9 @@ pub enum TerminalShape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SingleWindowClose {
-    /// Like closing a tab: kaeru forgets the tab. It still comes back after
-    /// a restart or sign-out.
+    /// Like closing a tab: kaeru doesn't offer the tab by itself. It still
+    /// comes back after a restart or sign-out, unless kaeru found it closed
+    /// before that.
     #[default]
     Forget,
     /// Like closing the whole terminal: kaeru offers to reopen the tab.
@@ -50,7 +51,8 @@ pub enum SingleWindowClose {
 pub enum TabState {
     /// The tab still runs.
     Open,
-    /// You closed the tab, so its note can be deleted.
+    /// You closed the tab. kaeru doesn't offer it by itself, and keeps its
+    /// note for a while, so that you can bring it back.
     Closed,
     /// The tab went away together with its terminal, so kaeru offers to
     /// reopen it.
@@ -69,6 +71,9 @@ pub struct Facts {
     pub shape: TerminalShape,
     /// Whether the note was written during the current boot and sign-in.
     pub same_session: bool,
+    /// Whether kaeru already found the tab closed. It stays closed then, even
+    /// once its terminal is gone too.
+    pub found_closed: bool,
     /// What the user chose for closed single-window terminals.
     pub single_window_close: SingleWindowClose,
 }
@@ -81,6 +86,11 @@ pub fn decide(facts: &Facts) -> TabState {
     let gone = |liveness: Liveness| {
         liveness == Liveness::Gone || (liveness == Liveness::Unknown && !facts.same_session)
     };
+    // kaeru found the process gone before, so one that can't be inspected
+    // now reused its id.
+    if facts.found_closed && facts.program != Liveness::Running {
+        return TabState::Closed;
+    }
     if !gone(facts.program) {
         return TabState::Open;
     }
@@ -124,6 +134,7 @@ mod tests {
             terminal,
             shape,
             same_session,
+            found_closed: false,
             single_window_close,
         })
     }
@@ -141,6 +152,27 @@ mod tests {
         for shape in [Tabs, SingleWindow] {
             assert_eq!(decide_for(Gone, Some(Running), shape, true, Offer), Closed);
             assert_eq!(decide_for(Gone, Some(Unknown), shape, true, Offer), Closed);
+        }
+    }
+
+    #[test]
+    fn a_tab_found_closed_stays_closed_once_its_terminal_is_gone() {
+        for (shape, same_session) in [(Tabs, true), (Tabs, false), (SingleWindow, false)] {
+            let mut facts = Facts {
+                program: Gone,
+                terminal: Some(Gone),
+                shape,
+                same_session,
+                found_closed: false,
+                single_window_close: Offer,
+            };
+            assert_eq!(decide(&facts), Waiting);
+            facts.found_closed = true;
+            assert_eq!(decide(&facts), Closed);
+            facts.program = Unknown;
+            assert_eq!(decide(&facts), Closed, "its id was reused");
+            facts.program = Running;
+            assert_eq!(decide(&facts), Open);
         }
     }
 

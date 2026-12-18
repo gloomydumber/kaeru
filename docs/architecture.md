@@ -13,9 +13,11 @@ that tells it what happened to the tab:
 | The tab's process | Its terminal | Terminal shape | What happened | What kaeru does |
 |---|---|---|---|---|
 | running | any state | any | The tab is still open. | Keeps the note. |
-| gone | running | any | You closed the tab. | Deletes the note. |
+| gone | running | any | You closed the tab. | Doesn't offer it, and keeps it for a while as a [recently closed](#recently-closed-tabs) tab. |
 | gone | gone | tabs | The whole terminal closed or crashed, or the computer restarted. | Offers to reopen the tab. |
-| gone | gone | single window | The window closed, which is the same as closing the tab. | Forgets the tab, unless the computer restarted or you signed out since then. An option makes kaeru offer it anyway. |
+| gone | gone | single window | The window closed, which is the same as closing the tab. | Treats the tab as closed, unless the computer restarted or you signed out since then. An option makes kaeru offer it anyway. |
+
+A tab that kaeru found closed stays closed, whatever happens to its terminal later.
 
 Each terminal's adapter knows the terminal's shape:
 
@@ -73,7 +75,7 @@ sysinfo can't inspect (see [Process identity](#process-identity)).
 
 Notes on disk: reading, writing and deleting them, the `.cwd` file of each shell tab, the lock
 that lets one tab ask about waiting tabs, and the log. `review` applies the rule to every note
-and deletes the notes of closed tabs.
+and deletes the notes that kaeru is done with (see [Housekeeping](#housekeeping)).
 
 ### `src/terminals/`
 
@@ -719,21 +721,22 @@ what the screen showed before, and nothing of the picker stays behind. Its color
 terminal's basic ones, which follow the user's color theme, and it uses none when `NO_COLOR` is
 set.
 
-In the picker, Space checks or unchecks the tab under the cursor, and Enter finishes, wherever
-the cursor is, as in most checkbox lists. Every tab starts checked, so that Enter alone brings
-every tab back, and a stray key never forgets a tab: a tab is forgotten only after Space
-unchecked it. Enter reopens the checked tabs and forgets the others, and a line above the keys
-says first how many of each. The tabs show as a table, with a dimmed row that names the columns,
-inside a frame with rounded corners that is as tall as the list needs. A screen narrower than 40
-columns or shorter than 10 lines gets no frame, so that the tabs keep that room. The tabs' lines
-are fitted to the window: the terminal is named in
-the heading instead of on each line when every tab ran in it, and long folders are shortened
-from the left, since their ends say the most.
-kaeru first deletes the notes of the tabs that weren't chosen. It deletes each chosen tab's
-notes just before that tab opens, so that the new tab doesn't ask about them again, and so that
-the tabs not opened yet keep waiting if kaeru is stopped partway. It writes back the notes of
-tabs that couldn't be opened. A session that never
-got a message has no conversation file, so its tab starts the agent fresh.
+In the picker, Space checks or unchecks the tab under the cursor, and Enter finishes, wherever the
+cursor is, as in most checkbox lists. Every tab starts checked, so that Enter alone brings every tab
+back, and a stray key never forgets a tab: a tab is forgotten only after Space unchecked it. The
+[recently closed](#recently-closed-tabs) tabs come last and are the exception: they start unchecked,
+and unchecked ones stay as they are. `a` checks or unchecks either the waiting tabs or the closed
+ones, whichever the cursor is in. Enter reopens the checked tabs and forgets the other waiting ones,
+and a line above the keys says first how many of each. The tabs show as a table, with a dimmed row
+that names the columns, inside a frame with rounded corners that is as tall as the list needs. A
+screen narrower than 40 columns or shorter than 10 lines gets no frame, so that the tabs keep that
+room. The tabs' lines are fitted to the window: the terminal is named in the heading instead of on
+each line when every tab ran in it, and long folders are shortened from the left, since their ends
+say the most. kaeru first deletes the notes of the waiting tabs that weren't chosen. It deletes each
+chosen tab's notes just before that tab opens, so that the new tab doesn't ask about them again, and
+so that the tabs not opened yet keep waiting if kaeru is stopped partway. It writes back the notes
+of tabs that couldn't be opened. A session that never got a message has no conversation file, so its
+tab starts the agent fresh.
 
 The tabs come back one at a time, a second apart, because every tab starts a shell and maybe an
 agent, and starting them all at once can load a slower computer heavily. Windows Terminal is the
@@ -886,9 +889,33 @@ when it starts. So an adopted tab is tracked fully only once you replace it with
 
 ## Housekeeping
 
-kaeru deletes the notes of closed tabs whenever it runs: when a tab opens, when an agent session
-starts, and on `kaeru list`. So a tab that you closed right before the whole terminal, with
-nothing started in between, can be offered once.
+kaeru reviews its notes whenever it runs: when a tab opens, when an agent session starts, and on
+`kaeru` and `kaeru list`. That is also when it finds out that a tab was closed. So a tab that you
+closed right before the whole terminal, with nothing started in between, can be offered once.
+
+### Recently closed tabs
+
+A tab closed by mistake, or a whole window of them, can be brought back. The first review that
+finds a tab closed writes `closed_ms`, the time of that review, into its notes. From then on the
+rule takes the tab as closed, because a terminal that ends later would otherwise make it look like
+a tab that went away with its terminal. A review that finds the tab's process running after all
+takes `closed_ms` out again. An older kaeru ignores the field.
+
+`kaeru list` shows these tabs under Recently closed, newest first, and `kaeru` offers them
+unchecked. They never make a new tab ask, and a list that shows by itself leaves them out. The tabs
+of one closed window are usually found by the same review, so they show next to each other. Bringing
+back a closed window is not tested in a real terminal yet (verify).
+
+`store::review` deletes the notes of a closed tab:
+
+- in the next boot and sign-in session;
+- when 20 tabs were closed after it (`tabs::recently_closed`), so that the state folder stays
+  small;
+- at once, when kaeru wouldn't bring the tab back: it isn't remembered, the options leave out its
+  kind, its terminal is unknown, or its terminal always brings back its own tabs, as Warp does.
+
+An agent's note is deleted at once when the agent ended and its shell still runs, because you quit
+the agent and its tab is still open.
 
 ## Remembering
 
@@ -897,8 +924,8 @@ kaeru remembers every tab at first. A tab isn't remembered when you turned that 
 is one of the `never-remember` folders of the options, or inside one. An agent session isn't
 remembered when its tab isn't, or when its own folder is in one of those folders. The rule is
 `remember::not_remembered`, and `store::review` applies it: once a tab that isn't remembered is
-gone, its notes are deleted, together with those of the closed tabs, so that it is neither
-offered nor resumed, in any terminal. While the tab is open, its note stays, so that
+gone, its notes are deleted, so that it is neither offered nor resumed, in any terminal, nor
+listed as recently closed. While the tab is open, its note stays, so that
 `kaeru adopt` doesn't take it on again and `kaeru list` can show it and turn remembering back
 on. The flag belongs to the tab's shell: a terminal that brings the tab back by itself starts a
 new shell, which kaeru remembers again. The folders are checked when the tab is gone, so a tab

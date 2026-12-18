@@ -11,11 +11,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 
 use crate::engine::config::Config;
-use crate::engine::note::Note;
+use crate::engine::note::{Note, ProcessRef};
 use crate::engine::remember;
-use crate::engine::rules::{self, Facts, TabState, TerminalShape};
-use crate::engine::tabs::Seen;
+use crate::engine::rules::{self, Facts, Liveness, TabState, TerminalShape};
+use crate::engine::tabs::{self, Seen};
 use crate::procs::{self, ProcessTable};
+use crate::terminals::{self, Restores};
 
 /// The environment variable that moves the state folder, and with it the
 /// config file, for tests and for trying kaeru without touching the real
@@ -351,57 +352,128 @@ pub fn last_seen(stored: &StoredNote) -> Seen {
     Seen { cwd, prompt_ms }
 }
 
-/// Returns what every note means now, and deletes the notes of closed tabs,
-/// as docs/architecture.md describes under Housekeeping. It also deletes the
-/// notes of gone tabs that kaeru doesn't remember, as [`remember`] decides
-/// with the `never-remember` folders of `config`, so that they are neither
-/// offered nor resumed.
+/// Returns what every note means now, and deletes the notes that kaeru is
+/// done with, as docs/architecture.md describes under Housekeeping: those of
+/// closed tabs that can't be brought back any more, and those of gone tabs
+/// that kaeru doesn't remember, as [`remember`] decides with the
+/// `never-remember` folders of `config`. A note whose tab is found closed
+/// for the first time records when.
 pub fn review(
     store: &Store,
     table: &dyn ProcessTable,
     session: &str,
     config: &Config,
 ) -> Vec<Reviewed> {
-    let single_window_close = config.single_window_close;
     let mut kept = Vec::new();
-    for stored in store.notes() {
+    for mut stored in store.notes() {
         let terminal = stored.note.terminal();
+        let same_session = stored.note.session() == session;
         let facts = Facts {
             program: procs::liveness(table, stored.note.process()),
             terminal: terminal.map(|terminal| procs::liveness(table, &terminal.process)),
             shape: terminal.map_or(TerminalShape::SingleWindow, |terminal| terminal.shape),
-            same_session: stored.note.session() == session,
-            single_window_close,
+            same_session,
+            found_closed: stored.note.closed_ms().is_some(),
+            single_window_close: config.single_window_close,
         };
         let state = rules::decide(&facts);
-        if state == TabState::Closed {
+        if state == TabState::Closed && (!same_session || !can_come_back(&stored.note, table)) {
             store.remove(&stored);
-        } else {
-            kept.push(Reviewed { stored, state });
+            continue;
         }
+        // A tab that opened after this run listed the processes looks closed
+        // to it, and the next run corrects that.
+        if facts.found_closed != (state == TabState::Closed) {
+            let found = (state == TabState::Closed).then(now_ms);
+            stored.note.set_closed_ms(found);
+            if let Err(error) = store.save(&stored.note) {
+                store.log(&format!("closed tab: {error:#}"));
+            }
+        }
+        kept.push(Reviewed { stored, state });
     }
-    if !kept.iter().any(|one| one.state == TabState::Waiting) {
+    if kept.iter().all(|one| one.state == TabState::Open) {
         return kept;
     }
-    let folders: Vec<String> = kept.iter().map(|one| last_seen(&one.stored).cwd).collect();
+    let seen: Vec<Seen> = kept.iter().map(|one| last_seen(&one.stored)).collect();
     let notes: Vec<(&Note, &str)> = kept
         .iter()
-        .zip(&folders)
-        .map(|(one, cwd)| (&one.stored.note, cwd.as_str()))
+        .zip(&seen)
+        .map(|(one, seen)| (&one.stored.note, seen.cwd.as_str()))
         .collect();
     let home = dirs::home_dir().map(|home| home.display().to_string());
     let off = remember::not_remembered(&notes, &config.never_remember, home.as_deref());
+    // An agent can outlive its shell for a moment. Its note goes with the
+    // shell's, which alone says that the tab isn't remembered.
+    let forgotten: Vec<ProcessRef> = kept
+        .iter()
+        .zip(&off)
+        .filter(|(one, off)| **off && one.state != TabState::Open)
+        .filter(|(one, _)| matches!(one.stored.note, Note::Shell(_)))
+        .map(|(one, _)| *one.stored.note.process())
+        .collect();
+    let closed: Vec<usize> = (0..kept.len())
+        .filter(|&index| kept[index].state == TabState::Closed && !off[index])
+        .collect();
+    let closed_notes: Vec<(Note, Seen)> = closed
+        .iter()
+        .map(|&index| (kept[index].stored.note.clone(), seen[index].clone()))
+        .collect();
+    let recent: Vec<usize> = tabs::recently_closed(&closed_notes, config)
+        .iter()
+        .flat_map(|tab| tab.notes.iter().map(|&place| closed[place]))
+        .collect();
     kept.into_iter()
-        .zip(off)
-        .filter_map(|(one, off)| {
-            if off && one.state == TabState::Waiting {
+        .enumerate()
+        .filter_map(|(index, one)| {
+            let keep = match one.state {
+                TabState::Open => match &one.stored.note {
+                    Note::Agent(agent) => {
+                        agent.shell.is_none_or(|shell| !forgotten.contains(&shell))
+                    }
+                    Note::Shell(_) => true,
+                },
+                TabState::Waiting => !off[index],
+                TabState::Closed => recent.contains(&index),
+            };
+            if !keep {
                 store.remove(&one.stored);
-                None
-            } else {
-                Some(one)
             }
+            keep.then_some(one)
         })
         .collect()
+}
+
+/// Returns whether kaeru can bring back the tab of a closed note: its
+/// terminal is known and doesn't leave its tabs to itself, as Warp does, and
+/// for an agent's note, its shell is gone too. An agent that ended in a tab
+/// that is still open was quit, and its tab isn't closed.
+fn can_come_back(note: &Note, table: &dyn ProcessTable) -> bool {
+    let reopens = note.terminal().is_some_and(|terminal| {
+        terminals::restores_its_own_tabs(&terminal.adapter) != Restores::Always
+    });
+    let tab_is_gone = match note {
+        Note::Shell(_) => true,
+        // In a tab without a shell, the agent is the tab's own process.
+        Note::Agent(agent) => agent.shell.is_none_or(|shell| {
+            match procs::liveness(table, &shell) {
+                Liveness::Gone => true,
+                // The shell was gone before, so its id was reused.
+                Liveness::Unknown => note.closed_ms().is_some(),
+                Liveness::Running => false,
+            }
+        }),
+    };
+    reopens && tab_is_gone
+}
+
+/// Returns the time now, in milliseconds since the Unix epoch.
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 /// Reads one note file.
@@ -499,7 +571,7 @@ mod tests {
         assert_eq!(store.take_reopening("/home/demo/b"), None);
     }
     use super::*;
-    use crate::engine::note::{ProcessRef, ShellNote, TerminalRef};
+    use crate::engine::note::{AgentNote, ShellNote, TerminalRef};
 
     #[test]
     fn a_folder_from_git_bash_becomes_a_windows_path() {
@@ -532,9 +604,91 @@ mod tests {
             }),
             session: "win-1".into(),
             offered: false,
+            closed_ms: None,
             adopted_ms: None,
             not_remembered: false,
         })
+    }
+
+    /// Returns the note of an agent session that runs in the tab of a shell.
+    fn agent_in(tab: &Note) -> Note {
+        Note::Agent(AgentNote {
+            process: ProcessRef {
+                pid: 21,
+                started_ms: 3_000,
+            },
+            agent: "claude".into(),
+            conversation: "00000000-0000-4000-8000-000000000001".into(),
+            cwd: r"C:\Users\demo\code\api-server".into(),
+            shell: Some(*tab.process()),
+            shell_name: None,
+            shell_exe: None,
+            terminal: tab.terminal().cloned(),
+            transcript: None,
+            session: "win-1".into(),
+            offered: false,
+            closed_ms: None,
+        })
+    }
+
+    /// The terminal that the notes of the tests name, as it runs.
+    const TERMINAL: (u32, Option<u32>, &str, Option<u64>) =
+        (1, None, "WindowsTerminal.exe", Some(500));
+
+    /// Returns what the notes mean while only these processes run.
+    fn states(store: &Store, running: &[(u32, Option<u32>, &str, Option<u64>)]) -> Vec<TabState> {
+        review(store, &FakeTable::new(running), "win-1", &Config::default())
+            .iter()
+            .map(|one| one.state)
+            .collect()
+    }
+
+    #[test]
+    fn a_closed_tab_stays_closed_when_a_hidden_process_reuses_its_id() {
+        let (_dir, store) = temp_store();
+        let tab = shell(20, 2_000, Some((1, 500)));
+        store.save(&tab).unwrap();
+        store.save(&agent_in(&tab)).unwrap();
+        let closed = [TabState::Closed, TabState::Closed];
+        assert_eq!(states(&store, &[TERMINAL]), closed);
+        let hidden = (20, None, "svchost.exe", None);
+        assert_eq!(states(&store, &[TERMINAL, hidden]), closed);
+    }
+
+    #[test]
+    fn a_tab_that_only_looked_closed_waits_once_its_terminal_is_gone() {
+        let (_dir, store) = temp_store();
+        store.save(&shell(20, 2_000, Some((1, 500)))).unwrap();
+        // This run listed the processes before the tab opened.
+        assert_eq!(states(&store, &[TERMINAL]), [TabState::Closed]);
+        let open = (20, Some(1), "powershell.exe", Some(2_000));
+        assert_eq!(states(&store, &[TERMINAL, open]), [TabState::Open]);
+        assert_eq!(states(&store, &[]), [TabState::Waiting]);
+    }
+
+    #[test]
+    fn an_agent_that_outlives_the_shell_of_a_forgotten_tab_is_forgotten_too() {
+        let (_dir, store) = temp_store();
+        let mut tab = shell(20, 2_000, Some((1, 500)));
+        if let Note::Shell(shell) = &mut tab {
+            shell.not_remembered = true;
+        }
+        store.save(&tab).unwrap();
+        store.save(&agent_in(&tab)).unwrap();
+        let agent = (21, None, "claude", Some(3_000));
+        assert!(states(&store, &[TERMINAL, agent]).is_empty());
+        assert!(store.notes().is_empty());
+    }
+
+    #[test]
+    fn a_closed_tab_whose_own_process_is_the_agent_is_kept() {
+        let (_dir, store) = temp_store();
+        let mut note = agent_in(&shell(20, 2_000, Some((1, 500))));
+        if let Note::Agent(agent) = &mut note {
+            agent.shell = None;
+        }
+        store.save(&note).unwrap();
+        assert_eq!(states(&store, &[TERMINAL]), [TabState::Closed]);
     }
 
     #[test]
@@ -608,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn review_deletes_closed_tabs_and_keeps_the_rest() {
+    fn review_says_what_each_note_means() {
         let (_dir, store) = temp_store();
         let open = store.save(&shell(10, 1_000, Some((1, 500)))).unwrap();
         let closed = store.save(&shell(20, 2_000, Some((1, 500)))).unwrap();
@@ -626,10 +780,81 @@ mod tests {
             states,
             [
                 (open.as_path(), TabState::Open),
+                (closed.as_path(), TabState::Closed),
                 (waiting.as_path(), TabState::Waiting)
             ]
         );
-        assert!(!closed.exists());
+    }
+
+    #[test]
+    fn a_closed_tab_stays_closed_until_the_next_session() {
+        let (_dir, store) = temp_store();
+        let path = store.save(&shell(20, 2_000, Some((1, 500)))).unwrap();
+        let running = FakeTable::new(&[(1, None, "WindowsTerminal.exe", Some(500))]);
+        let config = Config::default();
+        let reviewed = review(&store, &running, "win-1", &config);
+        assert_eq!(reviewed[0].state, TabState::Closed);
+        let found = store.read(&path).unwrap().closed_ms();
+        assert!(found.is_some());
+        // Its terminal ends too, which alone would make the tab wait.
+        let nothing = FakeTable::new(&[]);
+        let reviewed = review(&store, &nothing, "win-1", &config);
+        assert_eq!(reviewed[0].state, TabState::Closed);
+        assert_eq!(store.read(&path).unwrap().closed_ms(), found);
+        assert!(review(&store, &nothing, "win-2", &config).is_empty());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn an_agent_is_closed_only_together_with_its_shell() {
+        let (_dir, store) = temp_store();
+        let tab = shell(20, 2_000, Some((1, 500)));
+        store.save(&tab).unwrap();
+        let agent = agent_in(&tab);
+        let terminal = (1, None, "WindowsTerminal.exe", Some(500));
+        let config = Config::default();
+        store.save(&agent).unwrap();
+        let reviewed = review(&store, &FakeTable::new(&[terminal]), "win-1", &config);
+        let states: Vec<TabState> = reviewed.iter().map(|one| one.state).collect();
+        assert_eq!(states, [TabState::Closed, TabState::Closed]);
+        // You quit this one, and its tab is still open.
+        store.save(&tab).unwrap();
+        let path = store.save(&agent).unwrap();
+        let open = FakeTable::new(&[terminal, (20, Some(1), "powershell.exe", Some(2_000))]);
+        let reviewed = review(&store, &open, "win-1", &config);
+        assert_eq!(reviewed.len(), 1);
+        assert_eq!(reviewed[0].state, TabState::Open);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_closed_tab_that_cant_come_back_is_deleted_at_once() {
+        let (_dir, store) = temp_store();
+        let running = FakeTable::new(&[(1, None, "terminal", Some(500))]);
+        let closed_in = |adapter: &str, config: &Config| {
+            let mut note = shell(20, 2_000, Some((1, 500)));
+            if let Note::Shell(shell) = &mut note
+                && let Some(terminal) = &mut shell.terminal
+            {
+                terminal.adapter = adapter.into();
+            }
+            store.save(&note).unwrap();
+            review(&store, &running, "win-1", config).len()
+        };
+        assert_eq!(closed_in("iterm2", &Config::default()), 1);
+        // Warp brings back its own tabs, and kaeru can't reopen them.
+        assert_eq!(closed_in("warp", &Config::default()), 0);
+        let never = Config {
+            never_remember: vec![r"C:\Users\demo\code".into()],
+            ..Config::default()
+        };
+        assert_eq!(closed_in("iterm2", &never), 0);
+        let no_shells = Config {
+            offer_shells: false,
+            ..Config::default()
+        };
+        assert_eq!(closed_in("iterm2", &no_shells), 0);
+        assert!(store.notes().is_empty());
     }
 
     #[test]
