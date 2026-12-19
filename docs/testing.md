@@ -40,17 +40,20 @@ the one you work in.
    new tab in the test terminal: `kaeru doctor` reports no problems there.
 2. In the test terminal, open four tabs:
    - A: a shell in some folder;
-   - B: Claude Code in another folder, with one message sent;
-   - C: Codex in a third folder, with one message sent;
+   - B: Claude Code in another folder, with an effort level other than your default, set with
+     `/effort`, and one message sent;
+   - C: Codex in a third folder, with a reasoning level other than your default, set with
+     `/model`, and one message sent;
    - D: a plain shell.
 3. Close tab D, then open a new tab. `kaeru list` shows D under Recently closed.
 4. Close the whole test terminal window.
 5. Open the test terminal again. The picker lists A, B and C, but not D.
 6. Press Enter: every tab starts checked, so the checked tabs come back together, in the order
    they were first opened. Then the picker's tab closes, so that the test terminal has three
-   tabs. A comes back in its folder, B comes back with `claude --resume` at once, and C says
-   that it resumes its session in 1 second, then comes back with `codex resume`, all in the
-   test terminal and not in your main one.
+   tabs. A comes back in its folder, B comes back with `claude --resume` and B's effort level at
+   once, and C says that it resumes its session in 1 second, then comes back with `codex resume`
+   and C's reasoning level, all in the test terminal and not in your main one. B and C show their
+   levels as you set them.
 7. Run a command that fails, such as `Get-Item nothing-here`, in a tab with a prompt theme that
    shows failures, such as oh-my-posh or starship. The prompt shows the failure.
 8. Close the test terminal. The next time you're asked, press `a` to uncheck every tab, check

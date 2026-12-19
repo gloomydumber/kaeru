@@ -236,7 +236,16 @@ That list isn't a documented interface, so it is only a fallback.
 An agent note points to the `ProcessRef` of its shell, and that link makes an agent session and
 its tab one entry in the picker, in any terminal. When the tab comes back, its shell starts in
 the folder the session started in and runs the agent's resume command, such as
-`claude --resume <id>` or `codex resume <id>`. An agent can change folders while it runs, as
+`claude --resume <id>` or `codex resume <id>`. The agents resume a session at their default effort
+level, so with the `keep-effort` option on, the default, the command also sets the level of the
+session's last answer: `--effort <level>` for Claude Code, and `-c model_reasoning_effort=<level>`
+for Codex. kaeru reads the conversation file from its end to find it (`agents::find_from_end`),
+and reads at most its last 16 MiB, so that a long conversation doesn't slow down the restore.
+Claude Code records the level as `effort` with each answer, where the answers of subagents
+(`isSidechain`) don't count, and Codex as `effort` in the `turn_context` record that starts each
+turn. These records aren't a documented interface, so the command gets only a level that the
+agent's option takes, and none when the last answer or turn records none. An agent can change
+folders while it runs, as
 Claude Code does when it changes directory, and it reports the new folder at its next
 `SessionStart`, such as after it compacts the conversation, so a later note of the same agent
 process keeps the folder of the first. When there is nothing to resume (a Claude Code session that never got a
@@ -769,8 +778,8 @@ new tab, which leaves out the recently closed tabs and can close its own tab, an
 there could take another tab's shell from `KAERU_SHELL_PID`.
 
 The picker's options say which kinds of tabs are offered, whether the first new tab asks, what
-closing a single-window terminal means, and whether tracked tabs start Codex with
-`--no-daemon`. `o` in the picker shows them, and so does
+closing a single-window terminal means, whether tracked tabs start Codex with `--no-daemon`, and
+whether resumed agent sessions keep their effort level. `o` in the picker shows them, and so does
 `kaeru options`, by themselves, so that they can be changed while no tab waits. The line under
 the cursor starts with `>`, on both screens, so that the cursor shows even where the terminal's
 reversed colors are hard to see. The options are kept in `config.toml`, in the OS's folder

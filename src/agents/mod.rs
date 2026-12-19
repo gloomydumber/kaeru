@@ -6,8 +6,8 @@ pub mod claude;
 pub mod codex;
 pub mod copilot;
 
-use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -105,12 +105,25 @@ impl Agent {
     }
 
     /// Returns the command that brings a session back in its tab. It resumes
-    /// the conversation when the conversation's file exists.
-    pub fn resume_command(self, note: &AgentNote) -> Vec<String> {
-        let exists = self.conversation_file(note).is_some();
+    /// the conversation when the conversation's file exists. With
+    /// `keep_effort`, it also sets the effort level that the file says the
+    /// session used last, because the agents resume a session at their
+    /// default level.
+    pub fn resume_command(self, note: &AgentNote, keep_effort: bool) -> Vec<String> {
+        let file = self.conversation_file(note);
+        let effort = file
+            .as_deref()
+            .filter(|_| keep_effort)
+            .and_then(|file| match self {
+                Agent::Claude => claude::last_effort(file),
+                Agent::Codex => codex::last_effort(file),
+                Agent::Copilot => None,
+            });
+        let exists = file.is_some();
+        let effort = effort.as_deref();
         match self {
-            Agent::Claude => claude::resume_command(&note.conversation, exists),
-            Agent::Codex => codex::resume_command(&note.conversation, exists),
+            Agent::Claude => claude::resume_command(&note.conversation, exists, effort),
+            Agent::Codex => codex::resume_command(&note.conversation, exists, effort),
             Agent::Copilot => copilot::resume_command(&note.conversation, exists),
         }
     }
@@ -539,10 +552,73 @@ fn first_line(path: &str) -> Option<String> {
     BufReader::new(file).lines().next()?.ok()
 }
 
+/// How far from its end kaeru reads a conversation file, at most, to find
+/// what the session did last, so that a long file can't hold up the tabs
+/// that come back.
+const READ_FROM_END: u64 = 16 * 1024 * 1024;
+
+/// How much of a file [`find_from_end`] reads first. Each later read is
+/// twice as long, so that a long line is read in few steps.
+const FIRST_READ: u64 = 64 * 1024;
+
+/// Returns what `find` gives for the last line of a file that it gives
+/// something for, trying the lines from the file's end. Agents add each
+/// record of a conversation at the end of its file, so this finds the latest
+/// record without reading a long file whole. It reads at most
+/// [`READ_FROM_END`] bytes, and gives `None` when the file can't be read.
+pub fn find_from_end<T>(path: &Path, find: impl FnMut(&str) -> Option<T>) -> Option<T> {
+    find_in_last_bytes(path, FIRST_READ, READ_FROM_END, find)
+}
+
+/// Does the work of [`find_from_end`], reading `first_read` bytes first and
+/// at most `limit` bytes in all.
+fn find_in_last_bytes<T>(
+    path: &Path,
+    first_read: u64,
+    limit: u64,
+    mut find: impl FnMut(&str) -> Option<T>,
+) -> Option<T> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    let stop = length.saturating_sub(limit);
+    let mut end = length;
+    let mut read = first_read.max(1);
+    // The start of the line that the bytes read last began inside, with its
+    // newline.
+    let mut rest = Vec::new();
+    while end > stop {
+        let start = end.saturating_sub(read).max(stop);
+        let mut bytes = vec![0; usize::try_from(end - start).ok()?];
+        file.seek(SeekFrom::Start(start)).ok()?;
+        file.read_exact(&mut bytes).ok()?;
+        bytes.extend_from_slice(&rest);
+        // The bytes before the first newline may be the end of a line that
+        // starts before them, unless they start the file.
+        let whole = if start == 0 {
+            0
+        } else {
+            bytes
+                .iter()
+                .position(|&byte| byte == b'\n')
+                .map_or(bytes.len(), |newline| newline + 1)
+        };
+        for line in bytes[whole..].split(|&byte| byte == b'\n').rev() {
+            if let Ok(line) = std::str::from_utf8(line)
+                && let Some(found) = find(line.trim_end_matches('\r'))
+            {
+                return Some(found);
+            }
+        }
+        bytes.truncate(whole);
+        rest = bytes;
+        end = start;
+        read = read.saturating_mul(2);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::engine::note::{ProcessRef, TerminalRef};
     use crate::engine::rules::TerminalShape;
@@ -824,6 +900,102 @@ mod tests {
             r"node C:\npm\node_modules\@anthropic-ai\claude-code\cli.js",
         );
         assert!(Agent::Claude.is_process(&lineage(&table, 30)[0]));
+    }
+
+    /// Returns the note of a session of `agent` whose conversation is in
+    /// `transcript`.
+    fn session_note(agent: Agent, transcript: &Path) -> AgentNote {
+        AgentNote {
+            process: ProcessRef {
+                pid: 30,
+                started_ms: 3_000,
+            },
+            agent: agent.id().into(),
+            conversation: ID.into(),
+            cwd: r"C:\Users\demo\code\mobile-app".into(),
+            shell: None,
+            shell_name: None,
+            shell_exe: None,
+            terminal: None,
+            transcript: Some(transcript.display().to_string()),
+            session: "win-1".into(),
+            offered: false,
+            closed_ms: None,
+        }
+    }
+
+    #[test]
+    fn a_session_comes_back_at_its_last_effort_unless_the_option_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude.jsonl");
+        std::fs::write(
+            &claude,
+            r#"{"type":"assistant","isSidechain":false,"effort":"max"}"#,
+        )
+        .unwrap();
+        let note = session_note(Agent::Claude, &claude);
+        assert_eq!(
+            Agent::Claude.resume_command(&note, true),
+            ["claude", "--resume", ID, "--effort", "max"]
+        );
+        assert_eq!(
+            Agent::Claude.resume_command(&note, false),
+            ["claude", "--resume", ID]
+        );
+        let codex = dir.path().join("codex.jsonl");
+        std::fs::write(
+            &codex,
+            r#"{"type":"turn_context","payload":{"model":"some-model","effort":"high"}}"#,
+        )
+        .unwrap();
+        let note = session_note(Agent::Codex, &codex);
+        assert_eq!(
+            Agent::Codex.resume_command(&note, true),
+            ["codex", "resume", "-c", "model_reasoning_effort=high", ID]
+        );
+        assert_eq!(
+            Agent::Codex.resume_command(&note, false),
+            ["codex", "resume", ID]
+        );
+        // Copilot CLI's sessions come back at its default level.
+        let note = session_note(Agent::Copilot, &codex);
+        assert_eq!(
+            Agent::Copilot.resume_command(&note, true),
+            ["copilot", "--resume", ID]
+        );
+    }
+
+    #[test]
+    fn the_last_line_that_fits_is_found_from_the_end_of_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lines.jsonl");
+        // Lines longer and shorter than the first read, a Windows line end,
+        // and a last line without a newline, as while an agent writes it.
+        let text = "a1\nb-long-line-0123456789\na2\nc\nb2\r\na3";
+        std::fs::write(&path, text).unwrap();
+        let starting = |prefix: &'static str| {
+            move |line: &str| line.starts_with(prefix).then(|| line.to_string())
+        };
+        for first_read in [1, 3, 7, 64, 1024] {
+            let find = |prefix| find_in_last_bytes(&path, first_read, 1024, starting(prefix));
+            assert_eq!(find("a").as_deref(), Some("a3"));
+            assert_eq!(find("b").as_deref(), Some("b2"));
+            assert_eq!(find("b-").as_deref(), Some("b-long-line-0123456789"));
+            assert_eq!(find("a1").as_deref(), Some("a1"));
+            assert_eq!(find("z"), None);
+        }
+        // Only the lines that start within the limit count.
+        let limit = "2\nc\nb2\r\na3".len() as u64;
+        for first_read in [1, 3, 64] {
+            let find = |prefix| find_in_last_bytes(&path, first_read, limit, starting(prefix));
+            assert_eq!(find("c").as_deref(), Some("c"));
+            assert_eq!(find("a2"), None);
+            assert_eq!(find("2"), None);
+        }
+        assert_eq!(
+            find_from_end(&dir.path().join("missing.jsonl"), starting("a")),
+            None
+        );
     }
 
     #[test]

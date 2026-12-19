@@ -7,15 +7,62 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+/// The effort levels that Claude Code's `--effort` option takes.
+const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
 /// Returns the command that brings a session back: `claude --resume <id>`,
+/// with `--effort` and the level when `effort` is one that the option takes,
 /// or plain `claude` when the conversation can't be resumed because it never
 /// got a message or its file is gone.
-pub fn resume_command(session_id: &str, conversation_exists: bool) -> Vec<String> {
-    if conversation_exists && super::is_uuid(session_id) {
-        vec!["claude".into(), "--resume".into(), session_id.into()]
-    } else {
-        vec!["claude".into()]
+pub fn resume_command(
+    session_id: &str,
+    conversation_exists: bool,
+    effort: Option<&str>,
+) -> Vec<String> {
+    if !conversation_exists || !super::is_uuid(session_id) {
+        return vec!["claude".into()];
     }
+    let mut command = vec!["claude".into(), "--resume".into(), session_id.into()];
+    if let Some(effort) = effort.filter(|effort| EFFORT_LEVELS.contains(effort)) {
+        command.extend(["--effort".into(), effort.into()]);
+    }
+    command
+}
+
+/// A record of a conversation file, with the fields that say at which effort
+/// level Claude Code answered. They aren't a documented interface.
+#[derive(Deserialize)]
+struct Record {
+    /// What the record is, such as `user` or `assistant`, an answer.
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    /// Whether a subagent wrote the record, which can run at its own level.
+    #[serde(default, rename = "isSidechain")]
+    is_sidechain: bool,
+    /// The session's effort level for the answer, such as `max`.
+    effort: Option<serde_json::Value>,
+}
+
+/// Returns the effort level of the session's last answer in its
+/// conversation file, such as `max`, or `None` when that answer records no
+/// level that `--effort` takes. Claude Code records the level with each
+/// answer, but `claude --resume` starts at the default level.
+pub fn last_effort(file: &Path) -> Option<String> {
+    super::find_from_end(file, |line| {
+        if !line.contains("\"assistant\"") {
+            return None;
+        }
+        let record: Record = serde_json::from_str(line).ok()?;
+        (record.kind.as_deref() == Some("assistant") && !record.is_sidechain).then(|| {
+            record
+                .effort
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                .map(String::from)
+        })
+    })
+    .flatten()
+    .filter(|effort| EFFORT_LEVELS.contains(&effort.as_str()))
 }
 
 /// Returns whether a process is the Claude Code CLI. The native build runs
@@ -127,9 +174,51 @@ mod tests {
 
     #[test]
     fn resumes_only_conversations_that_exist() {
-        assert_eq!(resume_command(ID, true), ["claude", "--resume", ID]);
-        assert_eq!(resume_command(ID, false), ["claude"]);
-        assert_eq!(resume_command("bad", true), ["claude"]);
+        assert_eq!(resume_command(ID, true, None), ["claude", "--resume", ID]);
+        assert_eq!(resume_command(ID, false, None), ["claude"]);
+        assert_eq!(resume_command("bad", true, None), ["claude"]);
+        assert_eq!(resume_command(ID, false, Some("max")), ["claude"]);
+    }
+
+    #[test]
+    fn a_session_resumes_at_an_effort_level_that_the_option_takes() {
+        assert_eq!(
+            resume_command(ID, true, Some("max")),
+            ["claude", "--resume", ID, "--effort", "max"]
+        );
+        assert_eq!(
+            resume_command(ID, true, Some("$(reboot)")),
+            ["claude", "--resume", ID]
+        );
+    }
+
+    #[test]
+    fn the_effort_is_the_one_of_the_last_answer_of_the_session_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(format!("{ID}.jsonl"));
+        let effort_of = |lines: &[&str]| {
+            fs::write(&file, lines.join("\n") + "\n").unwrap();
+            last_effort(&file)
+        };
+        let answer = |effort: &str| {
+            format!(r#"{{"type":"assistant","isSidechain":false,"effort":"{effort}"}}"#)
+        };
+        let (medium, max) = (answer("medium"), answer("max"));
+        // A question that names an answer, a subagent's answer, and a line
+        // that isn't JSON come after the answer, and don't count.
+        let user = r#"{"type":"user","message":{"content":"assistant"},"effort":"low"}"#;
+        let subagent = r#"{"type":"assistant","isSidechain":true,"effort":"low"}"#;
+        assert_eq!(
+            effort_of(&[&medium, &max, user, subagent, "not json"]).as_deref(),
+            Some("max")
+        );
+        // The last answer decides, even without a level, as from an older
+        // Claude Code, or with one that `--effort` doesn't take.
+        let older = r#"{"type":"assistant","isSidechain":false}"#;
+        assert_eq!(effort_of(&[&max, older]), None);
+        assert_eq!(effort_of(&[&max, &answer("auto")]), None);
+        assert_eq!(effort_of(&[user]), None);
+        assert_eq!(last_effort(&dir.path().join("missing.jsonl")), None);
     }
 
     #[test]

@@ -59,12 +59,13 @@ enum Screen {
 }
 
 /// The options, in the order the options screen shows them.
-const OPTIONS: [&str; 5] = [
+const OPTIONS: [&str; 6] = [
     "Offer tabs that ran an agent session",
     "Offer tabs that ran only a shell",
     "Show this list in the first new tab after the terminal closes",
     "Offer Git Bash windows that you closed",
     "Start Codex with --no-daemon in the tabs that kaeru tracks",
+    "Resume agent sessions at the effort level they used last",
 ];
 
 /// How wide the start of a tab's line is: the cursor and the checkbox.
@@ -231,7 +232,8 @@ impl Picker {
                     SingleWindowClose::Offer => SingleWindowClose::Forget,
                 };
             }
-            _ => config.codex_no_daemon = !config.codex_no_daemon,
+            4 => config.codex_no_daemon = !config.codex_no_daemon,
+            _ => config.keep_effort = !config.keep_effort,
         }
     }
 
@@ -242,7 +244,8 @@ impl Picker {
             1 => self.config.offer_shells,
             2 => self.config.ask_on_start,
             3 => self.config.single_window_close == SingleWindowClose::Offer,
-            _ => self.config.codex_no_daemon,
+            4 => self.config.codex_no_daemon,
+            _ => self.config.keep_effort,
         }
     }
 
@@ -833,6 +836,9 @@ mod tests {
         picker.press(key(KeyCode::Down));
         picker.press(key(KeyCode::Char(' ')));
         assert!(picker.config.codex_no_daemon);
+        picker.press(key(KeyCode::Down));
+        picker.press(key(KeyCode::Char(' ')));
+        assert!(!picker.config.keep_effort);
         assert_eq!(picker.press(key(KeyCode::Esc)), Some(Choice::Later));
     }
 

@@ -57,15 +57,63 @@ const FIRST_SESSION_MS: u64 = 10_000;
 /// its windows created.
 const WINDOW_ORIGINATOR: &str = "codex-tui";
 
-/// Returns the command that brings a session back: `codex resume <id>`, or
-/// plain `codex` when the conversation can't be resumed because it never got
-/// a message or its file is gone.
-pub fn resume_command(session_id: &str, conversation_exists: bool) -> Vec<String> {
-    if conversation_exists && super::is_uuid(session_id) {
-        vec!["codex".into(), "resume".into(), session_id.into()]
-    } else {
-        vec!["codex".into()]
+/// The reasoning levels that Codex's `model_reasoning_effort` setting takes.
+const EFFORT_LEVELS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
+
+/// Returns the command that brings a session back: `codex resume <id>`, with
+/// `-c model_reasoning_effort=<level>` when `effort` is a level that the
+/// setting takes, or plain `codex` when the conversation can't be resumed
+/// because it never got a message or its file is gone.
+pub fn resume_command(
+    session_id: &str,
+    conversation_exists: bool,
+    effort: Option<&str>,
+) -> Vec<String> {
+    if !conversation_exists || !super::is_uuid(session_id) {
+        return vec!["codex".into()];
     }
+    let mut command = vec!["codex".into(), "resume".into()];
+    if let Some(effort) = effort.filter(|effort| EFFORT_LEVELS.contains(effort)) {
+        command.extend(["-c".into(), format!("model_reasoning_effort={effort}")]);
+    }
+    command.push(session_id.into());
+    command
+}
+
+/// A record of a session's file, with the fields that say at which
+/// reasoning level Codex worked. They aren't a documented interface.
+#[derive(serde::Deserialize)]
+struct Record {
+    /// What the record is, such as `turn_context`, which Codex writes at the
+    /// start of each turn with the turn's settings.
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    /// What the record holds.
+    payload: Option<Payload>,
+}
+
+/// What a `turn_context` record holds, as far as kaeru reads it.
+#[derive(serde::Deserialize)]
+struct Payload {
+    /// The turn's reasoning level, such as `high`.
+    effort: Option<serde_json::Value>,
+}
+
+/// Returns the reasoning level of the session's last turn, from the last
+/// `turn_context` record of its file, such as `high`, or `None` when that
+/// record has no level that `model_reasoning_effort` takes. `codex resume`
+/// starts at the level that Codex's config sets.
+pub fn last_effort(file: &Path) -> Option<String> {
+    super::find_from_end(file, |line| {
+        if !line.contains("\"turn_context\"") {
+            return None;
+        }
+        let record: Record = serde_json::from_str(line).ok()?;
+        (record.kind.as_deref() == Some("turn_context"))
+            .then(|| record.payload?.effort?.as_str().map(String::from))
+    })
+    .flatten()
+    .filter(|effort| EFFORT_LEVELS.contains(&effort.as_str()))
 }
 
 /// Returns whether a process is the Codex CLI: its native executable, named
@@ -522,9 +570,53 @@ mod tests {
 
     #[test]
     fn resumes_only_conversations_that_exist() {
-        assert_eq!(resume_command(ID, true), ["codex", "resume", ID]);
-        assert_eq!(resume_command(ID, false), ["codex"]);
-        assert_eq!(resume_command("bad", true), ["codex"]);
+        assert_eq!(resume_command(ID, true, None), ["codex", "resume", ID]);
+        assert_eq!(resume_command(ID, false, None), ["codex"]);
+        assert_eq!(resume_command("bad", true, None), ["codex"]);
+        assert_eq!(resume_command(ID, false, Some("high")), ["codex"]);
+    }
+
+    #[test]
+    fn a_session_resumes_at_a_reasoning_level_that_the_setting_takes() {
+        let command = resume_command(ID, true, Some("xhigh"));
+        assert_eq!(
+            command,
+            ["codex", "resume", "-c", "model_reasoning_effort=xhigh", ID]
+        );
+        // The window that the command starts still names the session.
+        assert!(is_interactive(&command));
+        assert_eq!(started_with(&command), Some(ID));
+        assert_eq!(
+            resume_command(ID, true, Some("max")),
+            ["codex", "resume", ID]
+        );
+    }
+
+    #[test]
+    fn the_reasoning_level_is_the_one_of_the_last_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rollout.jsonl");
+        let effort_of = |lines: &[&str]| {
+            std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+            last_effort(&file)
+        };
+        let turn = |effort: &str| {
+            format!(
+                r#"{{"type":"turn_context","payload":{{"model":"some-model","effort":{effort}}}}}"#
+            )
+        };
+        let (medium, high) = (turn("\"medium\""), turn("\"high\""));
+        // A message that names a turn's record comes after it, and doesn't
+        // count.
+        let message =
+            r#"{"type":"response_item","payload":{"content":"turn_context","effort":"low"}}"#;
+        assert_eq!(
+            effort_of(&[&medium, &high, message, "not json"]).as_deref(),
+            Some("high")
+        );
+        // A model that doesn't reason has no level.
+        assert_eq!(effort_of(&[&high, &turn("null")]), None);
+        assert_eq!(effort_of(&[message]), None);
     }
 
     #[test]

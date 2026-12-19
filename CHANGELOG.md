@@ -8,6 +8,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code and Codex sessions come back at the effort level they used last, such as `max`,
+  instead of the agent's default level. kaeru reads the level from the end of the conversation
+  file and adds it to the resume command, such as `claude --resume <id> --effort max`. The new
+  `keep-effort` option, on by default, turns this off. Resuming at the level isn't tested with a
+  real agent yet (verify).
+
 ## [0.1.16] - 2026-12-18
 
 ### Added

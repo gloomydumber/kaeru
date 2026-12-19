@@ -25,6 +25,10 @@ pub struct Config {
     /// that its sessions run in their tab and kaeru knows exactly which tab
     /// each one is in. `kaeru install` asks about it.
     pub codex_no_daemon: bool,
+    /// Whether an agent session comes back at the effort level that it used
+    /// last, such as `max`. Claude Code and Codex resume a session at their
+    /// default level otherwise.
+    pub keep_effort: bool,
     /// The folders whose tabs kaeru doesn't remember, as `~/.ssh`: a tab
     /// last in one of them, or in a folder inside one, isn't offered once it
     /// is gone, and its agent session isn't resumed. `~` stands for the home
@@ -40,6 +44,7 @@ impl Default for Config {
             ask_on_start: true,
             single_window_close: SingleWindowClose::Forget,
             codex_no_daemon: false,
+            keep_effort: true,
             never_remember: vec!["~/.ssh".into()],
         }
     }
@@ -52,6 +57,7 @@ mod tests {
     #[test]
     fn missing_options_have_their_defaults() {
         let config: Config = toml::from_str("offer-shells = false").unwrap();
+        assert!(config.keep_effort, "an older config file keeps the effort");
         assert_eq!(
             config,
             Config {
@@ -67,11 +73,13 @@ mod tests {
             ask_on_start: false,
             single_window_close: SingleWindowClose::Offer,
             codex_no_daemon: true,
+            keep_effort: false,
             ..Config::default()
         };
         let text = toml::to_string(&config).unwrap();
         assert!(text.contains("single-window-close = \"offer\""));
         assert!(text.contains("codex-no-daemon = true"));
+        assert!(text.contains("keep-effort = false"));
         assert!(text.contains("never-remember = [\"~/.ssh\"]"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }

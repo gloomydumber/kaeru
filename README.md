@@ -92,7 +92,8 @@ When you open your terminal again, the first new tab lists the tabs that were op
 
 Every tab starts checked, so pressing Enter brings them all back. Each checked tab opens again in
 its folder, in the terminal it came from, and agent sessions are resumed with the agent's own
-command, such as `claude --resume <id>` or `codex resume <id>`. To leave a tab out, move the
+command, such as `claude --resume <id>` or `codex resume <id>`, at the effort level they used
+last. To leave a tab out, move the
 cursor, marked with `>`, to it and press Space to uncheck it. The line above the keys says how
 many tabs Enter reopens and forgets. `a` checks or clears every tab at once. Press Esc to decide
 later, or `o` for the [options](#options). Run `kaeru` to see the list again at any time.
@@ -303,6 +304,7 @@ on Linux.
 | Show this list in the first new tab | `ask-on-start` | on | Opens the list by itself after the terminal closed. When it's off, a new tab only says how many tabs wait, and you run `kaeru` to see them. |
 | Offer Git Bash windows that you closed | `single-window-close` | `"forget"` | What closing a Git Bash window (mintty) means. `"forget"`: you closed it on purpose, like a tab, so kaeru lists it under Recently closed. `"offer"`: it is offered the next time, like a terminal that closed. |
 | Start Codex with `--no-daemon` in the tabs that kaeru tracks | `codex-no-daemon` | set by `kaeru install` | Runs Codex sessions in their tab, so that kaeru knows exactly where each one is. It applies to tabs opened after the change. |
+| Resume agent sessions at the effort level they used last | `keep-effort` | on | Brings a Claude Code or Codex session back at the effort level of its last answer, such as `max`, which the agent doesn't keep by itself when it resumes a session: `claude --resume <id> --effort max`. When it's off, or kaeru can't read the level, the session comes back at your agent's default level, as Copilot CLI sessions always do. Resuming at the level isn't tested with a real agent yet (verify). |
 | (only in `config.toml`) | `never-remember` | `["~/.ssh"]` | Folders whose tabs kaeru never brings back, nor their agent sessions: a tab last in one of them, or in a folder inside one, is forgotten once it is gone. `~` stands for your home folder. Set it to `[]` to remember every folder. |
 
 ## Tips

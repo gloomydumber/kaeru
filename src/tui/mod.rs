@@ -174,7 +174,7 @@ pub fn pick() -> Result<ExitCode> {
             here.as_ref()
                 .is_some_and(|here| same_terminal(here, &tab.terminal))
         });
-    let reopened = reopen(&store, &stored, &to_open)?;
+    let reopened = reopen(&store, &stored, &to_open, &picker.config)?;
     let forgotten = picker.forgotten();
     if forgotten > 0 {
         println!("Forgot {}.", count(forgotten));
@@ -258,12 +258,13 @@ fn same_terminal(a: &TerminalRef, b: &TerminalRef) -> bool {
 /// notes are deleted just before the tab opens, so that the new tab
 /// doesn't ask about them again, and so that the tabs not opened yet keep
 /// waiting if kaeru is stopped partway. The notes of tabs that couldn't be
-/// opened are written back, so that those tabs keep waiting.
+/// opened are written back, so that those tabs keep waiting. The options
+/// say whether agent sessions keep their effort level.
 ///
 /// # Errors
 ///
 /// Fails, after trying every tab, when a terminal couldn't open one.
-fn reopen(store: &Store, notes: &[StoredNote], tabs: &[&Tab]) -> Result<usize> {
+fn reopen(store: &Store, notes: &[StoredNote], tabs: &[&Tab], config: &Config) -> Result<usize> {
     let (tabs, own_window) = by_window(tabs, |tab| Path::new(&tab.cwd).is_dir());
     let chosen: Vec<usize> = tabs
         .iter()
@@ -333,7 +334,7 @@ fn reopen(store: &Store, notes: &[StoredNote], tabs: &[&Tab]) -> Result<usize> {
                 tabs.len(),
                 folder_name(&tab.cwd)
             );
-            let mut open = tab_to_open(tab);
+            let mut open = tab_to_open(tab, config.keep_effort);
             open.new_window = own_window[number];
             // Tabs that open together start their agents one after another,
             // a pause apart, as tabs that open one at a time do.
@@ -445,12 +446,14 @@ fn by_window<'a>(tabs: &[&'a Tab], opens: impl Fn(&Tab) -> bool) -> (Vec<&'a Tab
     (ordered, own_window)
 }
 
-/// Returns what a terminal needs to know to open a tab again.
-fn tab_to_open(tab: &Tab) -> TabToOpen {
+/// Returns what a terminal needs to know to open a tab again. With
+/// `keep_effort`, its agent session comes back at the effort level that it
+/// used last.
+fn tab_to_open(tab: &Tab, keep_effort: bool) -> TabToOpen {
     let run = tab
         .agent
         .as_ref()
-        .and_then(|note| Some(Agent::from_id(&note.agent)?.resume_command(note)))
+        .and_then(|note| Some(Agent::from_id(&note.agent)?.resume_command(note, keep_effort)))
         .unwrap_or_default();
     TabToOpen {
         title: folder_name(&tab.cwd).to_string(),
@@ -985,7 +988,7 @@ pub fn resume(shell: Option<Shell>) -> Result<ExitCode> {
     }
     store.remove(&stored);
     let note = &note;
-    let words = agent.resume_command(note);
+    let words = agent.resume_command(note, config.keep_effort);
     say(format!(
         "Resuming the {} session: {}",
         agent.name(),
@@ -1259,7 +1262,7 @@ mod tests {
         let closed = add_closed(&mut stored, &reviewed, &config, false);
         assert_eq!(closed.len(), 1);
         assert_eq!(closed[0].notes, [1], "its place after the waiting note");
-        reopen(&store, &stored, &[]).unwrap();
+        reopen(&store, &stored, &[], &Config::default()).unwrap();
         assert!(!stored[0].path.exists());
         assert!(stored[1].path.exists());
     }
