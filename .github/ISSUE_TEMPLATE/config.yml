@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question
+    url: https://github.com/gloomydumber/kaeru/discussions/categories/q-a
+    about: Questions about setting up or using kaeru go to Discussions.
+  - name: Share an idea or your setup
+    url: https://github.com/gloomydumber/kaeru/discussions
+    about: Talk about ideas, or show how you use kaeru, in Discussions.

@@ -1,0 +1,46 @@
+name: Support a terminal, shell or agent
+description: Ask kaeru to work with a terminal, shell or coding agent that it doesn't support yet.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        The [README](https://github.com/gloomydumber/kaeru#readme) says what kaeru supports so
+        far. Each terminal is one small adapter, and
+        [Adding a terminal](https://github.com/gloomydumber/kaeru/blob/master/docs/adding-a-terminal.md)
+        explains how to write one.
+  - type: input
+    id: name
+    attributes:
+      label: Terminal, shell or agent
+      placeholder: Konsole
+    validations:
+      required: true
+  - type: dropdown
+    id: systems
+    attributes:
+      label: Systems
+      description: The systems where you use it.
+      multiple: true
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: What you know about it
+      description: >-
+        For a terminal: how a command or a script can open a tab in a given folder, and whether
+        the terminal reopens its own tabs. For an agent: how to resume a session by its id. Links
+        to its docs help.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Helping
+      description: Either one is welcome, and neither is needed.
+      options:
+        - label: I can test kaeru with it.
+        - label: I'd like to write the support myself.

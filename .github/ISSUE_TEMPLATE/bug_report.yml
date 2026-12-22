@@ -1,0 +1,104 @@
+name: Bug report
+description: kaeru did something wrong, such as a tab that didn't come back.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Thanks for reporting this. kaeru works a little differently in each terminal and shell,
+        so the details below help find the cause.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what kaeru did, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The steps that make it happen again, if you know them.
+      placeholder: |
+        1. Open two tabs in different folders.
+        2. Quit the terminal.
+        3. Open it again.
+  - type: input
+    id: version
+    attributes:
+      label: kaeru version
+      description: What `kaeru --version` prints.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: terminal
+    attributes:
+      label: Terminal
+      description: The terminal where it happens. For another one, choose Other and name it under Versions.
+      options:
+        - Windows Terminal
+        - Git Bash window (mintty)
+        - Terminal (macOS)
+        - iTerm2
+        - Ghostty
+        - Warp
+        - kitty
+        - WezTerm
+        - GNOME Terminal
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: shell
+    attributes:
+      label: Shell
+      options:
+        - PowerShell
+        - bash
+        - zsh
+        - fish
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      description: The coding agent that ran in the tab, if one did.
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - Copilot CLI
+        - Other
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: >-
+        The versions of your system, terminal and agent, if you know them, and the name of
+        anything you chose Other for.
+      placeholder: Windows 11 24H2, Windows Terminal 1.22
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What kaeru doctor prints
+      description: >-
+        Run `kaeru doctor` in a tab of the terminal where it happens, and paste what it prints.
+        Check it first for anything you'd rather not share, such as folder names.
+      render: text
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, your terminal's settings, or anything else that might help.

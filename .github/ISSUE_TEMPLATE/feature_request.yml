@@ -1,0 +1,27 @@
+name: Feature request
+description: An idea that would make kaeru better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        The [roadmap](https://github.com/gloomydumber/kaeru#roadmap) shows what comes next. If
+        your idea is on it, this is still a good place to say why it matters to you, which helps
+        decide what comes first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The situation or the problem, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How kaeru could help
+      description: What you'd like kaeru to do. You can leave it empty if you aren't sure.
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do now
+      description: How you work around it today, if you do.
