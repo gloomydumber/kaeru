@@ -352,8 +352,13 @@ and Homebrew), and a documentation site, built with Starlight or Vocs (not decid
 
 ## Contributing
 
-Please read [CONVENTIONS.md](CONVENTIONS.md) first. [AGENTS.md](AGENTS.md) lists the build and
-test commands. It is written for coding agents, but it works just as well for people.
+Bug reports, questions and ideas help as much as code. To report a bug or ask for a feature,
+[open an issue](https://github.com/gloomydumber/kaeru/issues/new/choose). To ask a question or
+talk about an idea, start a [discussion](https://github.com/gloomydumber/kaeru/discussions).
+
+To work on the code, read [CONVENTIONS.md](CONVENTIONS.md) first. [AGENTS.md](AGENTS.md) lists
+the build and test commands. It is written for coding agents, but it works just as well for
+people.
 
 - [Adding a terminal](docs/adding-a-terminal.md)
 - [Testing](docs/testing.md)
