@@ -1419,6 +1419,10 @@ mod tests {
 
     #[test]
     fn a_frame_is_drawn_with_escape_codes_and_returns_the_cursor() {
+        // With NO_COLOR set, crossterm leaves colors out, as no-color.org
+        // asks. This turns them on for the whole test run, so that the test
+        // passes in any shell.
+        ratatui::crossterm::style::force_color_output(true);
         let text = frame_text(&frog::frame(frog::LENGTH), true);
         // It starts at the left, draws in true color, and moves back up.
         assert!(text.starts_with("\x1b[1G"));
