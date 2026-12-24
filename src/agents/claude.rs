@@ -10,6 +10,11 @@ use serde::Deserialize;
 /// The effort levels that Claude Code's `--effort` option takes.
 const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
+/// The model that a message names when Claude Code wrote it by itself, such
+/// as "No response requested." or a notice that a usage limit was reached.
+/// Such a message records no effort level.
+const SYNTHETIC_MODEL: &str = "<synthetic>";
+
 /// Returns the command that brings a session back: `claude --resume <id>`,
 /// with `--effort` and the level when `effort` is one that the option takes,
 /// or plain `claude` when the conversation can't be resumed because it never
@@ -41,6 +46,26 @@ struct Record {
     is_sidechain: bool,
     /// The session's effort level for the answer, such as `max`.
     effort: Option<serde_json::Value>,
+    /// The message itself, with the model that wrote it.
+    message: Option<Message>,
+}
+
+/// The message of a conversation record, with the one field that kaeru reads.
+#[derive(Deserialize)]
+struct Message {
+    /// The model that wrote the message, or [`SYNTHETIC_MODEL`].
+    model: Option<String>,
+}
+
+impl Record {
+    /// Returns whether the record is an answer of the session itself: not
+    /// one of a subagent, and not a message that Claude Code wrote by itself.
+    fn is_answer(&self) -> bool {
+        let model = self.message.as_ref().and_then(|m| m.model.as_deref());
+        self.kind.as_deref() == Some("assistant")
+            && !self.is_sidechain
+            && model != Some(SYNTHETIC_MODEL)
+    }
 }
 
 /// Returns the effort level of the session's last answer in its
@@ -53,7 +78,7 @@ pub fn last_effort(file: &Path) -> Option<String> {
             return None;
         }
         let record: Record = serde_json::from_str(line).ok()?;
-        (record.kind.as_deref() == Some("assistant") && !record.is_sidechain).then(|| {
+        record.is_answer().then(|| {
             record
                 .effort
                 .as_ref()
@@ -210,6 +235,14 @@ mod tests {
         let subagent = r#"{"type":"assistant","isSidechain":true,"effort":"low"}"#;
         assert_eq!(
             effort_of(&[&medium, &max, user, subagent, "not json"]).as_deref(),
+            Some("max")
+        );
+        // Neither do messages that Claude Code writes by itself, which record
+        // no level, such as "No response requested." or a notice that a
+        // usage limit was reached.
+        let synthetic = r#"{"type":"assistant","message":{"model":"<synthetic>"}}"#;
+        assert_eq!(
+            effort_of(&[&max, synthetic, synthetic]).as_deref(),
             Some("max")
         );
         // The last answer decides, even without a level, as from an older

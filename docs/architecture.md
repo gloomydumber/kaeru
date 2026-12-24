@@ -241,11 +241,14 @@ level, so with the `keep-effort` option on, the default, the command also sets t
 session's last answer: `--effort <level>` for Claude Code, and `-c model_reasoning_effort=<level>`
 for Codex. kaeru reads the conversation file from its end to find it (`agents::find_from_end`),
 and reads at most its last 16 MiB, so that a long conversation doesn't slow down the restore.
-Claude Code records the level as `effort` with each answer, where the answers of subagents
-(`isSidechain`) don't count, and Codex as `effort` in the `turn_context` record that starts each
-turn. These records aren't a documented interface, so the command gets only a level that the
-agent's option takes, and none when the last answer or turn records none. An agent can change
-folders while it runs, as
+Claude Code records the level as `effort` with each answer. The answers of subagents
+(`isSidechain`) don't count, and neither do the messages that Claude Code writes by itself, whose
+model is `<synthetic>`, such as "No response requested." or a notice that a usage limit was
+reached. They record no level, so skipping them brings a session that ends with one back at the
+level of its last answer. Codex records the level as `effort` in the `turn_context` record that
+starts each turn. These records aren't a documented interface, so the command gets only a level
+that the agent's option takes, and none when the last answer or turn records none. An agent can
+change folders while it runs, as
 Claude Code does when it changes directory, and it reports the new folder at its next
 `SessionStart`, such as after it compacts the conversation, so a later note of the same agent
 process keeps the folder of the first. When there is nothing to resume (a Claude Code session that never got a

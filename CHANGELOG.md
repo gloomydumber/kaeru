@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Fixed
+
+- A Claude Code session comes back at its effort level even when its conversation ends with a
+  message that Claude Code wrote by itself, such as "No response requested." or a notice that a
+  usage limit was reached. Before, such a session came back at Claude Code's default level.
+
 ## [0.1.17] - 2026-12-19
 
 ### Added
