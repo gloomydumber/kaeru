@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Fixed
+
+- `cargo install kaeru --locked` no longer warns about yanked dependencies. kaeru now uses
+  serde 1.0.230 and pin-project-lite 0.2.19, because serde 1.0.229 (with serde_core and
+  serde_derive) and pin-project-lite 0.2.18 were yanked from crates.io.
+
 ## [0.1.18] - 2026-12-24
 
 ### Fixed
