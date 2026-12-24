@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-24
+
 ### Fixed
 
 - A Claude Code session comes back at its effort level even when its conversation ends with a
@@ -328,7 +330,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - Building kaeru needs Rust 1.89 or newer.
 
-[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.17...HEAD
+[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.18...HEAD
+[0.1.18]: https://github.com/gloomydumber/kaeru/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/gloomydumber/kaeru/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/gloomydumber/kaeru/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/gloomydumber/kaeru/compare/v0.1.14...v0.1.15
