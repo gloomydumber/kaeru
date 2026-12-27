@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- kaeru can be installed with Homebrew on macOS and Linux, with
+  `brew install gloomydumber/tap/kaeru`, and each release updates it.
+
 ### Fixed
 
 - In PowerShell, a prompt theme that your profile sets up after kaeru's line, such as starship or

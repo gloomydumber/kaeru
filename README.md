@@ -205,7 +205,13 @@ Warp.
 
 kaeru works in Terminal, iTerm2, Ghostty and Warp, with zsh and fish.
 
-1. Install kaeru. Run this in a terminal:
+1. Install kaeru with [Homebrew](https://brew.sh):
+
+   ```sh
+   brew install gloomydumber/tap/kaeru
+   ```
+
+   Or, without Homebrew, run this in a terminal:
 
    ```sh
    curl --proto '=https' --tlsv1.2 -LsSf https://github.com/gloomydumber/kaeru/releases/latest/download/kaeru-installer.sh | sh
@@ -229,7 +235,13 @@ kaeru works in GNOME Terminal, kitty, WezTerm and Ghostty, with bash, zsh and fi
    ```
 
    It downloads `kaeru` from the latest [release](https://github.com/gloomydumber/kaeru/releases)
-   and puts it in `~/.cargo/bin`, which it adds to your PATH.
+   and puts it in `~/.cargo/bin`, which it adds to your PATH. Or, with
+   [Homebrew](https://brew.sh):
+
+   ```sh
+   brew install gloomydumber/tap/kaeru
+   ```
+
 2. Open a new tab and run `kaeru install`. It adds a line to `~/.bashrc`, `~/.zshrc` and fish's
    `config.fish`, for the shells you have, and sets up your agents, as
    [What kaeru install does](#what-kaeru-install-does) describes.

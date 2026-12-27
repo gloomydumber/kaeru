@@ -1,0 +1,82 @@
+# Publishes the Homebrew formula that the release workflow builds, kaeru.rb,
+# to the tap gloomydumber/homebrew-tap, so that `brew upgrade` brings the new
+# version. Like the crate, it starts from the version tag and waits for the
+# release workflow, because the release that workflow publishes starts no
+# other workflow. It pushes with a deploy key of the tap, so that its secret
+# can't write anywhere else, and a failure here doesn't hold up the crate.
+# It can also be started by hand for a tag that is already pushed.
+name: Publish formula
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The version tag to publish, such as v0.1.1
+        required: true
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Homebrew tap
+    # A prerelease tag, such as v0.2.0-rc.1, isn't published, because
+    # Homebrew would install it for everyone.
+    if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Wait for the release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          for attempt in $(seq 1 90); do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow Release --commit "$commit" \
+              --event push --json status,conclusion --jq '.[0] // empty')
+            if [ -n "$run" ] && [ "$(jq -r .status <<< "$run")" = completed ]; then
+              conclusion=$(jq -r .conclusion <<< "$run")
+              echo "The release workflow finished: $conclusion"
+              [ "$conclusion" = success ] && exit 0
+              exit 1
+            fi
+            sleep 20
+          done
+          echo "The release workflow didn't finish within 30 minutes"
+          exit 1
+      - name: Download the formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern kaeru.rb --dir "$RUNNER_TEMP"
+      - uses: actions/checkout@v7
+        with:
+          repository: gloomydumber/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_KEY }}
+          path: tap
+      - name: Push the formula
+        working-directory: tap
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+        run: |
+          mkdir -p Formula
+          cp "$RUNNER_TEMP/kaeru.rb" Formula/kaeru.rb
+          git add Formula/kaeru.rb
+          if git diff --cached --quiet; then
+            echo "The tap already has this formula"
+            exit 0
+          fi
+          # The commit is made in the name of whoever pushed the tag, with the
+          # GitHub address that keeps their email private.
+          git -c user.name="$ACTOR" -c user.email="${ACTOR_ID}+${ACTOR}@users.noreply.github.com" \
+            commit --message "kaeru ${TAG#v}"
+          git push
