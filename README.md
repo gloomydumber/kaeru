@@ -14,6 +14,8 @@ crashes, or the computer restarts, open the terminal again: the first new tab li
 can come back, and Enter brings them back. [How it works](#how-it-works) has the details for
 each terminal.
 
+![Windows Terminal with Claude Code, Codex and a shell in three tabs. The terminal closes and opens again, kaeru lists the tabs, and Enter brings them back with the same conversations.](docs/demo.gif)
+
 **Status:** kaeru is in early development. It works on Windows: in Windows Terminal with
 PowerShell or Git Bash, in Git Bash's own windows, and in Warp. On macOS, it works in Terminal,
 iTerm2, Ghostty and Warp, with zsh. On Linux, it works in GNOME Terminal, kitty, WezTerm and

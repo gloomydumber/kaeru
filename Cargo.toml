@@ -8,6 +8,8 @@ license = "MIT"
 repository = "https://github.com/gloomydumber/kaeru"
 homepage = "https://github.com/gloomydumber/kaeru"
 readme = "README.md"
+# Only the README shows the demo, so the crate doesn't need it.
+exclude = ["docs/demo.gif"]
 keywords = ["terminal", "tabs", "restore", "claude-code", "codex"]
 categories = ["command-line-utilities"]
 
