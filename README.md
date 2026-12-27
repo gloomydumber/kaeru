@@ -1,5 +1,25 @@
 # kaeru 🐸
 
+[![crates.io](https://img.shields.io/crates/v/kaeru)](https://crates.io/crates/kaeru)
+[![License: MIT](https://img.shields.io/crates/l/kaeru)](LICENSE)
+
+kaeru reopens your terminal tabs after the terminal closes or the computer restarts. Each tab
+comes back in the folder it was in, and a tab that was running a coding agent, such as Claude
+Code or Codex, comes back with the same conversation. It works with the terminal you already
+use, such as Windows Terminal, iTerm2, Ghostty or GNOME Terminal, without tmux and without a
+program running in the background.
+
+To try it, [install kaeru](#install) and run `kaeru install` once. When your terminal quits or
+crashes, or the computer restarts, open the terminal again: the first new tab lists the tabs that
+can come back, and Enter brings them back. [How it works](#how-it-works) has the details for
+each terminal.
+
+**Status:** kaeru is in early development. It works on Windows: in Windows Terminal with
+PowerShell or Git Bash, in Git Bash's own windows, and in Warp. On macOS, it works in Terminal,
+iTerm2, Ghostty and Warp, with zsh. On Linux, it works in GNOME Terminal, kitty, WezTerm and
+Ghostty, with bash, zsh and fish, so far as tested without a real Linux desktop. The
+[roadmap](#roadmap) shows what comes next.
+
 ```
                    _..---.._                                        _..---.._
                 .-'         '-.                                  .-'         '-.
@@ -21,18 +41,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-kaeru reopens your terminal tabs after the terminal closes or the computer restarts. Each tab
-comes back in the folder it was in, and a tab that was running a coding agent, such as Claude
-Code or Codex, comes back with the same conversation.
-
 The name is Japanese. kaeru can be written 帰る, "to go home", 返る, "to return to how it was",
 or 蛙, "frog". In Japan, a frog charm is a wish for a safe return.
-
-**Status:** kaeru is in early development. It works on Windows: in Windows Terminal with
-PowerShell or Git Bash, in Git Bash's own windows, and in Warp. On macOS, it works in Terminal,
-iTerm2, Ghostty and Warp, with zsh. On Linux, it works in GNOME Terminal, kitty, WezTerm and
-Ghostty, with bash, zsh and fish, so far as tested without a real Linux desktop. The
-[roadmap](#roadmap) shows what comes next.
 
 ## Why kaeru
 
