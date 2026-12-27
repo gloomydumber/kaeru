@@ -1674,6 +1674,24 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn a_prompt_theme_set_up_after_kaeru_doesn_t_turn_kaeru_s_prompt_off() {
+        // The theme replaces the prompt function after the snippet ran, as
+        // starship and Oh My Posh do from a later line of the profile.
+        let shown = run_powershell_snippet(
+            "",
+            "function global:prompt { \"later theme sees $?\" }\n\
+             Get-Item 'C:\\no-such-folder' -ErrorAction SilentlyContinue\n\
+             prompt\n\
+             [System.IO.File]::ReadAllText($global:__kaeru_cwd_file) -eq (Get-Location).ProviderPath",
+        );
+        let lines: Vec<&str> = shown.lines().collect();
+        // The theme still sees that the last command failed, and kaeru's
+        // part of the prompt wrote the folder.
+        assert_eq!(lines, ["later theme sees False", "True"], "{shown}");
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn the_codex_function_adds_no_daemon_only_for_the_interactive_screen() {
         let printed = run_codex_function(
             true,

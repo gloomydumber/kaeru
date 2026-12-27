@@ -54,8 +54,10 @@ the one you work in.
    once, and C says that it resumes its session in 1 second, then comes back with `codex resume`
    and C's reasoning level, all in the test terminal and not in your main one. B and C show their
    levels as you set them.
-7. Run a command that fails, such as `Get-Item nothing-here`, in a tab with a prompt theme that
-   shows failures, such as oh-my-posh or starship. The prompt shows the failure.
+7. With a prompt theme that shows failures, such as Oh My Posh or starship, set up in your
+   PowerShell profile after kaeru's line, open a new tab, go to another folder with `cd`, and
+   run a command that fails, such as `Get-Item nothing-here`. The prompt shows the failure, and
+   `kaeru list` shows the tab in that folder.
 8. Close the test terminal. The next time you're asked, press `a` to uncheck every tab, check
    that the line above the keys says `forget`, and press Enter, to forget the test tabs.
 9. In the test terminal, open three tabs: E, a shell in some folder; F, a shell in `~\.ssh`; and

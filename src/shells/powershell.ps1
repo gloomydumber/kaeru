@@ -45,8 +45,7 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and
         # The prompt writes the folder to the tab's .cwd file when it changes,
         # and touches the file at every prompt, without starting a process.
         $global:__kaeru_last_cwd = ''
-        $global:__kaeru_prompt = $function:prompt
-        function global:prompt {
+        function global:__kaeru_prompt {
             # Prompt themes show whether the last command failed, from $?,
             # which this function's own statements would reset.
             $__kaeru_succeeded = $?
@@ -90,7 +89,14 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and
                 # Sets $? back to false, without adding to $Error.
                 Write-Error -Message 'kaeru' -ErrorAction Ignore
             }
-            & $global:__kaeru_prompt
+            # The prompt function as it is now, which a prompt theme that the
+            # profile sets up after this snippet replaces.
+            & $function:prompt
         }
+        # PowerShell runs an alias before a function of the same name. Prompt
+        # themes, such as starship and Oh My Posh, replace the prompt function
+        # but not this alias, so kaeru's part runs before the theme, whichever
+        # line of the profile sets the theme up.
+        Set-Alias -Name prompt -Value __kaeru_prompt -Scope Global
     }
 }

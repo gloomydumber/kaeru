@@ -167,10 +167,21 @@ file loads it, the same way zoxide and starship are set up. The snippet does fou
    code in it at the first prompt, as if you typed it. kaeru starts a reopened tab's shell with
    that variable on Linux (see [Tabs on Linux](#tabs-on-linux)).
 
-In PowerShell, the snippet wraps the `prompt` function. In bash, it puts a function first in
-`PROMPT_COMMAND`, so that prompt themes that set `PROMPT_COMMAND` before it, such as starship,
-keep working, and it sets `$?` back when it returns, so that they still see whether the last
-command failed. bash writes the file with `pwd` redirected to it, because `$(pwd)` would start
+In PowerShell, the snippet adds a function, and an alias named `prompt` that runs it. PowerShell
+runs an alias before a function of the same name, so at each prompt, kaeru's function runs first
+and then calls the `prompt` function as it is at that moment. Prompt themes, such as starship and
+Oh My Posh, replace the `prompt` function when they load, but not the alias, so kaeru's part of
+the prompt runs whether the profile sets up the theme before or after kaeru's line. Before it
+calls the theme, the function sets `$?` back, so that the theme still sees whether the last
+command failed. `Get-Command prompt` shows the alias, and `$function:prompt` the theme's
+function. This is tested in Windows PowerShell 5.1 with starship and Oh My Posh; PowerShell 7
+calls the prompt by its name in the same way (verify).
+
+In bash, the snippet puts a function first in `PROMPT_COMMAND`, so that prompt themes that set
+`PROMPT_COMMAND` before it, such as starship, keep working, and it sets `$?` back when it
+returns, so that they still see whether the last command failed. starship and Oh My Posh keep
+the commands that `PROMPT_COMMAND` already has when they load after kaeru's line, which is
+tested in Git Bash. bash writes the file with `pwd` redirected to it, because `$(pwd)` would start
 a subshell. In Git Bash, it uses `pwd -W`, which prints the Windows path, such as `C:/code`, and
 kaeru reads that as `C:\code`. The bash snippet runs in bash 3.2 and later, the bash that macOS
 ships. In zsh, the snippet adds a `precmd` function with `add-zsh-hook`, so that other `precmd`

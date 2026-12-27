@@ -8,6 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Fixed
+
+- In PowerShell, a prompt theme that your profile sets up after kaeru's line, such as starship or
+  Oh My Posh, no longer turns off kaeru's part of the prompt. Before, kaeru missed what happened
+  in such tabs: the list didn't open by itself after the terminal closed, a tab came back in the
+  folder where it started, and an agent session that had ended could be offered again.
+
 ## [0.1.19] - 2026-12-24
 
 ### Fixed
