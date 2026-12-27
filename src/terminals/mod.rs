@@ -44,21 +44,27 @@ pub struct TabToOpen {
     /// What to run in the shell once it is in `cwd`, as separate arguments,
     /// such as `["claude", "--resume", "<id>"]`. Empty means just the shell.
     pub run: Vec<String>,
+    /// The command that the shell runs first, once it is in `cwd`, before it
+    /// waits `delay_s` and runs `run`: `kaeru shell resume`, which records
+    /// the agent session in the new tab, as separate arguments. Empty when
+    /// the tab runs nothing.
+    pub record: Vec<String>,
     /// The shell's executable, if known, so that the tab starts the same
     /// shell.
     pub shell_exe: Option<String>,
-    /// For bash, a file that kaeru wrote, which goes to `cwd` and runs `run`,
-    /// for bash to read with `--rcfile` instead of `~/.bashrc`. The tab
-    /// then stays one bash process that you can type in afterwards.
+    /// For bash, a file that kaeru wrote, which goes to `cwd` and runs
+    /// `record` and `run`, for bash to read with `--rcfile` instead of
+    /// `~/.bashrc`. The tab then stays one bash process that you can type in
+    /// afterwards.
     pub rcfile: Option<String>,
     /// Whether the tab starts a window of its own, because it was in another
     /// window than the tab that kaeru opened before it. The tabs after it
     /// that were in its window then join that window. Only terminals that
     /// tell kaeru their windows, such as Ghostty on macOS, set it.
     pub new_window: bool,
-    /// How many seconds the tab waits before it runs `run`, for terminals
-    /// that get all of a restore's tabs at once, so that their agents still
-    /// start one after another.
+    /// How many seconds the tab waits before it runs `run`, after `record`,
+    /// for terminals that get all of a restore's tabs at once, so that their
+    /// agents still start one after another.
     pub delay_s: u64,
 }
 

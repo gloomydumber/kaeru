@@ -78,10 +78,10 @@ const NEW_WINDOW: &str = r#"on run argv
     end timeout
 end run"#;
 
-/// Returns the arguments of [`NEW_WINDOW`] for one tab: the line that goes
+/// Returns the arguments of [`NEW_WINDOW`] for one tab: the code that goes
 /// to its folder and runs what it runs.
 fn new_window_arguments(tab: &TabToOpen) -> Vec<String> {
-    vec![shells::bash_run_line(&tab.cwd, &tab.run)]
+    vec![shells::typed_code(tab)]
 }
 
 #[cfg(test)]

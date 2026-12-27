@@ -201,6 +201,22 @@ pub struct AgentNote {
     /// tab closes, so the tab closed some time before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_ms: Option<u64>,
+    /// For a note that kaeru wrote itself as it resumed the session in the
+    /// tab, when it did, in milliseconds since the Unix epoch. kaeru writes
+    /// it before the agent starts, so its `process` is the tab's shell. The
+    /// agent's hook replaces it once it runs, which Codex does only at the
+    /// session's first message. `None` for a note from the agent's hook.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_ms: Option<u64>,
+}
+
+impl AgentNote {
+    /// Returns when the session started in its tab, as far as kaeru knows:
+    /// when kaeru resumed it, for a note that kaeru wrote itself, or else
+    /// when the agent's process started.
+    pub fn started_ms(&self) -> u64 {
+        self.resumed_ms.unwrap_or(self.process.started_ms)
+    }
 }
 
 #[cfg(test)]
@@ -258,6 +274,7 @@ mod tests {
                 session: "boot-1".into(),
                 offered: true,
                 closed_ms: None,
+                resumed_ms: Some(1_700_000_300_000),
             }),
         ];
         for note in notes {
@@ -284,6 +301,18 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(json["kind"], "shell");
+    }
+
+    #[test]
+    fn a_note_from_an_older_version_has_no_resume_time() {
+        let json = r#"{"kind":"agent","process":{"pid":3,"started_ms":3000},"agent":"codex",
+            "conversation":"00000000-0000-4000-8000-000000000001","cwd":"/tmp","shell":null,
+            "terminal":null,"session":"s"}"#;
+        let Note::Agent(note) = serde_json::from_str(json).unwrap() else {
+            panic!("not an agent note");
+        };
+        assert_eq!(note.resumed_ms, None);
+        assert_eq!(note.started_ms(), 3000);
     }
 
     #[test]

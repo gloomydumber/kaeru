@@ -342,14 +342,14 @@ const NEW_TAB: &str = r#"on run argv
 end run"#;
 
 /// Returns the arguments of [`NEW_TAB`] for one tab: its folder, for a tab
-/// that runs something, the line that goes to the folder and runs it,
+/// that runs something, the code that goes to the folder and runs it,
 /// which also works when the shell's startup files changed the folder, and
 /// whether the tab starts a window.
 fn new_tab_arguments(tab: &TabToOpen) -> Vec<String> {
     let typed = if tab.run.is_empty() {
         String::new()
     } else {
-        shells::bash_run_line(&tab.cwd, &tab.run)
+        shells::typed_code(tab)
     };
     let window = if tab.new_window { "new-window" } else { "" };
     vec![tab.cwd.clone(), typed, window.into()]

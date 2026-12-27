@@ -402,6 +402,21 @@ pub fn sessions_created_since(home: &Path, since_ms: u64) -> Vec<Recorded> {
 /// folder that is, for a window started with that id, whose session may be
 /// from any day.
 pub fn session_file(home: &Path, id: &str) -> Option<Recorded> {
+    session_path(home, id).map(|path| recorded(id.to_string(), path))
+}
+
+/// Returns the file of the conversation `id`, for a note that didn't record
+/// it, when the file exists.
+pub fn find_transcript(home: &Path, id: &str) -> Option<PathBuf> {
+    if !super::is_uuid(id) {
+        return None;
+    }
+    session_path(home, id)
+}
+
+/// Returns the path of the session `id`'s file, wherever in the `sessions`
+/// folder that is, looking at the newest days first.
+fn session_path(home: &Path, id: &str) -> Option<PathBuf> {
     let ending = format!("-{id}.jsonl");
     day_folders(&home.join("sessions"))
         .into_iter()
@@ -416,7 +431,6 @@ pub fn session_file(home: &Path, id: &str) -> Option<Recorded> {
                         .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(&ending))
                 })
         })
-        .map(|path| recorded(id.to_string(), path))
 }
 
 /// Returns what a session's file tells about the session `id`.
@@ -922,6 +936,12 @@ mod tests {
             Some(day.join(format!("rollout-2030-01-02T03-04-05-{old}.jsonl")))
         );
         assert!(session_file(home.path(), ID).is_none());
+        assert_eq!(
+            find_transcript(home.path(), &old),
+            Some(day.join(format!("rollout-2030-01-02T03-04-05-{old}.jsonl")))
+        );
+        assert_eq!(find_transcript(home.path(), ID), None);
+        assert_eq!(find_transcript(home.path(), "../../etc"), None);
         // A folder from before the day before is skipped.
         assert!(sessions_created_since(home.path(), 2_000_000_000_000).is_empty());
         assert_eq!(

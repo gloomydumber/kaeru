@@ -284,7 +284,8 @@ Codex runs a new hook only after you trust it. Codex's `/hooks` lists it too. Co
 hook at a session's first message, so kaeru learns about a Codex session once you sent one;
 until then, its tab comes back as a plain shell. Claude Code runs its hook as soon as it starts.
 Copilot CLI also runs its hook at a session's first message, for a new session and for one that
-you resume, so its tab comes back as a plain shell until then too.
+you resume, so its tab comes back as a plain shell until then too. A session that kaeru resumes
+doesn't wait for the hook: the tab that kaeru reopens notes the session as it resumes it.
 
 ## Commands
 
@@ -309,9 +310,9 @@ macOS, an adopted tab of Terminal, iTerm2 or Warp has no tab id, so after a cras
 back twice, once from the terminal and once from the list, and Warp's tab doesn't resume its
 session by itself. `kaeru list` and the list mark adopted tabs. A new tab that replaces one is tracked fully.
 
-`kaeru --help` lists them too. The line in your profile and the agents' hooks run three more
-commands for you, so you never need to type them: `kaeru init`, `kaeru shell start` and
-`kaeru hook`.
+`kaeru --help` lists them too. The line in your profile, the agents' hooks and the tabs that
+kaeru reopens run four more commands for you, so you never need to type them: `kaeru init`,
+`kaeru shell start`, `kaeru shell resume` and `kaeru hook`.
 
 ## Options
 

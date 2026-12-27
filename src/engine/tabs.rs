@@ -52,7 +52,8 @@ pub struct Seen {
 /// terminal are left out, because their tabs can't come back. An agent whose
 /// tab showed its prompt after the agent started has ended, because the
 /// prompt shows only once the agent no longer runs, so its tab comes back as
-/// a plain shell.
+/// a plain shell. Of two sessions in one tab, the newer one comes back, as
+/// [`newer`] decides.
 pub fn group(notes: &[(Note, Seen)]) -> Vec<Tab> {
     let mut tabs = Vec::new();
     let mut shells: Vec<(ProcessRef, Option<u64>)> = Vec::new();
@@ -84,17 +85,11 @@ pub fn group(notes: &[(Note, Seen)]) -> Vec<Tab> {
         match shell_tab {
             Some(position) => {
                 let ended = shells[position].1.is_some_and(|prompt_ms| {
-                    prompt_ms > agent.process.started_ms + PROMPT_AFTER_AGENT_MS
+                    prompt_ms > agent.started_ms() + PROMPT_AFTER_AGENT_MS
                 });
                 let tab = &mut tabs[position];
                 tab.notes.push(index);
-                // Of two sessions in one tab, the newer one comes back.
-                if !ended
-                    && tab
-                        .agent
-                        .as_ref()
-                        .is_none_or(|known| known.process.started_ms < agent.process.started_ms)
-                {
+                if !ended && tab.agent.as_ref().is_none_or(|known| newer(agent, known)) {
                     tab.cwd = agent.cwd.clone();
                     tab.agent = Some(agent.clone());
                 }
@@ -113,6 +108,15 @@ pub fn group(notes: &[(Note, Seen)]) -> Vec<Tab> {
     }
     tabs.sort_by_key(|tab| (tab.agent.is_none(), tab.started_ms));
     tabs
+}
+
+/// Returns whether the session of `agent` started in its tab after the one
+/// of `known`. A note from the agent's hook is newer than one that kaeru
+/// wrote as it resumed a session: the hook runs only once the agent runs,
+/// even when the agent's start time, in whole seconds, says otherwise.
+fn newer(agent: &AgentNote, known: &AgentNote) -> bool {
+    let order = |note: &AgentNote| (note.resumed_ms.is_none(), note.started_ms());
+    order(known) < order(agent)
 }
 
 /// Returns the waiting tabs that the picker offers: the tabs that [`group`]
@@ -235,8 +239,60 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             closed_ms: None,
+            resumed_ms: None,
         });
         (note, Seen::default())
+    }
+
+    /// The note that kaeru writes as it resumes a session in the tab of the
+    /// shell `pid`, at `resumed_ms`.
+    fn resumed(pid: u32, started_ms: u64, resumed_ms: u64) -> (Note, Seen) {
+        let (mut note, seen) = agent(pid, started_ms, Some((pid, started_ms)));
+        if let Note::Agent(agent) = &mut note {
+            agent.agent = "codex".into();
+            agent.resumed_ms = Some(resumed_ms);
+        }
+        (note, seen)
+    }
+
+    #[test]
+    fn a_session_that_kaeru_resumed_comes_back_with_its_tab() {
+        let notes = [shell(10, 1_000), resumed(10, 1_000, 1_800)];
+        let tabs = group(&notes);
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].notes, [0, 1]);
+        assert_eq!(tabs[0].agent.as_ref().unwrap().agent, "codex");
+    }
+
+    #[test]
+    fn a_prompt_before_kaeru_resumed_the_session_doesn_t_end_it() {
+        // In a tab that its terminal restored, you run kaeru resume at a
+        // prompt, well after the shell started.
+        let (shell_note, mut seen) = shell(10, 1_000);
+        seen.prompt_ms = Some(30_000);
+        let notes = [(shell_note, seen.clone()), resumed(10, 1_000, 31_000)];
+        assert!(group(&notes)[0].agent.is_some());
+        // The prompt that shows once the agent ends does.
+        seen.prompt_ms = Some(90_000);
+        let notes = [(notes[0].0.clone(), seen), resumed(10, 1_000, 31_000)];
+        assert!(group(&notes)[0].agent.is_none());
+    }
+
+    #[test]
+    fn the_hook_s_note_comes_back_instead_of_the_one_kaeru_wrote() {
+        // The agent's start time is in whole seconds, so it can look older
+        // than the moment kaeru resumed the session.
+        let (mut hook, seen) = agent(20, 1_000, Some((10, 1_000)));
+        if let Note::Agent(note) = &mut hook {
+            note.conversation = "00000000-0000-4000-8000-000000000002".into();
+        }
+        let notes = [shell(10, 1_000), resumed(10, 1_000, 1_800), (hook, seen)];
+        let tabs = group(&notes);
+        let back = tabs[0].agent.as_ref().unwrap();
+        assert_eq!(back.conversation, "00000000-0000-4000-8000-000000000002");
+        let reversed = [notes[0].clone(), notes[2].clone(), notes[1].clone()];
+        let back = group(&reversed)[0].agent.clone().unwrap();
+        assert_eq!(back.conversation, "00000000-0000-4000-8000-000000000002");
     }
 
     #[test]

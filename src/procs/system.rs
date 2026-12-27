@@ -117,6 +117,24 @@ impl SystemTable {
             .unwrap_or_default()
     }
 
+    /// Returns the processes that run below `ancestor`: its children, their
+    /// children, and so on.
+    pub fn below(&self, ancestor: &ProcessRef) -> Vec<ProcessRef> {
+        self.system
+            .processes()
+            .keys()
+            .filter_map(|pid| {
+                let chain = lineage(self, pid.as_u32());
+                let (process, above) = chain.split_first()?;
+                above
+                    .iter()
+                    .any(|parent| parent.is(ancestor))
+                    .then(|| process.to_ref())
+                    .flatten()
+            })
+            .collect()
+    }
+
     /// Ends a process, when it is still the process that `process` names,
     /// and returns whether it did. A process whose start time doesn't match
     /// is another one that got the same id, and is left alone.

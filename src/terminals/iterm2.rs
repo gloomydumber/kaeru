@@ -116,14 +116,14 @@ const NEW_TAB: &str = r#"on run argv
 end run"#;
 
 /// Returns the arguments of [`NEW_TAB`] for one tab: its profile, or nothing
-/// for the default one, the line that goes to its folder and runs what it
+/// for the default one, the code that goes to its folder and runs what it
 /// runs, and whether the tab starts a window. A new window becomes iTerm2's
 /// current one, so the tabs after it join it.
 fn new_tab_arguments(tab: &TabToOpen) -> Vec<String> {
     let window = if tab.new_window { "new-window" } else { "" };
     vec![
         tab.profile.clone().unwrap_or_default(),
-        shells::bash_run_line(&tab.cwd, &tab.run),
+        shells::typed_code(tab),
         window.into(),
     ]
 }

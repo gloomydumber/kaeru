@@ -101,7 +101,8 @@ each (`powershell-codex.ps1`, `bash-codex.sh`, which runs in bash and zsh, and
 
 One module per agent, such as `claude.rs` for Claude Code: what its hook sends, how to recognize
 its process, and how to resume a conversation. `codex.rs` also decides which window shows a
-session that Codex's shared server runs.
+session that Codex's shared server runs. `mod.rs` writes the agent notes, from a hook, or for a
+session that kaeru resumes, before the agent starts (`record_resumed`).
 
 ### `src/tui/`
 
@@ -265,8 +266,9 @@ Claude Code does when it changes directory, and it reports the new folder at its
 process keeps the folder of the first. When there is nothing to resume (a Claude Code session that never got a
 message has no conversation file), the agent starts fresh. If the agent ended but the tab stayed
 open, the tab comes back as a plain shell. kaeru knows the agent ended when the tab's prompt
-showed again after the agent started, from the time of the tab's `.cwd` file, because the shell
-shows its prompt only once the agent no longer runs. Start times are whole seconds, so the
+showed again after the agent started, or after kaeru resumed the session, for a note that kaeru
+wrote (see below), from the time of the tab's `.cwd` file, because the shell shows its prompt
+only once the agent no longer runs. Start times are whole seconds, so the
 prompt must have shown at least two seconds after the agent started. A terminal that goes away
 hangs up the program in each tab, and the agent ends with it. The shell can then run its prompt
 function once more before it ends too, although that prompt never shows. So the zsh snippet
@@ -275,6 +277,20 @@ agent that the terminal ended for one that you quit. On macOS, this happens beca
 not the shell, leads the tab's session and gets the hangup. On Linux, the terminals start the
 shell directly, the shell gets the hangup itself and ends at once, and bash ran no prompt after
 a hangup in kitty, WezTerm, GNOME Terminal or Ghostty, so the bash snippet has no such check.
+
+The agent's hook notes a session only once the agent runs it, and Codex runs its hook only at
+the session's first message. So a tab that kaeru reopens to resume a session notes the session
+itself first: after it goes to the folder, and before it waits its delay, if it has one, and
+starts the agent, it runs `kaeru shell resume <agent> <id>`. That writes the session's note for
+the tab's shell (`agents::record_resumed`). Its process is the shell, so the shell decides it, as
+it decides the tab's own note, and it records when kaeru resumed the session, which counts as
+the session's start. The agent's hook replaces it, as it replaces any earlier note of the same
+conversation. So when the terminal closes again before the session's first message, the tab
+still comes back with its session. A note from the hook counts as newer than one that kaeru
+wrote in the same tab, because the hook runs only once the agent runs, while start times, in
+whole seconds, can say otherwise (`tabs::group`). When the agent starts fresh, because there is
+nothing to resume, the tab notes nothing. When `kaeru shell resume` fails, the tab still
+resumes the session.
 
 ### Codex's shared server
 
@@ -291,7 +307,8 @@ Check them again when Codex changes how its windows, sessions or hooks work.
   its environment can be another tab's.
 - The `SessionStart` hook gets the session's id, folder, transcript path, model, permission mode
   and why it runs (`startup`, `resume`, `clear`, `compact` or `fork`), and nothing about the
-  window. It runs at the session's first message.
+  window. It runs at the session's first message, so kaeru notes a session that it resumes
+  itself (see [Agent sessions](#agent-sessions)).
 - Codex keeps no record of which window shows which session, and no setting in `config.toml`
   turns the server off. Its hooks know nothing about its windows by design
   ([openai/codex#48500](https://github.com/openai/codex/issues/48500)).
@@ -344,8 +361,9 @@ does there that differs from the rest.
 A bash tab that ran an agent comes back as `bash --rcfile <file> -i`, where kaeru wrote `<file>`
 in the state folder's `run` folder. bash reads it instead of `~/.bashrc`: it reads the files
 that a login shell reads, as Git Bash starts bash, so that the tab is set up as usual and kaeru's
-line runs, then waits its delay, if it has one (see [Windows Terminal](#windows-terminal)), goes
-to the folder and runs the resume command. Once the agent ends, the tab is
+line runs. Then it goes to the folder, notes the session (see [Agent sessions](#agent-sessions)),
+waits its delay, if it has one (see [Windows Terminal](#windows-terminal)), and runs the resume
+command. Once the agent ends, the tab is
 an interactive bash. The tab stays one bash process from the terminal down, so that kaeru can
 find it in the process tree, and its command line names kaeru's file, so that it doesn't ask
 about waiting tabs. Windows Terminal and mintty both bring back bash tabs this way.
@@ -373,8 +391,9 @@ tab:
    of the terminal that has nothing to take over, such as one that kaeru had forgotten, may
    still ask, so the picker waits until the terminal has run for five seconds before it looks at
    the waiting tabs, which gives the tabs that come back time to take over their notes.
-3. `kaeru resume`, which you run in the tab, deletes the note and runs the agent's resume
-   command in the tab's shell, through the snippet's `kaeru` function (see
+3. `kaeru resume`, which you run in the tab, deletes the note, notes the session for the tab's
+   new shell, as a tab that kaeru reopens does (see [Agent sessions](#agent-sessions)), and runs
+   the agent's resume command in the tab's shell, through the snippet's `kaeru` function (see
    [Tracking a tab](#tracking-a-tab)). Without the function, kaeru starts the command itself,
    as a process of its own with the tab's console, and waits for it.
 4. Of a terminal that always restores its tabs, waiting notes whose tabs didn't come back two
@@ -388,7 +407,9 @@ the programs attached to it: they run on without a window. Then the agent sessio
 isn't waiting, but its terminal is gone, and no window can show it again. kaeru calls such a session
 an orphan. The restored tab says that its session still runs without a window, and `kaeru resume`
 ends that session's process and its shell first, because two processes on one conversation would get
-in each other's way, and then resumes it in the tab. kaeru ends a process only when its id and start
+in each other's way, and then resumes it in the tab. A note that kaeru wrote as it resumed the
+session names the shell as its process, so for such a note, kaeru ends the programs that run in
+that shell, and then the shell. kaeru ends a process only when its id and start
 time still match the note, so that it never ends another process that got the same id. On macOS, a
 terminal that ends hangs up its tabs, and their programs end with them, except in iTerm2, whose
 server keeps them running for iTerm2 to take back (see [iTerm2](#iterm2)). Claude Code ends with its
@@ -425,8 +446,9 @@ before it, with a line that says so, so that the agents still start one after an
 [Asking once](#asking-once) describes. A restore whose command line would be longer than Windows
 allows is split into a few commands, which run right after each other. A plain tab opens
 with its profile, from `WT_PROFILE_ID`, and its folder, so that its profile starts its shell. A
-tab that ran an agent starts PowerShell with `-EncodedCommand`, which goes to the folder and runs
-the agent's resume command, so that no path needs quoting twice. When the tab's shell was bash,
+tab that ran an agent starts PowerShell with `-EncodedCommand`, which goes to the folder, notes
+the session (see [Agent sessions](#agent-sessions)), waits its delay and runs the agent's resume
+command, so that no path needs quoting twice. When the tab's shell was bash,
 it starts Git's launcher instead, next to the `usr\bin\bash.exe` that the agent note records, so
 that Git Bash's environment is set up first, with kaeru's file (see
 [Tabs that ran an agent in bash](#tabs-that-ran-an-agent-in-bash)).
@@ -508,13 +530,15 @@ Automation, then lists.
 
 A reopened tab starts your login shell, as the terminal's own tabs do, and kaeru types one line
 into it, as if you typed it: `cd -- <folder>`, and for a tab that ran an agent, then
-`&& <resume command>`. So the tab is set up exactly like your other tabs, it stays one shell
-process from the terminal down, which kaeru finds in the process tree, and once the agent ends,
-it is a shell to type in. zsh has no `--rcfile`, so the way bash tabs come back on Windows (see
-[Tabs that ran an agent in bash](#tabs-that-ran-an-agent-in-bash)) doesn't work for it, and the
-typed line works the same in zsh and bash. It also goes into the shell's history. The new tab's
-shell starts while the picker holds its lock, so it doesn't ask about waiting tabs (see
-[Asking once](#asking-once)).
+`&& { kaeru shell resume <agent> <id>; <resume command>; }`, which notes the session (see
+[Agent sessions](#agent-sessions)) and resumes it. So the tab is set up exactly like your other
+tabs, it stays one shell process from the terminal down, which kaeru finds in the process tree,
+and once the agent ends, it is a shell to type in. zsh has no `--rcfile`, so the way bash tabs
+come back on Windows (see [Tabs that ran an agent in bash](#tabs-that-ran-an-agent-in-bash))
+doesn't work for it, and the typed line works the same in zsh and bash. It also goes into the
+shell's history. For fish and PowerShell, kaeru types the same steps in their own syntax
+(verify). The new tab's shell starts while the picker holds its lock, so it doesn't ask about
+waiting tabs (see [Asking once](#asking-once)).
 
 ### Terminal
 
@@ -646,8 +670,9 @@ quits, crashes or is killed, it hangs up its tabs, and the shells and the progra
 at once. No terminal leaves programs running without a window, as Warp does on Windows.
 
 A reopened tab that ran an agent starts your shell through `env`, with `KAERU_RUN` set to the
-code that goes to the tab's folder and resumes the session, such as
-`env KAERU_RUN='cd -- /home/demo/code/api-server && claude --resume <id>' zsh`
+code that goes to the tab's folder, notes the session (see [Agent sessions](#agent-sessions))
+and resumes it, such as
+`env KAERU_RUN='cd -- /home/demo/code/api-server && { kaeru shell resume claude <id>; claude --resume <id>; }' zsh`
 (`shells::shell_with_run`). `env` replaces itself with the shell, so the tab is one shell process
 from the terminal down, which kaeru finds in the process tree. The shell reads your startup
 files as in any other tab, and kaeru's line in them takes the variable out of the environment,

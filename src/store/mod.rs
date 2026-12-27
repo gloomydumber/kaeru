@@ -628,6 +628,7 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             closed_ms: None,
+            resumed_ms: None,
         })
     }
 

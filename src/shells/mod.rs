@@ -99,6 +99,20 @@ pub enum Shell {
     Fish,
 }
 
+impl Shell {
+    /// Returns the shell with the name that notes store, such as `zsh` or
+    /// `pwsh`, or `None` for a shell that kaeru has no snippet for.
+    pub fn from_name(name: &str) -> Option<Shell> {
+        match name {
+            "powershell" | "pwsh" => Some(Shell::Powershell),
+            "bash" => Some(Shell::Bash),
+            "zsh" => Some(Shell::Zsh),
+            "fish" => Some(Shell::Fish),
+            _ => None,
+        }
+    }
+}
+
 /// Prints the snippet for `shell`, as the user's options want it.
 pub fn print_init(shell: Shell) {
     let config = || {
@@ -376,6 +390,9 @@ fn claim(
             match &reviewed.stored.note {
                 Note::Shell(_) => store.remove(&reviewed.stored),
                 Note::Agent(agent) => {
+                    // A note that kaeru wrote as it resumed the session
+                    // names the tab's shell, which runs while the session
+                    // can.
                     let orphan = procs::liveness(table, &agent.process) == Liveness::Running;
                     if reviewed.state == TabState::Waiting || orphan {
                         claimed.resume = Some(ToResume {
@@ -525,15 +542,34 @@ pub fn shell_with_run(tab: &TabToOpen) -> Option<Vec<String>> {
         return None;
     }
     let name = tab.shell.as_deref()?;
-    let shell = match name {
-        "bash" => Shell::Bash,
-        "zsh" => Shell::Zsh,
-        "fish" => Shell::Fish,
-        _ => return None,
-    };
+    let shell = Shell::from_name(name).filter(|shell| *shell != Shell::Powershell)?;
     let program = tab.shell_exe.clone().unwrap_or_else(|| name.to_string());
-    let code = run_code(shell, &tab.cwd, &tab.run);
+    let code = run_code(shell, &tab.cwd, &tab.record, &tab.run);
     Some(vec!["env".into(), format!("{RUN_VAR}={code}"), program])
+}
+
+/// Returns what a terminal types into a reopened tab's shell, as if you
+/// typed it: the line that goes to the tab's folder and runs what the tab
+/// runs, in the language of the tab's shell. A shell that kaeru has no
+/// snippet for gets bash's, which zsh reads the same way.
+pub fn typed_code(tab: &TabToOpen) -> String {
+    let shell = tab
+        .shell
+        .as_deref()
+        .and_then(Shell::from_name)
+        .unwrap_or(Shell::Bash);
+    match shell {
+        // One line, because a terminal types each line break as Enter.
+        Shell::Powershell => powershell_statements(
+            &tab.cwd,
+            &[
+                powershell_command(&tab.record),
+                powershell_command(&tab.run),
+            ],
+        )
+        .join("; "),
+        Shell::Bash | Shell::Zsh | Shell::Fish => run_code(shell, &tab.cwd, &tab.record, &tab.run),
+    }
 }
 
 /// How long kaeru keeps the files it wrote for bash. bash reads a file once,
@@ -544,9 +580,9 @@ const RUN_FILE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// so that a reopened tab runs an agent's resume command and then stays a
 /// bash to type in. It reads the files that a login shell reads, as Git Bash
 /// and terminals on macOS start bash, or `~/.bashrc` when there are none,
-/// waits `delay_s` seconds when that isn't 0, then goes to the folder and
-/// runs the command.
-pub fn bash_run_script(cwd: &str, run: &[String], delay_s: u64) -> String {
+/// then goes to the folder, runs `record`, waits `delay_s` seconds when that
+/// isn't 0, and runs the command.
+pub fn bash_run_script(cwd: &str, record: &[String], run: &[String], delay_s: u64) -> String {
     format!(
         "# kaeru wrote this file, for bash to read instead of ~/.bashrc when it\n\
          # brings back a tab with its agent session. kaeru deletes it later.\n\
@@ -561,31 +597,29 @@ pub fn bash_run_script(cwd: &str, run: &[String], delay_s: u64) -> String {
          done\n\
          [ -z \"$__kaeru_login\" ] && [ -f ~/.bashrc ] && . ~/.bashrc\n\
          unset __kaeru_login __kaeru_file\n\
-         {}{}\n",
-        bash_wait_line(delay_s),
-        bash_run_line(cwd, run)
+         {}\n",
+        bash_steps(
+            cwd,
+            &[bash_command(record), bash_wait(delay_s), bash_command(run)]
+        )
     )
 }
 
-/// Returns the bash line that says how long the tab waits and then waits,
-/// with its line break, or nothing when it doesn't wait.
-fn bash_wait_line(delay_s: u64) -> String {
-    if delay_s == 0 {
-        return String::new();
-    }
-    format!("echo 'kaeru: {}'; sleep {delay_s}\n", wait_message(delay_s))
+/// Returns the bash code that says how long the tab waits and then waits,
+/// or `None` when it doesn't wait.
+fn bash_wait(delay_s: u64) -> Option<String> {
+    (delay_s != 0).then(|| format!("echo 'kaeru: {}'; sleep {delay_s}", wait_message(delay_s)))
 }
 
 /// Returns the PowerShell lines that say how long the tab waits and then
-/// wait, with their line break, or nothing when it doesn't wait.
-pub fn powershell_wait_lines(delay_s: u64) -> String {
-    if delay_s == 0 {
-        return String::new();
-    }
-    format!(
-        "Write-Host 'kaeru: {}'\nStart-Sleep -Seconds {delay_s}\n",
-        wait_message(delay_s)
-    )
+/// wait, or `None` when it doesn't wait.
+pub fn powershell_wait(delay_s: u64) -> Option<String> {
+    (delay_s != 0).then(|| {
+        format!(
+            "Write-Host 'kaeru: {}'\nStart-Sleep -Seconds {delay_s}",
+            wait_message(delay_s)
+        )
+    })
 }
 
 /// Returns what a tab that waits before it runs its command says.
@@ -594,26 +628,63 @@ fn wait_message(delay_s: u64) -> String {
     format!("this tab resumes its session in {delay_s} {unit}, after the tabs before it.")
 }
 
-/// Returns the bash line that goes to the folder, then runs the command, if
-/// there is one. zsh reads it the same way.
-pub fn bash_run_line(cwd: &str, run: &[String]) -> String {
-    let cd = format!("cd -- {}", bash_word(cwd));
-    if run.is_empty() {
-        return cd;
-    }
-    let words: Vec<String> = run.iter().map(|word| bash_word(word)).collect();
-    format!("{cd} && {}", words.join(" "))
+/// Returns the bash line that goes to the folder, then runs `record` and
+/// the command, those of them that there are. zsh reads it the same way.
+pub fn bash_run_line(cwd: &str, record: &[String], run: &[String]) -> String {
+    bash_steps(cwd, &[bash_command(record), bash_command(run)])
 }
 
-/// Returns the PowerShell lines that go to the folder, then run the command.
-/// Words that aren't plain are quoted.
-pub fn powershell_run_lines(cwd: &str, run: &[String]) -> String {
-    let words: Vec<String> = run.iter().map(|word| powershell_word(word)).collect();
-    format!(
-        "Set-Location -LiteralPath '{}'\n& {}",
-        cwd.replace('\'', "''"),
+/// Returns the bash code that goes to the folder, and only once it is
+/// there, runs each of `steps` that there is, one after another, so that
+/// what follows a step that fails still runs.
+fn bash_steps(cwd: &str, steps: &[Option<String>]) -> String {
+    let cd = format!("cd -- {}", bash_word(cwd));
+    let steps: Vec<&str> = steps.iter().flatten().map(String::as_str).collect();
+    match steps.as_slice() {
+        [] => cd,
+        [step] => format!("{cd} && {step}"),
+        _ => format!("{cd} && {{ {}; }}", steps.join("; ")),
+    }
+}
+
+/// Returns a command as bash code, or `None` when there is no command.
+fn bash_command(words: &[String]) -> Option<String> {
+    (!words.is_empty()).then(|| {
+        let words: Vec<String> = words.iter().map(|word| bash_word(word)).collect();
         words.join(" ")
-    )
+    })
+}
+
+/// Returns the PowerShell lines that go to the folder, then run `record`
+/// and the command, those of them that there are.
+pub fn powershell_run_lines(cwd: &str, record: &[String], run: &[String]) -> String {
+    powershell_steps(cwd, &[powershell_command(record), powershell_command(run)])
+}
+
+/// Returns the PowerShell lines that go to the folder, then run each of
+/// `steps` that there is, PowerShell code each, one after another.
+pub fn powershell_steps(cwd: &str, steps: &[Option<String>]) -> String {
+    powershell_statements(cwd, steps).join("\n")
+}
+
+/// Returns the PowerShell statements of [`powershell_steps`], one for each
+/// step.
+fn powershell_statements(cwd: &str, steps: &[Option<String>]) -> Vec<String> {
+    let mut statements = vec![format!(
+        "Set-Location -LiteralPath '{}'",
+        cwd.replace('\'', "''")
+    )];
+    statements.extend(steps.iter().flatten().cloned());
+    statements
+}
+
+/// Returns a command as a PowerShell line, or `None` when there is no
+/// command. Words that aren't plain are quoted.
+pub fn powershell_command(words: &[String]) -> Option<String> {
+    (!words.is_empty()).then(|| {
+        let words: Vec<String> = words.iter().map(|word| powershell_word(word)).collect();
+        format!("& {}", words.join(" "))
+    })
 }
 
 /// Returns one word of a PowerShell command line: as it is when it holds only
@@ -630,26 +701,36 @@ fn powershell_word(word: &str) -> String {
     }
 }
 
-/// Returns the code that `shell` runs to go to the folder and run the
-/// command. The snippet's `kaeru` function runs it for `kaeru resume`.
-pub fn run_code(shell: Shell, cwd: &str, run: &[String]) -> String {
+/// Returns the code that `shell` runs to go to the folder, then run
+/// `record` and the command, those of them that there are. The snippet's
+/// `kaeru` function runs it for `kaeru resume`.
+pub fn run_code(shell: Shell, cwd: &str, record: &[String], run: &[String]) -> String {
     match shell {
-        Shell::Powershell => powershell_run_lines(cwd, run),
+        Shell::Powershell => powershell_run_lines(cwd, record, run),
         // zsh reads bash's quoting the same way.
-        Shell::Bash | Shell::Zsh => bash_run_line(cwd, run),
-        Shell::Fish => fish_run_line(cwd, run),
+        Shell::Bash | Shell::Zsh => bash_run_line(cwd, record, run),
+        Shell::Fish => fish_run_line(cwd, record, run),
     }
 }
 
-/// Returns the fish line that goes to the folder, then runs the command, if
-/// there is one.
-pub fn fish_run_line(cwd: &str, run: &[String]) -> String {
+/// Returns the fish line that goes to the folder, and only once it is
+/// there, runs `record` and the command, those of them that there are, one
+/// after another.
+pub fn fish_run_line(cwd: &str, record: &[String], run: &[String]) -> String {
     let cd = format!("cd -- {}", fish_word(cwd));
-    if run.is_empty() {
-        return cd;
+    let steps: Vec<String> = [record, run]
+        .into_iter()
+        .filter(|words| !words.is_empty())
+        .map(|words| {
+            let words: Vec<String> = words.iter().map(|word| fish_word(word)).collect();
+            words.join(" ")
+        })
+        .collect();
+    match steps.as_slice() {
+        [] => cd,
+        [step] => format!("{cd} && {step}"),
+        _ => format!("{cd} && begin; {}; end", steps.join("; ")),
     }
-    let words: Vec<String> = run.iter().map(|word| fish_word(word)).collect();
-    format!("{cd} && {}", words.join(" "))
 }
 
 /// Returns one word of a fish command line: as it is when it holds only
@@ -691,6 +772,7 @@ fn bash_word(word: &str) -> String {
 pub fn write_bash_run_file(
     state: &Path,
     cwd: &str,
+    record: &[String],
     run: &[String],
     delay_s: u64,
 ) -> Result<PathBuf> {
@@ -714,7 +796,7 @@ pub fn write_bash_run_file(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
     let file = folder.join(format!("{RUN_FILE_PREFIX}{now}.sh"));
-    std::fs::write(&file, bash_run_script(cwd, run, delay_s))
+    std::fs::write(&file, bash_run_script(cwd, record, run, delay_s))
         .with_context(|| format!("can't write {}", file.display()))?;
     Ok(file)
 }
@@ -828,6 +910,8 @@ pub fn shell_name(executable: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ID: &str = "00000000-0000-4000-8000-000000000001";
 
     #[test]
     fn a_reopened_tab_says_how_many_are_back() {
@@ -980,10 +1064,18 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
+    /// The command that records a session as a reopened tab resumes it.
+    fn record() -> Vec<String> {
+        ["kaeru", "shell", "resume", "claude", ID]
+            .map(String::from)
+            .to_vec()
+    }
+
     #[test]
     fn a_bash_run_file_goes_to_the_folder_and_runs_the_command() {
         let script = bash_run_script(
             r"C:\Users\demo\code\it's here",
+            &[],
             &["claude".into(), "--resume".into(), "a b".into()],
             0,
         );
@@ -992,11 +1084,19 @@ mod tests {
                 "cd -- 'C:\\Users\\demo\\code\\it'\\''s here' && claude --resume 'a b'\n"
             )
         );
-        let waits = bash_run_script("/home/demo/code/api-server", &["claude".into()], 2);
-        assert!(waits.ends_with(
-            "echo 'kaeru: this tab resumes its session in 2 seconds, after the tabs before it.'; \
-             sleep 2\ncd -- /home/demo/code/api-server && claude\n"
-        ));
+        // The session is recorded before the tab waits, so that a terminal
+        // that closes again meanwhile doesn't lose it.
+        let waits = bash_run_script(
+            "/home/demo/code/api-server",
+            &record(),
+            &["claude".into()],
+            2,
+        );
+        assert!(waits.ends_with(&format!(
+            "cd -- /home/demo/code/api-server && {{ kaeru shell resume claude {ID}; \
+             echo 'kaeru: this tab resumes its session in 2 seconds, after the tabs before it.'; \
+             sleep 2; claude; }}\n"
+        )));
         assert!(script.contains(". /etc/profile"));
         assert!(script.is_ascii());
     }
@@ -1017,9 +1117,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("it's a folder");
         std::fs::create_dir(&folder).unwrap();
+        // A step that fails, as kaeru shell resume of an older kaeru would,
+        // doesn't keep the session from resuming.
         let file = write_bash_run_file(
             dir.path(),
             &folder.display().to_string(),
+            &["false".into()],
             &["echo".into(), "resumed".into()],
             0,
         )
@@ -1083,7 +1186,7 @@ mod tests {
              echo 'Resuming the session' >&2\n\
              printf '%s\\n' {}\n\
              exit 0\nfi",
-            bash_word(&bash_run_line("it's here", &["pwd".into()]))
+            bash_word(&bash_run_line("it's here", &[], &["pwd".into()]))
         );
         let shown = run_bash_snippet_with(
             &bash,
@@ -1101,11 +1204,17 @@ mod tests {
     }
 
     /// Writes the `KAERU_RUN` code for `shell` that goes to the folder
-    /// `it's here` in `dir`, which it makes, and prints the folder, to the
-    /// file `dir/code`, where the test shell reads it from.
+    /// `it's here` in `dir`, which it makes, prints `recorded`, as a stand-in
+    /// for `kaeru shell resume`, and then the folder, to the file
+    /// `dir/code`, where the test shell reads it from.
     fn write_run_code(dir: &Path, shell: Shell) {
         std::fs::create_dir(dir.join("it's here")).unwrap();
-        let code = run_code(shell, "it's here", &["pwd".into()]);
+        let code = run_code(
+            shell,
+            "it's here",
+            &["echo".into(), "recorded".into()],
+            &["pwd".into()],
+        );
         std::fs::write(dir.join("code"), code).unwrap();
     }
 
@@ -1120,9 +1229,10 @@ mod tests {
         );
         let shown = run_bash_snippet_with(&bash, dir.path(), "", &script);
         let lines: Vec<&str> = shown.lines().collect();
-        assert_eq!(lines.len(), 2, "{shown}");
-        assert!(lines[0].ends_with("/it's here"), "{shown}");
-        assert_eq!(lines[1], "left: none");
+        assert_eq!(lines.len(), 3, "{shown}");
+        assert_eq!(lines[0], "recorded");
+        assert!(lines[1].ends_with("/it's here"), "{shown}");
+        assert_eq!(lines[2], "left: none");
     }
 
     #[test]
@@ -1136,9 +1246,10 @@ mod tests {
         );
         let shown = run_zsh_snippet_with(&zsh, dir.path(), "", &script);
         let lines: Vec<&str> = shown.lines().collect();
-        assert_eq!(lines.len(), 2, "{shown}");
-        assert!(lines[0].ends_with("/it's here"), "{shown}");
-        assert_eq!(lines[1], "left: none");
+        assert_eq!(lines.len(), 3, "{shown}");
+        assert_eq!(lines[0], "recorded");
+        assert!(lines[1].ends_with("/it's here"), "{shown}");
+        assert_eq!(lines[2], "left: none");
     }
 
     #[test]
@@ -1149,6 +1260,7 @@ mod tests {
             profile: None,
             shell: Some(shell.into()),
             run: run.iter().map(|word| word.to_string()).collect(),
+            record: Vec::new(),
             shell_exe: None,
             rcfile: None,
             new_window: false,
@@ -1172,6 +1284,47 @@ mod tests {
         // doesn't know how to hand the code to other shells.
         assert!(shell_with_run(&tab("bash", &[])).is_none());
         assert!(shell_with_run(&tab("powershell", &resume)).is_none());
+    }
+
+    #[test]
+    fn a_reopened_tab_gets_its_code_typed_in_the_language_of_its_shell() {
+        let tab = |shell: Option<&str>| TabToOpen {
+            cwd: "/Users/demo/code/it's here".into(),
+            shell: shell.map(String::from),
+            run: ["codex", "resume", ID].map(String::from).to_vec(),
+            record: ["kaeru", "shell", "resume", "codex", ID]
+                .map(String::from)
+                .to_vec(),
+            ..TabToOpen::default()
+        };
+        let in_bash = format!(
+            "cd -- '/Users/demo/code/it'\\''s here' && \
+             {{ kaeru shell resume codex {ID}; codex resume {ID}; }}"
+        );
+        assert_eq!(typed_code(&tab(Some("zsh"))), in_bash);
+        assert_eq!(typed_code(&tab(None)), in_bash);
+        assert_eq!(
+            typed_code(&tab(Some("fish"))),
+            format!(
+                "cd -- '/Users/demo/code/it\\'s here' && \
+                 begin; kaeru shell resume codex {ID}; codex resume {ID}; end"
+            )
+        );
+        assert_eq!(
+            typed_code(&tab(Some("pwsh"))),
+            format!(
+                "Set-Location -LiteralPath '/Users/demo/code/it''s here'; \
+                 & kaeru shell resume codex {ID}; & codex resume {ID}"
+            )
+        );
+    }
+
+    #[test]
+    fn shells_are_known_by_the_names_that_notes_store() {
+        assert_eq!(Shell::from_name("pwsh"), Some(Shell::Powershell));
+        assert_eq!(Shell::from_name("powershell"), Some(Shell::Powershell));
+        assert_eq!(Shell::from_name("zsh"), Some(Shell::Zsh));
+        assert_eq!(Shell::from_name("cmd"), None);
     }
 
     /// Returns a zsh to test the snippet with, the one that macOS ships, or
@@ -1305,7 +1458,7 @@ mod tests {
              echo 'Resuming the session' >&2\n\
              printf '%s\\n' {}\n\
              exit 0\nfi",
-            bash_word(&fish_run_line("it's \\here", &["pwd".into()]))
+            bash_word(&fish_run_line("it's \\here", &[], &["pwd".into()]))
         );
         let shown = run_fish_snippet_with(
             &fish,
@@ -1335,9 +1488,10 @@ mod tests {
         );
         let shown = run_fish_snippet_with(&fish, dir.path(), "", &script);
         let lines: Vec<&str> = shown.lines().collect();
-        assert_eq!(lines.len(), 2, "{shown}");
-        assert!(lines[0].ends_with("/it's here"), "{shown}");
-        assert_eq!(lines[1], "left: none");
+        assert_eq!(lines.len(), 3, "{shown}");
+        assert_eq!(lines[0], "recorded");
+        assert!(lines[1].ends_with("/it's here"), "{shown}");
+        assert_eq!(lines[2], "left: none");
     }
 
     // fish keeps the last command's status for the prompt around the
@@ -1481,7 +1635,7 @@ mod tests {
              echo 'Resuming the session' >&2\n\
              printf '%s\\n' {}\n\
              exit 0\nfi",
-            bash_word(&bash_run_line("it's here", &["pwd".into()]))
+            bash_word(&bash_run_line("it's here", &[], &["pwd".into()]))
         );
         let shown = run_zsh_snippet_with(
             &zsh,
@@ -1628,6 +1782,7 @@ mod tests {
         // cmd.exe would read as a second command.
         let code = powershell_run_lines(
             &folder.display().to_string(),
+            &[],
             &["Convert-Path".into(), ".".into()],
         );
         let echoes: Vec<String> = code
@@ -1928,6 +2083,7 @@ mod tests {
                     session: "win-1".into(),
                     offered: false,
                     closed_ms: None,
+                    resumed_ms: None,
                 }))
                 .unwrap();
         }

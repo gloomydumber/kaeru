@@ -54,19 +54,21 @@ the one you work in.
    once, and C says that it resumes its session in 1 second, then comes back with `codex resume`
    and C's reasoning level, all in the test terminal and not in your main one. B and C show their
    levels as you set them.
-7. With a prompt theme that shows failures, such as Oh My Posh or starship, set up in your
+7. Once C shows Codex, and before you send it a message, close the test terminal and open it
+   again. The picker lists A, B and C again, and Enter brings them back as in step 6.
+8. With a prompt theme that shows failures, such as Oh My Posh or starship, set up in your
    PowerShell profile after kaeru's line, open a new tab, go to another folder with `cd`, and
    run a command that fails, such as `Get-Item nothing-here`. The prompt shows the failure, and
    `kaeru list` shows the tab in that folder.
-8. Close the test terminal. The next time you're asked, press `a` to uncheck every tab, check
+9. Close the test terminal. The next time you're asked, press `a` to uncheck every tab, check
    that the line above the keys says `forget`, and press Enter, to forget the test tabs.
-9. In the test terminal, open three tabs: E, a shell in some folder; F, a shell in `~\.ssh`; and
-   G, a shell in a third folder. Run `kaeru list` in E. E and G show `[x]`, and F shows `[-]`.
-   Move to E, press Space so that it shows `[ ]`, and press `q`: the printed list marks E and F
-   `(not remembered)`. Close the test terminal and open it again: the picker lists only G. Press
-   Esc, run `kaeru list`, move to G under Waiting to come back, and press `x`: G is gone, and
-   `kaeru` doesn't list it.
-10. Open three tabs with agent sessions in the test terminal, each with one message sent, and
+10. In the test terminal, open three tabs: E, a shell in some folder; F, a shell in `~\.ssh`;
+    and G, a shell in a third folder. Run `kaeru list` in E. E and G show `[x]`, and F shows
+    `[-]`. Move to E, press Space so that it shows `[ ]`, and press `q`: the printed list marks
+    E and F `(not remembered)`. Close the test terminal and open it again: the picker lists only
+    G. Press Esc, run `kaeru list`, move to G under Waiting to come back, and press `x`: G is
+    gone, and `kaeru` doesn't list it.
+11. Open three tabs with agent sessions in the test terminal, each with one message sent, and
     close the test terminal. Open it again, press Enter in the picker, and at once click your
     main terminal's window. All three tabs still open in the test terminal's window, and their
     sessions resume a second apart.
@@ -108,7 +110,7 @@ menu.
    with Git Bash's icon, H with `claude --resume`, and the window that showed the picker closes.
 4. Run a command that fails, such as `false`, in a tab with a prompt theme that shows failures,
    such as starship. The prompt shows the failure.
-5. Set the option back, and forget the test tabs as in step 8 above.
+5. Set the option back, and forget the test tabs as in step 9 above.
 
 ### Warp
 

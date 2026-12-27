@@ -20,7 +20,7 @@ use ratatui::crossterm::{cursor, queue, terminal};
 
 use crate::agents::Agent;
 use crate::engine::config::Config;
-use crate::engine::note::{Note, ShellNote, TerminalRef};
+use crate::engine::note::{AgentNote, Note, ShellNote, TerminalRef};
 use crate::engine::remember;
 use crate::engine::rules::Liveness;
 use crate::engine::rules::TabState;
@@ -343,11 +343,14 @@ fn reopen(store: &Store, notes: &[StoredNote], tabs: &[&Tab], config: &Config) -
                 delay_s += PAUSE.as_secs();
             }
             if runs_in_bash(&open, &tab.terminal) {
-                shells::write_bash_run_file(store.dir(), &open.cwd, &open.run, open.delay_s).map(
-                    |file| {
-                        open.rcfile = Some(file.display().to_string());
-                    },
+                let file = shells::write_bash_run_file(
+                    store.dir(),
+                    &open.cwd,
+                    &open.record,
+                    &open.run,
+                    open.delay_s,
                 )?;
+                open.rcfile = Some(file.display().to_string());
             }
             opens.push(open);
         }
@@ -450,10 +453,15 @@ fn by_window<'a>(tabs: &[&'a Tab], opens: impl Fn(&Tab) -> bool) -> (Vec<&'a Tab
 /// `keep_effort`, its agent session comes back at the effort level that it
 /// used last.
 fn tab_to_open(tab: &Tab, keep_effort: bool) -> TabToOpen {
-    let run = tab
+    let agent = tab
         .agent
         .as_ref()
-        .and_then(|note| Some(Agent::from_id(&note.agent)?.resume_command(note, keep_effort)))
+        .and_then(|note| Some((Agent::from_id(&note.agent)?, note)));
+    let run = agent
+        .map(|(agent, note)| agent.resume_command(note, keep_effort))
+        .unwrap_or_default();
+    let record = agent
+        .map(|(agent, note)| record_command(agent, note, &run))
         .unwrap_or_default();
     TabToOpen {
         title: folder_name(&tab.cwd).to_string(),
@@ -461,11 +469,27 @@ fn tab_to_open(tab: &Tab, keep_effort: bool) -> TabToOpen {
         profile: tab.terminal.profile.clone(),
         shell: tab.shell.clone(),
         run,
+        record,
         shell_exe: tab.agent.as_ref().and_then(|note| note.shell_exe.clone()),
         rcfile: None,
         new_window: false,
         delay_s: 0,
     }
+}
+
+/// Returns the command that records the agent session of `note` in a
+/// reopened tab before `run` resumes it: `kaeru shell resume`, as separate
+/// arguments. The agent's hook notes the session only once the agent runs,
+/// which Codex does at the session's first message, and a tab that closes
+/// before then would lose it. It is empty when `run` doesn't resume the
+/// session, because its conversation is gone and the agent starts anew.
+fn record_command(agent: Agent, note: &AgentNote, run: &[String]) -> Vec<String> {
+    if !run.contains(&note.conversation) {
+        return Vec::new();
+    }
+    ["kaeru", "shell", "resume", agent.id(), &note.conversation]
+        .map(String::from)
+        .to_vec()
 }
 
 /// Returns whether a tab that runs something comes back in bash, which then
@@ -975,8 +999,16 @@ pub fn resume(shell: Option<Shell>) -> Result<ExitCode> {
     };
     if orphan {
         // Two processes on one conversation would get in each other's way,
-        // so the one without a window ends first, and its shell with it.
-        table.end(&note.process);
+        // so the one without a window ends first, and its shell with it. A
+        // note that kaeru wrote as it resumed the session names only the
+        // shell, so what runs in that shell ends.
+        if note.resumed_ms.is_some() {
+            for process in table.below(&note.process) {
+                table.end(&process);
+            }
+        } else {
+            table.end(&note.process);
+        }
         if let Some(shell) = &note.shell {
             table.end(shell);
         }
@@ -987,15 +1019,28 @@ pub fn resume(shell: Option<Shell>) -> Result<ExitCode> {
         ));
     }
     store.remove(&stored);
+    let words = agent.resume_command(&note, config.keep_effort);
+    // The agent's hook notes the session once it runs, which Codex does only
+    // at the session's first message, so kaeru notes it for this tab first.
+    if !record_command(agent, &note, &words).is_empty()
+        && let Err(error) = crate::agents::record_resumed(
+            &store,
+            agent,
+            &note.conversation,
+            &note.cwd,
+            note.transcript.clone(),
+        )
+    {
+        store.log(&format!("resume: {error:#}"));
+    }
     let note = &note;
-    let words = agent.resume_command(note, config.keep_effort);
     say(format!(
         "Resuming the {} session: {}",
         agent.name(),
         words.join(" ")
     ));
     if let Some(shell) = shell {
-        println!("{}", shells::run_code(shell, &note.cwd, &words));
+        println!("{}", shells::run_code(shell, &note.cwd, &[], &words));
         return Ok(ExitCode::SUCCESS);
     }
     let status = command_for(&words)?

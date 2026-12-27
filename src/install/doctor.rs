@@ -131,11 +131,12 @@ fn check_this_tab(report: &mut Checklist, store: &Store) {
         Some((0, terminal)) => {
             let name = terminals::name_of(&terminal.adapter);
             let process = lineage.first().and_then(|shell| shell.to_ref());
+            // An agent's note can name the shell too, when kaeru wrote it
+            // as it resumed the session, so the shell's own note decides.
             let note = process.and_then(|process| {
-                store
-                    .notes()
-                    .into_iter()
-                    .find(|stored| *stored.note.process() == process)
+                store.notes().into_iter().find(|stored| {
+                    matches!(stored.note, Note::Shell(_)) && *stored.note.process() == process
+                })
             });
             let noted_id = note
                 .as_ref()

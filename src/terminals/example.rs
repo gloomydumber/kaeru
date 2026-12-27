@@ -62,12 +62,16 @@ fn new_tab_args(tab: &TabToOpen) -> Vec<String> {
         "--cwd".into(),
         tab.cwd.clone(),
     ];
-    if let Some(shell) = &tab.shell {
-        args.extend(["--shell".into(), shell.clone()]);
-    }
-    if !tab.run.is_empty() {
+    // A tab that runs something starts its shell with the code to run,
+    // which records the agent session for the new tab and then resumes it.
+    let command = super::launch::command(tab);
+    if command.is_empty() {
+        if let Some(shell) = &tab.shell {
+            args.extend(["--shell".into(), shell.clone()]);
+        }
+    } else {
         args.push("--".into());
-        args.extend(tab.run.iter().cloned());
+        args.extend(command);
     }
     args
 }
@@ -123,10 +127,11 @@ mod tests {
 
     #[test]
     fn a_folder_with_spaces_and_non_ascii_stays_one_argument() {
-        let args = new_tab_args(&tab(
-            "/home/demo/my code/프로젝트",
-            &["claude", "--resume", ID],
-        ));
+        let mut agent = tab("/home/demo/my code/프로젝트", &["claude", "--resume", ID]);
+        agent.record = ["kaeru", "shell", "resume", "claude", ID]
+            .map(String::from)
+            .to_vec();
+        let args = new_tab_args(&agent);
         assert_eq!(
             args,
             [
@@ -135,19 +140,21 @@ mod tests {
                 "mobile-app",
                 "--cwd",
                 "/home/demo/my code/프로젝트",
-                "--shell",
-                "bash",
                 "--",
-                "claude",
-                "--resume",
-                ID
+                "env",
+                &format!(
+                    "KAERU_RUN=cd -- '/home/demo/my code/프로젝트' && \
+                     {{ kaeru shell resume claude {ID}; claude --resume {ID}; }}"
+                ),
+                "bash"
             ]
         );
     }
 
     #[test]
-    fn a_plain_tab_runs_nothing() {
+    fn a_plain_tab_starts_its_shell_and_runs_nothing() {
         let args = new_tab_args(&tab("/home/demo", &[]));
         assert!(!args.iter().any(|arg| arg == "--"));
+        assert!(args.ends_with(&["--shell".into(), "bash".into()]));
     }
 }

@@ -98,7 +98,9 @@ impl Agent {
         match self {
             Agent::Claude => recorded
                 .or_else(|| claude::find_transcript(&claude::config_dir()?, &note.conversation)),
-            Agent::Codex => recorded,
+            Agent::Codex => {
+                recorded.or_else(|| codex::find_transcript(&codex::home_dir()?, &note.conversation))
+            }
             Agent::Copilot => recorded
                 .or_else(|| copilot::find_transcript(&copilot::home_dir()?, &note.conversation)),
         }
@@ -247,32 +249,8 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
         server_session_note(store, start, &mut table, &session)
     } else if agent.is_interactive(&from_agent[0]) {
         let env: Env = std::env::vars().collect();
-        let shells: Vec<ShellNote> = store
-            .notes()
-            .into_iter()
-            .filter_map(|stored| match stored.note {
-                Note::Shell(shell) => Some(shell),
-                Note::Agent(_) => None,
-            })
-            .collect();
-        // The tab's shell that the snippet names, when it still runs.
-        let named = env
-            .get(SHELL_PID_VAR)
-            .and_then(|pid| pid.parse::<u32>().ok())
-            .and_then(|pid| {
-                // The note of a closed tab can have the same process id.
-                shells.iter().find(|shell| {
-                    shell.process.pid == pid
-                        && procs::liveness(&table, &shell.process) == Liveness::Running
-                })
-            })
-            .map(|shell| NamedShell {
-                note: shell.clone(),
-                exe: table
-                    .get(shell.process.pid)
-                    .and_then(|process| process.exe)
-                    .map(|exe| exe.display().to_string()),
-            });
+        let shells = shell_notes(store);
+        let named = named_shell(&env, &shells, &table);
         agent_note(
             agent,
             start,
@@ -289,20 +267,144 @@ fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
         return Ok(());
     };
     let (path, new) = save_agent_note(store, new)?;
-    // A conversation runs in one place at a time, so an earlier note of it,
-    // for example from before it was resumed, is done.
+    forget_earlier_notes(store, &new, &path);
+    crate::install::adopt::refresh(store, &mut table);
+    store::review(store, &table, &session, &store.config());
+    Ok(())
+}
+
+/// Records the agent session that this tab resumes, for `kaeru shell
+/// resume`, which a tab that kaeru reopens runs in the session's folder just
+/// before it resumes the session. It prints nothing and always succeeds, so
+/// that the tab goes on to resume the session. Problems go to the log.
+pub fn run_resumed(agent: Agent, session_id: &str) -> Result<()> {
+    if let Ok(store) = Store::open() {
+        let cwd = std::env::current_dir()
+            .map(|cwd| cwd.display().to_string())
+            .unwrap_or_default();
+        if let Err(error) = record_resumed(&store, agent, session_id, &cwd, None) {
+            store.log(&format!("shell resume {}: {error:#}", agent.id()));
+        }
+    }
+    Ok(())
+}
+
+/// Writes the note of a session that kaeru resumes in the tab that it runs
+/// in, before the agent starts, and deletes the earlier notes of the same
+/// conversation. The agent's hook writes the session's note once it runs,
+/// which Codex does only at the session's first message, so without this,
+/// the tab would come back as a plain shell if its terminal closed before
+/// then. `transcript` is the conversation's file, or `None` to look it up.
+///
+/// # Errors
+///
+/// Fails when the session id isn't a UUID, when kaeru doesn't run in a tab
+/// of a known terminal, or when the note can't be written.
+pub fn record_resumed(
+    store: &Store,
+    agent: Agent,
+    conversation: &str,
+    cwd: &str,
+    transcript: Option<String>,
+) -> Result<()> {
+    if !is_uuid(conversation) {
+        bail!("not a {} session id: {conversation:?}", agent.id());
+    }
+    let mut table = SystemTable::snapshot();
+    let lineage = table.lineage(std::process::id());
+    let env: Env = std::env::vars().collect();
+    let session = os::session_id()?;
+    let shells = shell_notes(store);
+    let named = named_shell(&env, &shells, &table);
+    let start = SessionStart {
+        session_id: conversation.to_string(),
+        cwd: cwd.to_string(),
+        transcript_path: transcript,
+        source: None,
+    };
+    let mut note = agent_note(
+        agent,
+        start,
+        &lineage,
+        &env,
+        &session,
+        &shells,
+        named.as_ref(),
+    )?
+    .and_then(|note| as_resumed(note, &shells, store::now_ms()))
+    .context("kaeru doesn't run in a tab of a known terminal")?;
+    if note.transcript.is_none() {
+        note.transcript = agent
+            .conversation_file(&note)
+            .map(|file| file.display().to_string());
+    }
+    let path = store.save(&Note::Agent(note.clone()))?;
+    forget_earlier_notes(store, &note, &path);
+    Ok(())
+}
+
+/// Returns the note of a session that kaeru resumes, from the note that
+/// [`agent_note`] makes from kaeru's own lineage, in which kaeru's process
+/// stands in for the agent's: the agent hasn't started yet, so the tab's
+/// shell is the note's process, and the note records when kaeru resumed the
+/// session. The tab's terminal is the one that the shell's own note knows,
+/// with the tab's id, when there is one. `None` when the note has no shell.
+fn as_resumed(mut note: AgentNote, shells: &[ShellNote], now_ms: u64) -> Option<AgentNote> {
+    let shell = note.shell?;
+    note.process = shell;
+    note.resumed_ms = Some(now_ms);
+    if let Some(terminal) = shells
+        .iter()
+        .find(|noted| noted.process == shell)
+        .and_then(|noted| noted.terminal.clone())
+    {
+        note.terminal = Some(terminal);
+    }
+    Some(note)
+}
+
+/// Deletes the notes of `note`'s conversation other than the one at `path`.
+/// A conversation runs in one place at a time, so an earlier note of it,
+/// for example from before it was resumed, is done.
+fn forget_earlier_notes(store: &Store, note: &AgentNote, path: &Path) {
     for stored in store.notes() {
         if let Note::Agent(other) = &stored.note
-            && other.agent == new.agent
-            && other.conversation == new.conversation
+            && other.agent == note.agent
+            && other.conversation == note.conversation
             && stored.path != path
         {
             store.remove(&stored);
         }
     }
-    crate::install::adopt::refresh(store, &mut table);
-    store::review(store, &table, &session, &store.config());
-    Ok(())
+}
+
+/// Returns the shell notes in the store.
+fn shell_notes(store: &Store) -> Vec<ShellNote> {
+    store
+        .notes()
+        .into_iter()
+        .filter_map(|stored| match stored.note {
+            Note::Shell(shell) => Some(shell),
+            Note::Agent(_) => None,
+        })
+        .collect()
+}
+
+/// Returns the tab's shell that the bash snippet names in [`SHELL_PID_VAR`],
+/// when it still runs, with its executable.
+fn named_shell(env: &Env, shells: &[ShellNote], table: &dyn ProcessTable) -> Option<NamedShell> {
+    let pid = env.get(SHELL_PID_VAR)?.parse::<u32>().ok()?;
+    // The note of a closed tab can have the same process id.
+    let shell = shells.iter().find(|shell| {
+        shell.process.pid == pid && procs::liveness(table, &shell.process) == Liveness::Running
+    })?;
+    Some(NamedShell {
+        note: shell.clone(),
+        exe: table
+            .get(shell.process.pid)
+            .and_then(|process| process.exe)
+            .map(|exe| exe.display().to_string()),
+    })
 }
 
 /// The variable in which the bash snippet names the process id of the tab's
@@ -405,6 +507,7 @@ fn agent_note(
         session: session.into(),
         offered: false,
         closed_ms: None,
+        resumed_ms: None,
     }))
 }
 
@@ -456,14 +559,7 @@ fn server_session_note(
         return None;
     }
     let (window, lineage) = &windows[index];
-    let shells: Vec<ShellNote> = store
-        .notes()
-        .into_iter()
-        .filter_map(|stored| match stored.note {
-            Note::Shell(shell) => Some(shell),
-            Note::Agent(_) => None,
-        })
-        .collect();
+    let shells = shell_notes(store);
     let shell = tab_shell(lineage, &shells)?;
     Some(AgentNote {
         process: window.to_ref()?,
@@ -482,6 +578,7 @@ fn server_session_note(
         session: session.into(),
         offered: false,
         closed_ms: None,
+        resumed_ms: None,
     })
 }
 
@@ -721,6 +818,7 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             closed_ms: None,
+            resumed_ms: None,
         };
         let started_in = r"C:\Users\demo\code";
         save_agent_note(&store, note(30, started_in)).unwrap();
@@ -768,6 +866,72 @@ mod tests {
         assert_eq!(note.shell_name.as_deref(), Some("powershell"));
         assert_eq!(note.terminal.unwrap().process.pid, 10);
         assert_eq!(note.conversation, ID);
+    }
+
+    #[test]
+    fn a_session_that_kaeru_resumes_is_noted_for_its_tab_before_the_agent_starts() {
+        // A reopened tab's PowerShell runs kaeru shell resume, then Codex.
+        let table = FakeTable::new(&[
+            (50, Some(20), "kaeru.exe", Some(5_000)),
+            (20, Some(10), "powershell.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+        ]);
+        let chain = lineage(&table, 50);
+        let shell = ProcessRef {
+            pid: 20,
+            started_ms: 2_000,
+        };
+        let mut terminal = agent_note(
+            Agent::Codex,
+            start(),
+            &chain,
+            &tab_env(),
+            "win-1",
+            &[],
+            None,
+        )
+        .unwrap()
+        .unwrap()
+        .terminal
+        .unwrap();
+        terminal.tab_id = Some("00000000-0000-4000-8000-00000000000a".into());
+        let shell_note = ShellNote {
+            process: shell,
+            shell: "powershell".into(),
+            cwd: r"C:\Users\demo\code".into(),
+            terminal: Some(terminal),
+            session: "win-1".into(),
+            offered: false,
+            closed_ms: None,
+            adopted_ms: None,
+            not_remembered: false,
+        };
+        let shells = [shell_note];
+        let note = agent_note(
+            Agent::Codex,
+            start(),
+            &chain,
+            &tab_env(),
+            "win-1",
+            &shells,
+            None,
+        )
+        .unwrap()
+        .and_then(|note| as_resumed(note, &shells, 6_000))
+        .unwrap();
+        assert_eq!(note.process, shell, "the tab's shell stands for the agent");
+        assert_eq!(note.shell, Some(shell));
+        assert_eq!(note.resumed_ms, Some(6_000));
+        assert_eq!(note.started_ms(), 6_000);
+        assert_eq!(note.agent, "codex");
+        assert_eq!(note.conversation, ID);
+        let terminal = note.terminal.unwrap();
+        assert_eq!(terminal.process.pid, 10);
+        assert_eq!(
+            terminal.tab_id.as_deref(),
+            Some("00000000-0000-4000-8000-00000000000a"),
+            "the shell's note knows the tab best"
+        );
     }
 
     #[test]
@@ -921,6 +1085,7 @@ mod tests {
             session: "win-1".into(),
             offered: false,
             closed_ms: None,
+            resumed_ms: None,
         }
     }
 

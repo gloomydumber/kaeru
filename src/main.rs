@@ -45,7 +45,7 @@ enum Command {
         #[arg(value_enum)]
         shell: shells::Shell,
     },
-    /// Called by the shell snippet, not by you
+    /// Called by the shell snippet and by the tabs that kaeru reopens, not by you
     #[command(hide = true)]
     Shell {
         #[command(subcommand)]
@@ -66,7 +66,7 @@ enum Command {
     },
 }
 
-/// What the shell snippet reports.
+/// What the shell snippet, and the tabs that kaeru reopens, report.
 #[derive(Subcommand)]
 enum ShellEvent {
     /// Record a shell that started in a tab
@@ -80,6 +80,14 @@ enum ShellEvent {
         /// Print the messages after the path, for the shell to show later
         #[arg(long)]
         defer_messages: bool,
+    },
+    /// Record the agent session that this tab resumes, before it does
+    Resume {
+        /// The agent that resumes the session
+        #[arg(value_enum)]
+        agent: agents::Agent,
+        /// The session's id
+        session: String,
     },
 }
 
@@ -118,6 +126,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     defer_messages,
                 },
         }) => Ok(shells::start(pid, parent, defer_messages)),
+        Some(Command::Shell {
+            event: ShellEvent::Resume { agent, session },
+        }) => agents::run_resumed(agent, &session).map(|()| ExitCode::SUCCESS),
         Some(Command::Hook { agent }) => agents::run_hook(agent).map(|()| ExitCode::SUCCESS),
     }
 }

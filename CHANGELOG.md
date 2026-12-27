@@ -19,6 +19,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   Oh My Posh, no longer turns off kaeru's part of the prompt. Before, kaeru missed what happened
   in such tabs: the list didn't open by itself after the terminal closed, a tab came back in the
   folder where it started, and an agent session that had ended could be offered again.
+- A Codex session that kaeru brought back is no longer lost when the terminal closes again before
+  you send it a message. Codex tells kaeru about a session only at its first message, so the tab
+  came back as a plain shell. Now the tab that kaeru reopens notes the session itself as it
+  resumes it, for every agent, and so does `kaeru resume`.
 
 ## [0.1.19] - 2026-12-24
 

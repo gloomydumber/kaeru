@@ -143,8 +143,8 @@ fn wt_command_lines(tabs: &[TabToOpen]) -> Vec<String> {
 
 /// Returns the `new-tab` command for one tab. A plain tab starts its
 /// profile's own shell. A tab that runs something starts bash with the file
-/// that kaeru wrote for it, or else PowerShell, which waits the tab's delay,
-/// goes to the folder and runs it.
+/// that kaeru wrote for it, or else PowerShell, which goes to the folder,
+/// records the agent session, waits the tab's delay and runs it.
 fn new_tab(tab: &TabToOpen) -> String {
     let mut command = format!("new-tab --title {}", quote(&tab.title));
     if let Some(profile) = &tab.profile {
@@ -159,7 +159,12 @@ fn new_tab(tab: &TabToOpen) -> String {
             quote(&rcfile.replace('\\', "/"))
         ));
     } else if !tab.run.is_empty() {
-        let script = base64(&utf16_le(&tab_script(&tab.cwd, &tab.run, tab.delay_s)));
+        let script = base64(&utf16_le(&tab_script(
+            &tab.cwd,
+            &tab.record,
+            &tab.run,
+            tab.delay_s,
+        )));
         let powershell = powershell(tab.shell.as_deref());
         command.push_str(&format!(" {powershell} -NoExit -EncodedCommand {script}"));
     }
@@ -203,13 +208,20 @@ fn quote(value: &str) -> String {
     format!("\"{}\"", value.replace(';', r"\;"))
 }
 
-/// Returns the PowerShell script that a tab runs: it waits `delay_s` seconds
-/// when that isn't 0, goes to the folder, then runs the command.
-fn tab_script(cwd: &str, run: &[String], delay_s: u64) -> String {
-    format!(
-        "{}{}",
-        crate::shells::powershell_wait_lines(delay_s),
-        crate::shells::powershell_run_lines(cwd, run)
+/// Returns the PowerShell script that a tab runs: it goes to the folder,
+/// runs `record`, which records the agent session in the new tab, waits
+/// `delay_s` seconds when that isn't 0, then runs the command. The session
+/// is recorded before the wait, so that a terminal that closes again in the
+/// meantime doesn't lose it.
+fn tab_script(cwd: &str, record: &[String], run: &[String], delay_s: u64) -> String {
+    use crate::shells::{powershell_command, powershell_steps, powershell_wait};
+    powershell_steps(
+        cwd,
+        &[
+            powershell_command(record),
+            powershell_wait(delay_s),
+            powershell_command(run),
+        ],
     )
 }
 
@@ -401,29 +413,49 @@ mod tests {
         );
     }
 
+    /// The command that records a session as a reopened tab resumes it.
+    fn record() -> Vec<String> {
+        ["kaeru", "shell", "resume", "claude", ID]
+            .map(String::from)
+            .to_vec()
+    }
+
     #[test]
     fn an_agent_tab_runs_powershell_with_the_encoded_script() {
-        let agent = tab(r"C:\code", Some("pwsh"), &["claude", "--resume", ID]);
-        let script = base64(&utf16_le(&tab_script(r"C:\code", &agent.run, 0)));
+        let mut agent = tab(r"C:\code", Some("pwsh"), &["claude", "--resume", ID]);
+        agent.record = record();
+        let script = base64(&utf16_le(&tab_script(
+            r"C:\code",
+            &agent.record,
+            &agent.run,
+            0,
+        )));
         assert!(wt_command_lines(&[agent])[0].ends_with(&format!(
             r#"-d "C:\code" pwsh.exe -NoExit -EncodedCommand {script}"#
         )));
         assert_eq!(
             tab_script(
                 r"C:\code",
+                &record(),
                 &["claude".into(), "--resume".into(), ID.into()],
                 0
             ),
-            format!("Set-Location -LiteralPath 'C:\\code'\n& claude --resume {ID}")
+            format!(
+                "Set-Location -LiteralPath 'C:\\code'\n& kaeru shell resume claude {ID}\n\
+                 & claude --resume {ID}"
+            )
         );
     }
 
     #[test]
-    fn an_agent_tab_waits_its_delay_before_it_resumes() {
+    fn an_agent_tab_records_its_session_and_then_waits_its_delay() {
         assert_eq!(
-            tab_script(r"C:\code", &["claude".into()], 2),
-            "Write-Host 'kaeru: this tab resumes its session in 2 seconds, after the tabs \
-             before it.'\nStart-Sleep -Seconds 2\nSet-Location -LiteralPath 'C:\\code'\n& claude"
+            tab_script(r"C:\code", &record(), &["claude".into()], 2),
+            format!(
+                "Set-Location -LiteralPath 'C:\\code'\n& kaeru shell resume claude {ID}\n\
+                 Write-Host 'kaeru: this tab resumes its session in 2 seconds, after the tabs \
+                 before it.'\nStart-Sleep -Seconds 2\n& claude"
+            )
         );
     }
 
@@ -465,6 +497,7 @@ mod tests {
     fn the_script_quotes_folders_and_odd_words() {
         let script = tab_script(
             r"C:\Users\demo\o'brien",
+            &[],
             &["my tool".into(), "--flag".into()],
             0,
         );

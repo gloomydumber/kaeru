@@ -700,6 +700,7 @@ fn agent_note(
         session: session.into(),
         offered: false,
         closed_ms: None,
+        resumed_ms: None,
     })
 }
 

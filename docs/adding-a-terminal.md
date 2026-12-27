@@ -11,7 +11,10 @@ contract. In short, an adapter answers eight questions:
    each window is its own process with one shell.
 3. How do I open tabs? `reopen` gets the tabs to open (title, folder, profile, shell, and what
    to run in it, which for bash comes as a file for `bash --rcfile`) and opens them, in one
-   window when possible, each after the tabs already there.
+   window when possible, each after the tabs already there. A tab that resumes an agent session
+   runs `kaeru shell resume` first, which notes the session for the new tab, and then the
+   agent's resume command. `launch::command` gives the command that starts the tab's shell with
+   both, as the example adapter uses it.
    It also gets the terminal's executable from the notes, so that the tabs come back in the same
    copy of the terminal. kaeru calls it once per tab, in the order the tabs were first opened,
    with a pause between, so that many tabs don't load the computer all at once, unless the
