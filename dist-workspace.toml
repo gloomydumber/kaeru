@@ -19,3 +19,9 @@ hosting = "github"
 install-updater = false
 # A GitHub repo to push Homebrew formulas to
 tap = "gloomydumber/homebrew-tap"
+
+# The Apple Silicon build runs on GitHub's Intel Mac runner, which builds it
+# for arm64 too, so that a release doesn't fail when all of GitHub's Apple
+# Silicon runners are busy.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15-intel"

@@ -15,7 +15,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # macOS runs on GitHub's Intel Mac runner, because its Apple Silicon
+        # runners are often all busy, and a job that waits too long for one is
+        # cancelled.
+        os: [windows-latest, macos-15-intel, ubuntu-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -32,6 +35,13 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+      # Releases build the Apple Silicon binary on the Intel Mac runner too
+      # (see dist-workspace.toml), so this checks that it still builds.
+      - name: Build for Apple Silicon
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo build --locked --target aarch64-apple-darwin
 
   msrv:
     name: minimum Rust version
