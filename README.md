@@ -381,12 +381,8 @@ Bug reports, questions and ideas help as much as code. To report a bug or ask fo
 [open an issue](https://github.com/gloomydumber/kaeru/issues/new/choose). To ask a question or
 talk about an idea, start a [discussion](https://github.com/gloomydumber/kaeru/discussions).
 
-To work on the code, read [CONVENTIONS.md](CONVENTIONS.md) first. [AGENTS.md](AGENTS.md) lists
-the build and test commands. It is written for coding agents, but it works just as well for
-people.
-
-- [Adding a terminal](docs/adding-a-terminal.md)
-- [Testing](docs/testing.md)
+To test kaeru on a system where it isn't tested yet, or to work on the code, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
