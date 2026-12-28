@@ -372,8 +372,8 @@ input and finds its process on macOS, but bringing a session back in a real term
 tested yet on any system (verify).
 
 Later: the classic Windows console, more agents (such as Gemini CLI), re-running the command a tab
-was running, the terminals' own split panes, more package managers (winget, which is in review,
-and Homebrew), and a documentation site, built with Starlight or Vocs (not decided yet).
+was running, the terminals' own split panes, more package managers (such as winget, which is in
+review), and a documentation site, built with Starlight or Vocs (not decided yet).
 
 ## Contributing
 
