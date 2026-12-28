@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+## [0.1.20] - 2026-12-28
+
 ### Added
 
 - kaeru can be installed with Homebrew on macOS and Linux, with
@@ -354,7 +356,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 - Building kaeru needs Rust 1.89 or newer.
 
-[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.19...HEAD
+[Unreleased]: https://github.com/gloomydumber/kaeru/compare/v0.1.20...HEAD
+[0.1.20]: https://github.com/gloomydumber/kaeru/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/gloomydumber/kaeru/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/gloomydumber/kaeru/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/gloomydumber/kaeru/compare/v0.1.16...v0.1.17
