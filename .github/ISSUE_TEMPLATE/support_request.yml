@@ -36,11 +36,14 @@ body:
         For a terminal: how a command or a script can open a tab in a given folder, and whether
         the terminal reopens its own tabs. For an agent: how to resume a session by its id. Links
         to its docs help.
-  - type: checkboxes
+  # A dropdown, not checkboxes: checkboxes become a task list in the issue,
+  # which would show these answers as unfinished tasks.
+  - type: dropdown
     id: help
     attributes:
       label: Helping
       description: Either one is welcome, and neither is needed.
+      multiple: true
       options:
-        - label: I can test kaeru with it.
-        - label: I'd like to write the support myself.
+        - I can test kaeru with it
+        - I'd like to write the support myself
