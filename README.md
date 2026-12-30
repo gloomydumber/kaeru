@@ -384,6 +384,8 @@ talk about an idea, start a [discussion](https://github.com/gloomydumber/kaeru/d
 To test kaeru on a system where it isn't tested yet, or to work on the code, see
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
+[![Contributors](https://contrib.rocks/image?repo=gloomydumber/kaeru)](https://github.com/gloomydumber/kaeru/graphs/contributors)
+
 ## License
 
 kaeru is released under the [MIT license](LICENSE).
