@@ -23,7 +23,7 @@ use ratatui::crossterm::{queue, terminal};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
-use crate::agents::{claude, codex, copilot};
+use crate::agents::{claude, codex, copilot, gemini, qwen};
 use crate::store::Store;
 use profile::Profile;
 
@@ -35,6 +35,12 @@ const CODEX_HOOK: &str = "kaeru hook codex";
 
 /// The command that Copilot CLI's hook runs.
 const COPILOT_HOOK: &str = "kaeru hook copilot";
+
+/// The command that Gemini CLI's hook runs.
+const GEMINI_HOOK: &str = "kaeru hook gemini";
+
+/// The command that Qwen Code's hook runs.
+const QWEN_HOOK: &str = "kaeru hook qwen";
 
 /// The name of Codex's hook, which Codex shows when it asks you to trust the
 /// hook.
@@ -65,15 +71,26 @@ impl HookFile {
     /// exists. An agent that never ran here has nothing to hook into. An
     /// agent whose folder other programs make too, as GitHub Copilot in an
     /// editor makes Copilot CLI's, also needs its program on the PATH, or
-    /// kaeru's own hook file from an earlier install.
+    /// kaeru's hook from an earlier install.
     fn agent_is_set_up(&self) -> bool {
         self.agent_dir.is_dir()
             && (self.programs.is_empty()
-                || (self.own_file && self.path.is_file())
                 || self
                     .programs
                     .iter()
-                    .any(|program| on_path(program).is_some()))
+                    .any(|program| on_path(program).is_some())
+                || self.has_earlier_hook())
+    }
+
+    /// Returns whether the file has kaeru's hook from an earlier install.
+    /// kaeru's own file has nothing else, so it counts as soon as it exists,
+    /// even when it can't be read, so that `kaeru doctor` says so.
+    fn has_earlier_hook(&self) -> bool {
+        if self.own_file {
+            self.path.is_file()
+        } else {
+            read_json(&self.path).is_ok_and(|root| hooks::has_hook(&root, self.command))
+        }
     }
 }
 
@@ -85,9 +102,18 @@ const COPILOT_PROGRAMS: &[&str] = if cfg!(windows) {
     &["copilot"]
 };
 
+/// The names that Gemini CLI's program has on the PATH: the launcher that npm
+/// installs, and the program itself.
+const GEMINI_PROGRAMS: &[&str] = if cfg!(windows) {
+    &["gemini.cmd", "gemini.exe"]
+} else {
+    &["gemini"]
+};
+
 /// Returns the agents' hook files: Claude Code's `settings.json`, Codex's
-/// `hooks.json`, and a `hooks/kaeru.json` of its own for Copilot CLI, which
-/// reads every `.json` file in that folder.
+/// `hooks.json`, a `hooks/kaeru.json` of its own for Copilot CLI, which reads
+/// every `.json` file in that folder, and the `settings.json` of Gemini CLI
+/// and of Qwen Code.
 fn hook_files() -> Vec<HookFile> {
     let mut files = Vec::new();
     if let Some(dir) = claude::config_dir() {
@@ -121,6 +147,29 @@ fn hook_files() -> Vec<HookFile> {
             name: None,
             own_file: true,
             programs: COPILOT_PROGRAMS,
+        });
+    }
+    if let Some(home) = gemini::home_dir() {
+        files.push(HookFile {
+            agent: "Gemini CLI",
+            path: home.join("settings.json"),
+            agent_dir: home,
+            command: GEMINI_HOOK,
+            name: None,
+            own_file: false,
+            // Antigravity keeps its files in Gemini CLI's folder too.
+            programs: GEMINI_PROGRAMS,
+        });
+    }
+    if let Some(home) = qwen::home_dir() {
+        files.push(HookFile {
+            agent: "Qwen Code",
+            path: home.join("settings.json"),
+            agent_dir: home,
+            command: QWEN_HOOK,
+            name: None,
+            own_file: false,
+            programs: &[],
         });
     }
     files
@@ -1069,6 +1118,23 @@ mod tests {
         hooks::add_hook(&mut root, COPILOT_HOOK, None).unwrap();
         write_json(&file.path, &root).unwrap();
         assert!(file.agent_is_set_up());
+        // In a file that the agent shares, kaeru's hook does the same, and
+        // the agent's own settings don't.
+        let shared = HookFile {
+            agent: "Gemini CLI",
+            path: dir.path().join("settings.json"),
+            agent_dir: dir.path().to_path_buf(),
+            command: GEMINI_HOOK,
+            name: None,
+            own_file: false,
+            programs: &["kaeru-test-no-such-program"],
+        };
+        write_json(&shared.path, &json!({ "theme": "Default" })).unwrap();
+        assert!(!shared.agent_is_set_up());
+        let mut root = json!({ "theme": "Default" });
+        hooks::add_hook(&mut root, GEMINI_HOOK, None).unwrap();
+        write_json(&shared.path, &root).unwrap();
+        assert!(shared.agent_is_set_up());
     }
 
     #[test]

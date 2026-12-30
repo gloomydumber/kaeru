@@ -8,6 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 
 ## [Unreleased]
 
+### Added
+
+- Gemini CLI and Qwen Code sessions come back in their tabs, as Claude Code, Codex and Copilot
+  CLI sessions do. `kaeru install` adds kaeru's hook to the agent's `settings.json`, for Gemini
+  CLI when the `gemini` command is on your PATH. This is not yet tested with the agents
+  themselves.
+
 ## [0.1.20] - 2026-12-28
 
 ### Added

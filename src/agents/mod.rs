@@ -5,6 +5,8 @@
 pub mod claude;
 pub mod codex;
 pub mod copilot;
+pub mod gemini;
+pub mod qwen;
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -27,10 +29,13 @@ pub enum Agent {
     Claude,
     Codex,
     Copilot,
+    Gemini,
+    Qwen,
 }
 
 /// The JSON that an agent's `SessionStart` hook reads on standard input.
-/// Claude Code, Codex and Copilot CLI send the same fields.
+/// The agents send the same fields, under the names that Claude Code gives
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct HookInput {
     /// The session's id, a UUID.
@@ -67,14 +72,22 @@ impl Agent {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
             Agent::Copilot => "copilot",
+            Agent::Gemini => "gemini",
+            Agent::Qwen => "qwen",
         }
     }
 
     /// Returns the agent whose id is `id`, as notes store it.
     pub fn from_id(id: &str) -> Option<Agent> {
-        [Agent::Claude, Agent::Codex, Agent::Copilot]
-            .into_iter()
-            .find(|agent| agent.id() == id)
+        [
+            Agent::Claude,
+            Agent::Codex,
+            Agent::Copilot,
+            Agent::Gemini,
+            Agent::Qwen,
+        ]
+        .into_iter()
+        .find(|agent| agent.id() == id)
     }
 
     /// Returns the agent's name, as the picker shows it.
@@ -83,12 +96,17 @@ impl Agent {
             Agent::Claude => "Claude Code",
             Agent::Codex => "Codex",
             Agent::Copilot => "Copilot CLI",
+            Agent::Gemini => "Gemini CLI",
+            Agent::Qwen => "Qwen Code",
         }
     }
 
     /// Returns the file that holds a session's conversation, if there is
     /// one. A session that never got a message has none, and then it starts
-    /// fresh.
+    /// fresh. Qwen Code makes the file just before it writes the first
+    /// message, so an empty one doesn't count, and Gemini CLI writes it as
+    /// soon as a session starts, so its file counts only once the model
+    /// answered in it.
     pub fn conversation_file(self, note: &AgentNote) -> Option<PathBuf> {
         let recorded = note
             .transcript
@@ -103,6 +121,12 @@ impl Agent {
             }
             Agent::Copilot => recorded
                 .or_else(|| copilot::find_transcript(&copilot::home_dir()?, &note.conversation)),
+            Agent::Gemini => recorded
+                .filter(|path| gemini::is_resumable(path, &note.conversation))
+                .or_else(|| gemini::find_transcript(&gemini::home_dir()?, &note.conversation)),
+            Agent::Qwen => recorded
+                .filter(|path| qwen::is_resumable(path))
+                .or_else(|| qwen::find_transcript(&qwen::runtime_dir()?, &note.conversation)),
         }
     }
 
@@ -119,7 +143,7 @@ impl Agent {
             .and_then(|file| match self {
                 Agent::Claude => claude::last_effort(file),
                 Agent::Codex => codex::last_effort(file),
-                Agent::Copilot => None,
+                Agent::Copilot | Agent::Gemini | Agent::Qwen => None,
             });
         let exists = file.is_some();
         let effort = effort.as_deref();
@@ -127,6 +151,8 @@ impl Agent {
             Agent::Claude => claude::resume_command(&note.conversation, exists, effort),
             Agent::Codex => codex::resume_command(&note.conversation, exists, effort),
             Agent::Copilot => copilot::resume_command(&note.conversation, exists),
+            Agent::Gemini => gemini::resume_command(&note.conversation, exists),
+            Agent::Qwen => qwen::resume_command(&note.conversation, exists),
         }
     }
 
@@ -146,12 +172,16 @@ impl Agent {
         // Copilot CLI sends no transcript path. The hook runs with Copilot
         // CLI's environment, so its folder here is the session's own, even
         // when COPILOT_HOME is set only for that session.
-        let transcript_path = input.transcript_path.or_else(|| match self {
-            Agent::Copilot => copilot::home_dir()
-                .map(|home| copilot::transcript_path(&home, &input.session_id))
-                .map(|path| path.display().to_string()),
-            Agent::Claude | Agent::Codex => None,
-        });
+        // Qwen Code sends an empty path when it doesn't record conversations.
+        let transcript_path = input
+            .transcript_path
+            .filter(|path| !path.is_empty())
+            .or_else(|| match self {
+                Agent::Copilot => copilot::home_dir()
+                    .map(|home| copilot::transcript_path(&home, &input.session_id))
+                    .map(|path| path.display().to_string()),
+                Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Qwen => None,
+            });
         Ok(SessionStart {
             session_id: input.session_id,
             cwd: input.cwd,
@@ -167,6 +197,8 @@ impl Agent {
             Agent::Claude => claude::is_claude_process(&process.name, command_line),
             Agent::Codex => codex::is_codex_process(&process.name, command_line),
             Agent::Copilot => copilot::is_copilot_process(&process.name, command_line),
+            Agent::Gemini => gemini::is_gemini_process(&process.name, &process.arguments),
+            Agent::Qwen => qwen::is_qwen_process(&process.name, &process.arguments),
         }
     }
 
@@ -181,6 +213,8 @@ impl Agent {
             Agent::Copilot => {
                 copilot::is_interactive(process.command_line.as_deref().unwrap_or_default())
             }
+            Agent::Gemini => gemini::is_interactive(&process.arguments),
+            Agent::Qwen => qwen::is_interactive(&process.arguments),
         }
     }
 
@@ -189,9 +223,24 @@ impl Agent {
     fn registered_pid(self, session_id: &str) -> Option<u32> {
         match self {
             Agent::Claude => claude::registered_pid(&claude::config_dir()?, session_id),
-            Agent::Codex | Agent::Copilot => None,
+            Agent::Codex | Agent::Copilot | Agent::Gemini | Agent::Qwen => None,
         }
     }
+}
+
+/// Returns the script that a Node.js process runs, for an agent that is a
+/// Node.js program: the first argument that isn't an option of node's.
+fn node_script(arguments: &[String]) -> Option<&str> {
+    arguments
+        .iter()
+        .skip(1) // node itself
+        .map(String::as_str)
+        .find(|argument| !argument.starts_with('-'))
+}
+
+/// Returns the last part of a path, after its last slash or backslash.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Returns whether `text` is a UUID: groups of 8, 4, 4, 4 and 12 hex digits.
@@ -1131,6 +1180,36 @@ mod tests {
     }
 
     #[test]
+    fn a_gemini_session_is_resumed_once_the_model_answered_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session-1970-01-01T00-00-00000000.jsonl");
+        let first = format!(r#"{{"sessionId":"{ID}","projectHash":"x","kind":"main"}}"#);
+        std::fs::write(&file, format!("{first}\n")).unwrap();
+        let note = session_note(Agent::Gemini, &file);
+        assert_eq!(Agent::Gemini.resume_command(&note, true), ["gemini"]);
+        let answer = r#"{"id":"2","type":"gemini","content":"Hello."}"#;
+        std::fs::write(&file, format!("{first}\n{answer}\n")).unwrap();
+        assert_eq!(
+            Agent::Gemini.resume_command(&note, true),
+            ["gemini", "--resume", ID]
+        );
+    }
+
+    #[test]
+    fn a_qwen_session_is_resumed_once_its_file_has_something_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(format!("{ID}.jsonl"));
+        std::fs::write(&file, "").unwrap();
+        let note = session_note(Agent::Qwen, &file);
+        assert_eq!(Agent::Qwen.resume_command(&note, true), ["qwen"]);
+        std::fs::write(&file, "{}\n").unwrap();
+        assert_eq!(
+            Agent::Qwen.resume_command(&note, true),
+            ["qwen", "--resume", ID]
+        );
+    }
+
+    #[test]
     fn the_last_line_that_fits_is_found_from_the_end_of_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lines.jsonl");
@@ -1176,7 +1255,7 @@ mod tests {
                 "cwd":"/home/demo/code/mobile-app","hook_event_name":"SessionStart","source":"startup",
                 "model":"some-model","permission_mode":"default"}}"#
         );
-        for agent in [Agent::Claude, Agent::Codex] {
+        for agent in [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Qwen] {
             let start = agent.parse(&json).unwrap();
             assert_eq!(start.session_id, ID);
             assert_eq!(start.cwd, "/home/demo/code/mobile-app");
@@ -1204,6 +1283,13 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_transcript_path_is_no_path() {
+        // Qwen Code sends one when it doesn't record conversations.
+        let json = format!(r#"{{"session_id":"{ID}","transcript_path":"","cwd":"/"}}"#);
+        assert_eq!(Agent::Qwen.parse(&json).unwrap().transcript_path, None);
+    }
+
+    #[test]
     fn the_copilot_process_is_recognized_and_prompt_runs_are_not_tabs() {
         let table = FakeTable::new(&[
             (30, None, "copilot", Some(3_000)),
@@ -1216,6 +1302,85 @@ mod tests {
         assert!(Agent::Copilot.is_process(tab) && Agent::Copilot.is_interactive(tab));
         assert!(Agent::Copilot.is_process(prompt) && !Agent::Copilot.is_interactive(prompt));
         assert_eq!(Agent::from_id("copilot"), Some(Agent::Copilot));
+    }
+
+    #[test]
+    fn gemini_is_found_between_the_hook_s_shell_and_its_launcher() {
+        // Gemini CLI's launcher (30) starts a copy of itself (40), which runs
+        // the session and starts the hook in a PowerShell of its own (50).
+        let script = r"C:\npm\node_modules\@google\gemini-cli\bundle\gemini.js";
+        let table = FakeTable::new(&[
+            (60, Some(50), "kaeru.exe", Some(6_000)),
+            (50, Some(40), "pwsh.exe", Some(5_000)),
+            (40, Some(30), "node.exe", Some(4_000)),
+            (30, Some(20), "node.exe", Some(3_000)),
+            (20, Some(10), "pwsh.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+        ])
+        .with_command_line(50, "pwsh.exe -NoProfile -Command kaeru hook gemini")
+        .with_command_line(40, &format!("node.exe --max-old-space-size=8192 {script}"))
+        .with_command_line(30, &format!("node.exe {script}"));
+        let chain = lineage(&table, 60);
+        let index = chain
+            .iter()
+            .position(|p| Agent::Gemini.is_process(p))
+            .unwrap();
+        assert!(Agent::Gemini.is_interactive(&chain[index]));
+        let note = agent_note(
+            Agent::Gemini,
+            start(),
+            &chain[index..],
+            &tab_env(),
+            "win-1",
+            &[],
+            None,
+        );
+        let note = note.unwrap().unwrap();
+        assert_eq!(note.agent, "gemini");
+        assert_eq!(note.process.pid, 40);
+        assert_eq!(note.shell.map(|shell| shell.pid), Some(20));
+        assert_eq!(Agent::from_id("gemini"), Some(Agent::Gemini));
+    }
+
+    #[test]
+    fn qwen_on_windows_is_its_last_copy_which_runs_the_hook() {
+        // On Windows, npm's launcher runs cli-entry.js (30), which starts
+        // cli.js (40), which starts a copy of itself (50) to run the session.
+        // That copy starts the hook through cmd.exe (60).
+        let package = r"C:\npm\node_modules\@qwen-code\qwen-code";
+        let table = FakeTable::new(&[
+            (70, Some(60), "kaeru.exe", Some(7_000)),
+            (60, Some(50), "cmd.exe", Some(6_000)),
+            (50, Some(40), "node.exe", Some(5_000)),
+            (40, Some(30), "node.exe", Some(4_000)),
+            (30, Some(20), "node.exe", Some(3_000)),
+            (20, Some(10), "pwsh.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+        ])
+        .with_command_line(60, "cmd.exe /d /s /c kaeru hook qwen")
+        .with_command_line(50, &format!(r"node.exe --expose-gc {package}\cli.js"))
+        .with_command_line(40, &format!(r"node.exe --expose-gc {package}\cli.js"))
+        .with_command_line(30, &format!(r"node.exe {package}\cli-entry.js"));
+        let chain = lineage(&table, 70);
+        let index = chain
+            .iter()
+            .position(|p| Agent::Qwen.is_process(p))
+            .unwrap();
+        assert!(Agent::Qwen.is_interactive(&chain[index]));
+        let note = agent_note(
+            Agent::Qwen,
+            start(),
+            &chain[index..],
+            &tab_env(),
+            "win-1",
+            &[],
+            None,
+        );
+        let note = note.unwrap().unwrap();
+        assert_eq!(note.agent, "qwen");
+        assert_eq!(note.process.pid, 50);
+        assert_eq!(note.shell.map(|shell| shell.pid), Some(20));
+        assert_eq!(Agent::from_id("qwen"), Some(Agent::Qwen));
     }
 
     #[test]

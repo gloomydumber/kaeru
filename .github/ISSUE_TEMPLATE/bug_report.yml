@@ -80,6 +80,8 @@ body:
         - Claude Code
         - Codex
         - Copilot CLI
+        - Gemini CLI
+        - Qwen Code
         - Other
   - type: input
     id: versions
