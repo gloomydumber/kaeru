@@ -878,19 +878,20 @@ adopting open tabs, are choices rather than setup, so they are always asked on t
   `settings.json` in its folder (`QWEN_HOME`, or `~/.qwen`). kaeru adds a `SessionStart` hook that
   runs `kaeru hook claude`, `kaeru hook codex`, `kaeru hook copilot`, `kaeru hook gemini` or
   `kaeru hook qwen`, keeps the rest of the file and its key order, and keeps a copy of the file as
-  it was next to it. Copilot CLI reads every `.json` file in its `hooks` folder, so its file is
-  kaeru's own: kaeru keeps no copy of it, and `kaeru uninstall` deletes it. An agent whose folder
-  doesn't exist isn't set up on the computer, so it gets no hook, even when the folder of its hook
-  file doesn't exist yet. GitHub Copilot in an editor can make Copilot CLI's folder too, so Copilot
-  CLI also needs its `copilot` command on the PATH, or kaeru's file from an earlier install.
-  Antigravity keeps its files in Gemini CLI's folder, so Gemini CLI needs its `gemini` command on
-  the PATH too, or kaeru's hook from an earlier install. Gemini CLI and Qwen Code allow comments in
-  their `settings.json`, but kaeru reads only plain JSON, so it leaves a file with comments alone
-  and says so. Gemini CLI reads its settings when it starts, and writes the whole file back when you
-  change a setting in it, which drops a hook that was added while it ran. When Codex's `config.toml`
-  declares hooks itself, kaeru asks you to add the hook there instead, because Codex warns when one
-  folder has hooks in both files. Codex also writes which hooks you trust into `config.toml`, under
-  `[hooks.state]`, which declares no hooks.
+  it was next to it. It reads a file that starts with a byte order mark, as Windows PowerShell
+  writes them, and writes it back without one. Copilot CLI reads every `.json` file in its `hooks`
+  folder, so its file is kaeru's own: kaeru keeps no copy of it, and `kaeru uninstall` deletes it.
+  An agent whose folder doesn't exist isn't set up on the computer, so it gets no hook, even when
+  the folder of its hook file doesn't exist yet. GitHub Copilot in an editor can make Copilot CLI's
+  folder too, so Copilot CLI also needs its `copilot` command on the PATH, or kaeru's file from an
+  earlier install. Antigravity keeps its files in Gemini CLI's folder, so Gemini CLI needs its
+  `gemini` command on the PATH too, or kaeru's hook from an earlier install. Gemini CLI and Qwen
+  Code allow comments in their `settings.json`, but kaeru reads only plain JSON, so it leaves a file
+  with comments alone and says so. Gemini CLI reads its settings when it starts, and writes the
+  whole file back when you change a setting in it, which drops a hook that was added while it ran.
+  When Codex's `config.toml` declares hooks itself, kaeru asks you to add the hook there instead,
+  because Codex warns when one folder has hooks in both files. Codex also writes which hooks you
+  trust into `config.toml`, under `[hooks.state]`, which declares no hooks.
 - Codex's mode: when Codex is set up, kaeru asks whether the tabs it tracks should start Codex
   with `--no-daemon`, and keeps the answer as the `codex-no-daemon` option. The profile line
   then loads the `codex` function too, so taking the line out takes the function out.

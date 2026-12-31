@@ -15,6 +15,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   CLI when the `gemini` command is on your PATH. This is not yet tested with the agents
   themselves.
 
+### Fixed
+
+- `kaeru install`, `kaeru uninstall` and `kaeru doctor` read an agent's hook file that starts with a
+  byte order mark, as Windows PowerShell writes them. `kaeru install` used to leave such a file
+  alone.
+
 ## [0.1.20] - 2026-12-28
 
 ### Added

@@ -950,10 +950,13 @@ fn read_or_empty(path: &Path) -> Result<Vec<u8>> {
 /// exist yet.
 fn read_json(path: &Path) -> Result<Value> {
     let bytes = read_or_empty(path)?;
+    // Windows PowerShell writes UTF-8 with a byte order mark, which
+    // serde_json doesn't read.
+    let bytes = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(&bytes);
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(json!({}));
     }
-    serde_json::from_slice(&bytes).with_context(|| {
+    serde_json::from_slice(bytes).with_context(|| {
         format!(
             "can't read {} as JSON, so kaeru leaves it alone",
             path.display()
@@ -1277,6 +1280,16 @@ command = "kaeru hook codex"
         fs::write(&path, "{ not json").unwrap();
         assert!(read_json(&path).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn a_json_file_may_start_with_a_byte_order_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hooks.json");
+        fs::write(&path, "\u{feff}{ \"a\": 1 }").unwrap();
+        assert_eq!(read_json(&path).unwrap(), json!({ "a": 1 }));
+        fs::write(&path, "\u{feff}").unwrap();
+        assert_eq!(read_json(&path).unwrap(), json!({}));
     }
 
     #[test]
