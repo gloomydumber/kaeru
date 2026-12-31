@@ -483,8 +483,11 @@ fn tab_to_open(tab: &Tab, keep_effort: bool) -> TabToOpen {
 /// which Codex does at the session's first message, and a tab that closes
 /// before then would lose it. It is empty when `run` doesn't resume the
 /// session, because its conversation is gone and the agent starts anew.
+/// `run` names the session by its id, or by a file whose name holds the id,
+/// as pi's command can.
 fn record_command(agent: Agent, note: &AgentNote, run: &[String]) -> Vec<String> {
-    if !run.contains(&note.conversation) {
+    let id = note.conversation.as_str();
+    if id.is_empty() || !run.iter().any(|word| word.contains(id)) {
         return Vec::new();
     }
     ["kaeru", "shell", "resume", agent.id(), &note.conversation]
@@ -1251,6 +1254,39 @@ mod tests {
             [vec![0, 1], vec![2], vec![3], vec![4], vec![5, 6]]
         );
         assert!(batches(&[] as &[char], joins).is_empty());
+    }
+
+    #[test]
+    fn a_reopened_tab_records_the_session_that_its_command_resumes() {
+        const ID: &str = "00000000-0000-4000-8000-000000000001";
+        let note = AgentNote {
+            process: crate::engine::note::ProcessRef {
+                pid: 30,
+                started_ms: 3_000,
+            },
+            agent: "pi".into(),
+            conversation: ID.into(),
+            cwd: "/home/demo/code/api-server".into(),
+            shell: None,
+            shell_name: None,
+            shell_exe: None,
+            terminal: None,
+            transcript: None,
+            session: "1".into(),
+            offered: false,
+            closed_ms: None,
+            resumed_ms: None,
+        };
+        let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        let record = ["kaeru", "shell", "resume", "pi", ID];
+        let by_id = words(&format!("pi --session {ID}"));
+        assert_eq!(record_command(Agent::Pi, &note, &by_id), record);
+        // pi resumes a session of another folder from its file.
+        let file = format!("/home/demo/sessions/time_{ID}.jsonl");
+        let by_file = words(&format!("pi --session {file}"));
+        assert_eq!(record_command(Agent::Pi, &note, &by_file), record);
+        // A session whose conversation is gone starts anew.
+        assert!(record_command(Agent::Pi, &note, &words("pi")).is_empty());
     }
 
     #[test]

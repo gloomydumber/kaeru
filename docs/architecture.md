@@ -99,10 +99,12 @@ each (`powershell-codex.ps1`, `bash-codex.sh`, which runs in bash and zsh, and
 
 ### `src/agents/`
 
-One module per agent, such as `claude.rs` for Claude Code: what its hook sends, how to recognize
-its process, and how to resume a conversation. `codex.rs` also decides which window shows a
-session that Codex's shared server runs. `mod.rs` writes the agent notes, from a hook, or for a
-session that kaeru resumes, before the agent starts (`record_resumed`).
+One module per agent, such as `claude.rs` for Claude Code: what its hook sends, how to recognize its
+process, and how to resume a conversation. `codex.rs` also decides which window shows a session that
+Codex's shared server runs. `mod.rs` writes the agent notes, from a hook, or for a session that
+kaeru resumes, before the agent starts (`record_resumed`). `pi-extension.ts` and
+`oh-my-pi-extension.ts` are the extensions that `kaeru install` writes for pi and Oh My Pi, which
+`pi.rs` and `oh_my_pi.rs` hold.
 
 ### `src/tui/`
 
@@ -247,12 +249,34 @@ id: a subagent's note would take the place of its conversation's. The app and th
 `agy` above the hook, and `agy server`, which can run conversations for other programs, runs the
 hook outside any tab, so the hook ignores their sessions (verify).
 
+pi and Oh My Pi, a fork of pi, run no hook commands, but they load each TypeScript file in their
+`extensions` folder, so `kaeru install` writes an extension of kaeru's own there, `kaeru.ts`, from
+`src/agents/pi-extension.ts` or `src/agents/oh-my-pi-extension.ts`. It starts `kaeru hook pi` or
+`kaeru hook oh-my-pi` itself, without a shell or a window, and sends it the fields of Claude Code's
+hook. It reports only sessions of the agent's terminal interface (`ctx.mode` is `tui`, and pi before
+0.78.1 has only `ctx.hasUI`) that the agent saves to a file. pi sends `session_start` when it
+starts, and again when you switch sessions with `/new`, `/resume` or `/fork`. Oh My Pi sends
+`session_start` only when it starts, `session_switch` or `session_branch` when you switch sessions,
+and nothing when `/move` moves a session to another folder, so its extension also checks after each
+answer (`agent_end`), and reports only what changed. Oh My Pi's subagents run in its process, each
+with its own copy of the extension, which skips them (`ctx.agent.kind` is `sub`). An error that
+nothing handles, such as when kaeru isn't on the PATH, would end the agent's session, so the
+extension catches every error.
+
+pi is a Node.js program that names its process `pi`, so on macOS and Linux its command line is only
+`pi`, and on Linux its name too (verify). On Windows, its process is `node`, running the `cli.js` of
+its package, `@earendil-works/pi-coding-agent`, or `@mariozechner/pi-coding-agent` before, whether
+npm or pi's own installer put it there. Oh My Pi is `omp`, a program built with Bun, or Bun running
+Oh My Pi's script. On Windows, `omp` runs the session in a copy of itself, which it can restart, and
+the copy runs the extension, so the hook finds that copy first.
+
 The hook walks up the process tree to find the agent's process, and above it the tab: the shell that
 the terminal started, which the agent runs in, possibly through other shells. It writes an agent
 note, which replaces any earlier note of the same conversation. Runs that aren't interactive
-sessions, such as `claude -p`, `codex exec`, `copilot -p`, `gemini -p`, `qwen -p` or `agy -p`, are
-ignored, and so are sessions outside a tab of a known terminal. A Codex session that Codex's shared
-server runs is found another way, which [Codex's shared server](#codexs-shared-server) describes.
+sessions, such as `claude -p`, `codex exec`, `copilot -p`, `gemini -p`, `qwen -p`, `agy -p`, `pi -p`
+or `omp -p`, are ignored, and so are sessions outside a tab of a known terminal. A Codex session
+that Codex's shared server runs is found another way, which
+[Codex's shared server](#codexs-shared-server) describes.
 
 When the lineage doesn't reach a terminal, as for an agent in mintty, whose lineage ends at the
 window's bash, the tab is the one of the nearest process above the agent that has a shell note
@@ -299,6 +323,18 @@ Antigravity CLI keeps each conversation in `conversations/` in `~/.gemini/antigr
 `<id>.db` or `<id>.pb`, and writes a transcript as the conversation goes on, which the hook names,
 so kaeru resumes a conversation with `agy --conversation <id>` when one of these files exists.
 Asked for a conversation that it doesn't have, it says so and starts a new one (verify).
+pi keeps a session in `<when it started>_<id>.jsonl`, in a folder named after the session's folder,
+in `sessions` in pi's folder (`PI_CODING_AGENT_DIR`, or `~/.pi/agent`) or in
+`PI_CODING_AGENT_SESSION_DIR`. Oh My Pi keeps its sessions the same way, in `~/.omp/agent/sessions`,
+or on macOS and Linux in `omp/sessions` in `XDG_DATA_HOME` once Oh My Pi moved its data there. pi
+writes a session's file at its first message, and Oh My Pi even before, so kaeru resumes a session
+of either only when its file has a message (`pi::has_message`). Given a session's id, pi asks
+whether to copy a session of another folder into the one it runs in, and stops when it finds none in
+the folder of sessions that it uses, so kaeru resumes a pi session as pi itself does:
+`pi --session <id>` when its file is where pi keeps the sessions of the session's folder, and
+otherwise `pi --session <file>`, which pi opens from any folder. Oh My Pi finds a session by its id
+from any folder: `omp --resume <id>`. Both bring a session back with the model and thinking level it
+used last, so they need no `keep-effort`.
 If the agent ended but the tab stayed open, the tab comes back as a plain shell. kaeru knows the
 agent ended when the tab's prompt
 showed again after the agent started, or after kaeru resumed the session, for a note that kaeru
@@ -313,19 +349,20 @@ not the shell, leads the tab's session and gets the hangup. On Linux, the termin
 shell directly, the shell gets the hangup itself and ends at once, and bash ran no prompt after
 a hangup in kitty, WezTerm, GNOME Terminal or Ghostty, so the bash snippet has no such check.
 
-The agent's hook notes a session only once the agent runs it, and Codex runs its hook only at
-the session's first message. So a tab that kaeru reopens to resume a session notes the session
-itself first: after it goes to the folder, and before it waits its delay, if it has one, and
-starts the agent, it runs `kaeru shell resume <agent> <id>`. That writes the session's note for
-the tab's shell (`agents::record_resumed`). Its process is the shell, so the shell decides it, as
-it decides the tab's own note, and it records when kaeru resumed the session, which counts as
-the session's start. The agent's hook replaces it, as it replaces any earlier note of the same
-conversation. So when the terminal closes again before the session's first message, the tab
-still comes back with its session. A note from the hook counts as newer than one that kaeru
-wrote in the same tab, because the hook runs only once the agent runs, while start times, in
-whole seconds, can say otherwise (`tabs::group`). When the agent starts fresh, because there is
-nothing to resume, the tab notes nothing. When `kaeru shell resume` fails, the tab still
-resumes the session.
+The agent's hook notes a session only once the agent runs it, and Codex runs its hook only at the
+session's first message. So a tab that kaeru reopens to resume a session notes the session itself
+first: after it goes to the folder, and before it waits its delay, if it has one, and starts the
+agent, it runs `kaeru shell resume <agent> <id>`. That writes the session's note for the tab's shell
+(`agents::record_resumed`). Its process is the shell, so the shell decides it, as it decides the
+tab's own note, and it records when kaeru resumed the session, which counts as the session's start.
+The agent's hook replaces it, as it replaces any earlier note of the same conversation. So when the
+terminal closes again before the session's first message, the tab still comes back with its session.
+A note from the hook counts as newer than one that kaeru wrote in the same tab, because the hook
+runs only once the agent runs, while start times, in whole seconds, can say otherwise
+(`tabs::group`). The tab notes the session only when the resume command names it, by its id, or by a
+file whose name holds the id, as pi's command can. When the agent starts fresh, because there is
+nothing to resume, the tab notes nothing. When `kaeru shell resume` fails, the tab still resumes the
+session.
 
 ### Codex's shared server
 
@@ -910,23 +947,34 @@ adopting open tabs, are choices rather than setup, so they are always asked on t
   asks you to add the hook there instead, because Codex warns when one folder has hooks in both
   files. Codex also writes which hooks you trust into `config.toml`, under `[hooks.state]`, which
   declares no hooks.
+- kaeru's extensions for pi and Oh My Pi: `kaeru.ts` in the `extensions` folder of pi's folder
+  (`PI_CODING_AGENT_DIR`, with a `~` at its start read as the home folder, or `~/.pi/agent`) and of
+  Oh My Pi's, `~/.omp/agent`. Oh My Pi also uses the folder that `PI_CODING_AGENT_DIR` names, when
+  it is set, and the folder of an Oh My Pi profile, but kaeru keeps that variable for pi and sets up
+  neither, so that the two extensions never share one file. The file is kaeru's own: kaeru keeps no
+  copy of it, and `kaeru uninstall` deletes it. A file there that doesn't name kaeru's hook command
+  isn't kaeru's, and kaeru leaves it alone. When the file isn't the extension of this version of
+  kaeru, `kaeru doctor` says it is older, and `kaeru install` writes it again. pi loads only some of
+  the files in its `extensions` folder when the folder has an `index.ts`, an `index.js`, or a
+  `package.json` that lists extensions under `pi`, so then `kaeru install` and `kaeru doctor` say to
+  list kaeru's file in the `extensions` setting of pi's `settings.json`, which pi loads too.
 - Codex's mode: when Codex is set up, kaeru asks whether the tabs it tracks should start Codex
   with `--no-daemon`, and keeps the answer as the `codex-no-daemon` option. The profile line
   then loads the `codex` function too, so taking the line out takes the function out.
 
-`kaeru doctor` checks all of this: kaeru on the PATH, the profile lines, whether the tab it runs
-in is tracked, the hooks, how kaeru finds the tabs of Codex sessions, and the last problems in
-the log. To find its own tab in Git Bash, it skips the forked copies of bash between itself and
-the shell, which have the same command line as the shell (`procs::without_forks`). It also warns when Windows Terminal
-reopens its own tabs, because those tabs would come back twice. It exits with 1 when something
-needs fixing. It prints the same checklist as `kaeru install`: each line starts with a label,
-`ok` in green, `problem` in red, and `note` in yellow for what needs no fixing, then the part's
-name in bold in a column, and then what it found, wrapped under its start when it is longer than the
-terminal is wide. As in the picker, the labels have no color when `NO_COLOR` is set or the
-output isn't a terminal. The last line, in the color of the outcome, says whether there are
-problems, and how many. The note that Codex runs its hook only once you trust it shows until
-Codex's `config.toml` records that you did, under `[hooks.state]`, by the hook's file and place
-(verify: Codex doesn't document that format).
+`kaeru doctor` checks all of this: kaeru on the PATH, the profile lines, whether the tab it runs in
+is tracked, the hooks and extensions, how kaeru finds the tabs of Codex sessions, and the last
+problems in the log. To find its own tab in Git Bash, it skips the forked copies of bash between
+itself and the shell, which have the same command line as the shell (`procs::without_forks`). It
+also warns when Windows Terminal reopens its own tabs, because those tabs would come back twice. It
+exits with 1 when something needs fixing. It prints the same checklist as `kaeru install`: each line
+starts with a label, `ok` in green, `problem` in red, and `note` in yellow for what needs no fixing,
+then the part's name in bold in a column, and then what it found, wrapped under its start when it is
+longer than the terminal is wide. As in the picker, the labels have no color when `NO_COLOR` is set
+or the output isn't a terminal. The last line, in the color of the outcome, says whether there are
+problems, and how many. The note that Codex runs its hook only once you trust it shows until Codex's
+`config.toml` records that you did, under `[hooks.state]`, by the hook's file and place (verify:
+Codex doesn't document that format).
 
 ## Adopting open tabs
 

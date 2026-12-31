@@ -7,8 +7,9 @@ use std::process::ExitCode;
 use anyhow::Result;
 
 use super::{
-    CODEX_HOOK, Checklist, Outcome, bash_profile_problem, codex_config_with_hooks, hook_files,
-    hooks, loads_kaeru, on_path, profile, read_json, read_or_empty,
+    CODEX_HOOK, Checklist, HookState, Outcome, PI_HOOK, bash_profile_problem,
+    codex_config_with_hooks, hook_files, hooks, loads_kaeru, on_path, pi_extension_problem,
+    profile, read_json, read_or_empty,
 };
 use crate::agents::codex;
 use crate::engine::note::{Note, ShellNote};
@@ -247,7 +248,7 @@ fn check_this_tab(report: &mut Checklist, store: &Store) {
     }
 }
 
-/// Checks the agents' hooks.
+/// Checks the agents' hooks, and kaeru's extensions.
 fn check_hooks(report: &mut Checklist, files: &[super::HookFile]) {
     for file in files {
         if !file.agent_is_set_up() {
@@ -257,18 +258,30 @@ fn check_hooks(report: &mut Checklist, files: &[super::HookFile]) {
         let inline = (file.command == CODEX_HOOK)
             .then(codex_config_with_hooks)
             .flatten();
-        let has_hook = match &inline {
-            Some(config) => fs::read_to_string(config).is_ok_and(|text| text.contains(CODEX_HOOK)),
-            None => match read_json(&file.path) {
-                Ok(root) => file.has_hook(&root),
+        let state = match &inline {
+            Some(config) => {
+                if fs::read_to_string(config).is_ok_and(|text| text.contains(CODEX_HOOK)) {
+                    HookState::Current
+                } else {
+                    HookState::Missing
+                }
+            }
+            None => match file.state() {
+                Ok(state) => state,
                 Err(error) => {
                     report.line(Outcome::Problem, file.agent, &format!("{error:#}"));
                     continue;
                 }
             },
         };
-        if has_hook {
-            report.line(Outcome::Ok, file.agent, "runs kaeru's hook");
+        let kind = file.kind();
+        if state == HookState::Current {
+            report.line(Outcome::Ok, file.agent, &format!("runs kaeru's {kind}"));
+            if file.command == PI_HOOK
+                && let Some(problem) = pi_extension_problem(&file.path)
+            {
+                report.line(Outcome::Problem, file.agent, &problem);
+            }
             if file.command == CODEX_HOOK {
                 if inline.is_some() || !codex_trusts_the_hook(&file.path) {
                     report.line(
@@ -280,11 +293,17 @@ fn check_hooks(report: &mut Checklist, files: &[super::HookFile]) {
                 }
                 check_codex_mode(report);
             }
+        } else if state == HookState::Older {
+            report.line(
+                Outcome::Problem,
+                file.agent,
+                "runs an older version of kaeru's extension. Run kaeru install.",
+            );
         } else {
             report.line(
                 Outcome::Problem,
                 file.agent,
-                "doesn't run kaeru's hook. Run kaeru install.",
+                &format!("doesn't run kaeru's {kind}. Run kaeru install."),
             );
         }
     }

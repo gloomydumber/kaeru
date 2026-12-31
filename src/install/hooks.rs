@@ -7,7 +7,9 @@
 //! Codex shows a hook's `statusMessage` as its name when it asks you to trust
 //! the hook, so kaeru's Codex hook has one. Antigravity's `hooks.json` has
 //! another, [`Shape::Named`], with sets of hooks under names of their own:
-//! `{"<name>": {"SessionStart": [{"type": "command", ...}]}}`.
+//! `{"<name>": {"SessionStart": [{"type": "command", ...}]}}`. pi and Oh My
+//! Pi run no hook commands, so kaeru gives them an extension of its own
+//! instead, [`Shape::Extension`].
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -21,6 +23,10 @@ pub enum Shape {
     /// In sets of hooks, each under a name of its own, as Antigravity's
     /// `hooks.json` holds them. kaeru's hook goes in the set with this name.
     Named(&'static str),
+    /// Not as JSON: the file is an extension of kaeru's own, with this
+    /// source, which the agent loads from its `extensions` folder, as pi
+    /// and Oh My Pi do.
+    Extension(&'static str),
 }
 
 /// Returns whether the file's JSON runs `command` from a `SessionStart` hook.

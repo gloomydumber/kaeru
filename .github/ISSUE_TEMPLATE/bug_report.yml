@@ -83,6 +83,8 @@ body:
         - Gemini CLI
         - Qwen Code
         - Antigravity CLI
+        - pi
+        - Oh My Pi
         - Other
   - type: input
     id: versions

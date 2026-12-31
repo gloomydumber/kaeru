@@ -1,7 +1,8 @@
 //! `kaeru install`, `kaeru uninstall` and `kaeru doctor`: the line in the
-//! shell profiles and the agents' hooks. These files aren't kaeru's, so
-//! kaeru asks before it changes each one, and `kaeru uninstall` takes out
-//! exactly what `kaeru install` put in.
+//! shell profiles, and the agents' hooks, or kaeru's extensions for the
+//! agents that run extensions instead. These files aren't kaeru's, or are in
+//! folders that aren't, so kaeru asks before it changes each one, and
+//! `kaeru uninstall` takes out exactly what `kaeru install` put in.
 
 pub mod adopt;
 mod doctor;
@@ -23,7 +24,7 @@ use ratatui::crossterm::{queue, terminal};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
-use crate::agents::{antigravity, claude, codex, copilot, gemini, qwen};
+use crate::agents::{antigravity, claude, codex, copilot, gemini, oh_my_pi, pi, qwen};
 use crate::store::Store;
 use hooks::Shape;
 use profile::Profile;
@@ -46,6 +47,12 @@ const QWEN_HOOK: &str = "kaeru hook qwen";
 /// The command that Antigravity CLI's hook runs.
 const ANTIGRAVITY_HOOK: &str = "kaeru hook antigravity";
 
+/// The command that kaeru's extension for pi runs.
+const PI_HOOK: &str = "kaeru hook pi";
+
+/// The command that kaeru's extension for Oh My Pi runs.
+const OH_MY_PI_HOOK: &str = "kaeru hook oh-my-pi";
+
 /// The name of kaeru's set of hooks in Antigravity's `hooks.json`, which
 /// keeps each set of hooks under a name.
 const ANTIGRAVITY_HOOK_NAME: &str = "kaeru";
@@ -54,7 +61,8 @@ const ANTIGRAVITY_HOOK_NAME: &str = "kaeru";
 /// hook.
 const CODEX_HOOK_NAME: &str = "kaeru: remember this session's tab";
 
-/// An agent's hook file.
+/// An agent's hook file, or the file of kaeru's extension for an agent
+/// that runs extensions instead of hooks.
 struct HookFile {
     /// The agent, as kaeru names it to you.
     agent: &'static str,
@@ -62,12 +70,13 @@ struct HookFile {
     agent_dir: PathBuf,
     /// The file.
     path: PathBuf,
-    /// The command that kaeru's hook runs.
+    /// The command that kaeru's hook runs. kaeru's extension names it too.
     command: &'static str,
     /// The name of kaeru's hook, for an agent that shows hooks by name.
     name: Option<&'static str>,
-    /// Whether the file is kaeru's own, as Copilot CLI's `hooks/kaeru.json` is.
-    /// kaeru then keeps no copy of it, and takes it out when it holds no hook.
+    /// Whether the file is kaeru's own, as Copilot CLI's `hooks/kaeru.json`
+    /// and kaeru's extensions are. kaeru then keeps no copy of it, and takes
+    /// it out when it holds no hook.
     own_file: bool,
     /// The names of the agent's program on the PATH, for an agent whose
     /// folder other programs make too, or else none.
@@ -99,15 +108,63 @@ impl HookFile {
         if self.own_file {
             self.path.is_file()
         } else {
-            read_json(&self.path).is_ok_and(|root| self.has_hook(&root))
+            matches!(self.state(), Ok(HookState::Current))
         }
     }
 
-    /// Returns whether the file's JSON has kaeru's hook.
+    /// Returns what kaeru adds to the agent, as kaeru names it to you: its
+    /// hook, or its extension.
+    fn kind(&self) -> &'static str {
+        match self.shape {
+            Shape::Groups | Shape::Named(_) => "hook",
+            Shape::Extension(_) => "extension",
+        }
+    }
+
+    /// Returns whether the file runs kaeru's hook.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file can't be read, when a hook file isn't JSON, or
+    /// when the file of kaeru's extension holds something else. kaeru leaves
+    /// such a file alone.
+    fn state(&self) -> Result<HookState> {
+        let Shape::Extension(source) = self.shape else {
+            let root = read_json(&self.path)?;
+            return Ok(if self.has_hook(&root) {
+                HookState::Current
+            } else {
+                HookState::Missing
+            });
+        };
+        let text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(HookState::Missing);
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("can't read {}", self.path.display()));
+            }
+        };
+        if text == source {
+            Ok(HookState::Current)
+        } else if text.contains(self.command) {
+            Ok(HookState::Older)
+        } else {
+            bail!(
+                "{} isn't kaeru's extension, so kaeru leaves it alone",
+                self.path.display()
+            )
+        }
+    }
+
+    /// Returns whether the file's JSON has kaeru's hook. kaeru's extension
+    /// isn't JSON, so for it, the answer is no.
     fn has_hook(&self, root: &Value) -> bool {
         match self.shape {
             Shape::Groups => hooks::has_hook(root, self.command),
             Shape::Named(_) => hooks::has_named_hook(root, self.command),
+            Shape::Extension(_) => false,
         }
     }
 
@@ -116,22 +173,80 @@ impl HookFile {
     ///
     /// # Errors
     ///
-    /// Fails when the JSON has another shape, which kaeru leaves alone.
+    /// Fails when the JSON has another shape, which kaeru leaves alone, and
+    /// for kaeru's extension, which isn't JSON.
     fn add_hook(&self, root: &mut Value) -> Result<bool> {
         match self.shape {
             Shape::Groups => hooks::add_hook(root, self.command, self.name),
             Shape::Named(name) => hooks::add_named_hook(root, self.command, name),
+            Shape::Extension(_) => bail!("kaeru's extension isn't JSON"),
         }
     }
 
     /// Takes kaeru's hook out of the file's JSON. Returns whether it changed
-    /// anything.
+    /// anything, which it never does for kaeru's extension.
     fn remove_hook(&self, root: &mut Value) -> bool {
         match self.shape {
             Shape::Groups => hooks::remove_hook(root, self.command),
             Shape::Named(_) => hooks::remove_named_hook(root, self.command),
+            Shape::Extension(_) => false,
         }
     }
+
+    /// Adds kaeru's hook to the file, or writes kaeru's extension. kaeru
+    /// keeps a copy of a file that isn't its own, as it was, next to it, and
+    /// says where.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file can't be read or written, or when its JSON has
+    /// another shape, which kaeru leaves alone.
+    fn add(&self) -> Result<()> {
+        if let Shape::Extension(source) = self.shape {
+            return write_file(&self.path, source.as_bytes());
+        }
+        let mut root = read_json(&self.path)?;
+        self.add_hook(&mut root)
+            .with_context(|| format!("can't add the hook to {}", self.path.display()))?;
+        if self.path.exists() && !self.own_file {
+            fs::copy(&self.path, backup_of(&self.path))?;
+            println!(
+                "  The file as it was is kept as {}.",
+                crate::tui::home_as_tilde(&backup_of(&self.path).display().to_string())
+            );
+        }
+        write_json(&self.path, &root)
+    }
+
+    /// Takes kaeru's hook out of the file, or deletes kaeru's extension, and
+    /// deletes the copy that `kaeru install` kept of the file.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file can't be read, written or deleted.
+    fn remove(&self) -> Result<()> {
+        if let Shape::Extension(_) = self.shape {
+            return fs::remove_file(&self.path)
+                .with_context(|| format!("can't remove {}", self.path.display()));
+        }
+        let mut root = read_json(&self.path)?;
+        self.remove_hook(&mut root);
+        put_back(self, &root)?;
+        let _ = fs::remove_file(backup_of(&self.path));
+        Ok(())
+    }
+}
+
+/// Whether an agent's file runs kaeru's hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HookState {
+    /// It does.
+    Current,
+    /// It is kaeru's extension as an earlier version of kaeru wrote it,
+    /// which `kaeru install` brings up to date.
+    Older,
+    /// It doesn't, or the file doesn't exist yet.
+    Missing,
 }
 
 /// The names that Copilot CLI's program has on the PATH: the program itself,
@@ -153,8 +268,9 @@ const GEMINI_PROGRAMS: &[&str] = if cfg!(windows) {
 /// Returns the agents' hook files: Claude Code's `settings.json`, Codex's
 /// `hooks.json`, a `hooks/kaeru.json` of its own for Copilot CLI, which reads
 /// every `.json` file in that folder, the `settings.json` of Gemini CLI and
-/// of Qwen Code, and the `config/hooks.json` that Antigravity CLI shares with
-/// Antigravity's app and editor.
+/// of Qwen Code, the `config/hooks.json` that Antigravity CLI shares with
+/// Antigravity's app and editor, and the extension of kaeru's own that pi
+/// and Oh My Pi load from their `extensions` folders, `kaeru.ts`.
 fn hook_files() -> Vec<HookFile> {
     let mut files = Vec::new();
     if let Some(dir) = claude::config_dir() {
@@ -229,6 +345,30 @@ fn hook_files() -> Vec<HookFile> {
             own_file: false,
             programs: &[],
             shape: Shape::Named(ANTIGRAVITY_HOOK_NAME),
+        });
+    }
+    if let Some(dir) = pi::agent_dir() {
+        files.push(HookFile {
+            agent: "pi",
+            path: dir.join("extensions").join("kaeru.ts"),
+            agent_dir: dir,
+            command: PI_HOOK,
+            name: None,
+            own_file: true,
+            programs: &[],
+            shape: Shape::Extension(pi::EXTENSION),
+        });
+    }
+    if let Some(dir) = oh_my_pi::agent_dir() {
+        files.push(HookFile {
+            agent: "Oh My Pi",
+            path: dir.join("extensions").join("kaeru.ts"),
+            agent_dir: dir,
+            command: OH_MY_PI_HOOK,
+            name: None,
+            own_file: true,
+            programs: &[],
+            shape: Shape::Extension(oh_my_pi::EXTENSION),
         });
     }
     files
@@ -456,16 +596,29 @@ const PROFILE_CHANGE: &str = "kaeru adds 2 lines to the end of";
 /// a phrase that the profile's path ends.
 const PROFILE_REMOVAL: &str = "kaeru takes its lines out of";
 
-/// Returns what `kaeru uninstall` does to an agent's file that has the hook
-/// that runs `command`, as a phrase that the file's path ends.
-fn hook_removal(command: &str) -> String {
-    format!("kaeru takes out its SessionStart hook that runs {command:?} from")
+/// Returns what `kaeru uninstall` does to an agent's file that runs
+/// kaeru's hook, as a phrase that the file's path ends.
+fn hook_removal(file: &HookFile) -> String {
+    let command = file.command;
+    match file.shape {
+        Shape::Groups | Shape::Named(_) => {
+            format!("kaeru takes out its SessionStart hook that runs {command:?} from")
+        }
+        Shape::Extension(_) => "kaeru deletes its extension".into(),
+    }
 }
 
-/// Returns what `kaeru install` does to an agent's file that lacks the hook
-/// that runs `command`, as a phrase that the file's path ends.
-fn hook_change(command: &str) -> String {
-    format!("kaeru adds a SessionStart hook that runs {command:?} to")
+/// Returns what `kaeru install` does to an agent's file that doesn't run
+/// kaeru's hook, or runs it from an older version of kaeru's extension, as
+/// a phrase that the file's path ends.
+fn hook_change(file: &HookFile) -> String {
+    let command = file.command;
+    match file.shape {
+        Shape::Groups | Shape::Named(_) => {
+            format!("kaeru adds a SessionStart hook that runs {command:?} to")
+        }
+        Shape::Extension(_) => format!("kaeru writes its extension, which runs {command:?}, to"),
+    }
 }
 
 /// How `kaeru install` and `kaeru uninstall` decide about the changes they
@@ -493,10 +646,11 @@ struct Change {
 }
 
 /// Returns the changes that `kaeru install` would make: kaeru's lines in
-/// each shell profile that lacks them, and its hook in each agent's file
-/// that lacks it. A file that can't be read isn't listed, and installing it
-/// fails with the reason later. Codex's hook isn't listed when Codex's
-/// `config.toml` declares hooks, since then you add it yourself.
+/// each shell profile that lacks them, its hook in each agent's file that
+/// lacks it, and its extension where it is missing or older. A file that
+/// can't be read isn't listed, and installing it fails with the reason
+/// later. Codex's hook isn't listed when Codex's `config.toml` declares
+/// hooks, since then you add it yourself.
 fn planned_changes(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
     let mut changes = Vec::new();
     for profile in profiles {
@@ -518,10 +672,10 @@ fn planned_changes(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
         {
             continue;
         }
-        if read_json(&file.path).is_ok_and(|root| !file.has_hook(&root)) {
+        if matches!(file.state(), Ok(HookState::Missing | HookState::Older)) {
             changes.push(Change {
                 name: file.agent,
-                what: hook_change(file.command),
+                what: hook_change(file),
                 path: file.path.clone(),
             });
         }
@@ -530,9 +684,9 @@ fn planned_changes(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
 }
 
 /// Returns the changes that `kaeru uninstall` would make: taking kaeru's
-/// lines out of each shell profile that has them, and its hook out of each
-/// agent's file that has it. A file that can't be read isn't listed, and
-/// uninstalling fails with the reason later.
+/// lines out of each shell profile that has them, its hook out of each
+/// agent's file that has it, and deleting its extensions. A file that can't
+/// be read isn't listed, and uninstalling fails with the reason later.
 fn planned_removals(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
     let mut changes = Vec::new();
     for profile in profiles {
@@ -549,10 +703,10 @@ fn planned_removals(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
         }
     }
     for file in files {
-        if read_json(&file.path).is_ok_and(|root| file.has_hook(&root)) {
+        if matches!(file.state(), Ok(HookState::Current | HookState::Older)) {
             changes.push(Change {
                 name: file.agent,
-                what: hook_removal(file.command),
+                what: hook_removal(file),
                 path: file.path.clone(),
             });
         }
@@ -677,6 +831,11 @@ pub fn install() -> Result<()> {
                 &format!("trust the hook {CODEX_HOOK_NAME:?} when Codex asks about it"),
             );
         }
+        if file.command == PI_HOOK
+            && let Some(problem) = pi_extension_problem(&file.path)
+        {
+            list.line(Outcome::Problem, file.agent, &problem);
+        }
     }
     if files
         .iter()
@@ -765,19 +924,22 @@ pub fn uninstall() -> Result<()> {
         }
     }
     for file in &files {
-        let mut root = read_json(&file.path)?;
-        if !file.has_hook(&root) {
+        if file.state()? == HookState::Missing {
             continue;
         }
-        let change = hook_removal(file.command);
+        let kind = file.kind();
+        let change = hook_removal(file);
         if decide(approval, file.agent, &change, &file.path, "  Remove it?")? {
-            file.remove_hook(&mut root);
-            put_back(file, &root)?;
-            let _ = fs::remove_file(backup_of(&file.path));
-            list.part(Outcome::Removed, file.agent, "no longer runs kaeru's hook");
+            file.remove()?;
+            let no_longer = format!("no longer runs kaeru's {kind}");
+            list.part(Outcome::Removed, file.agent, &no_longer);
             removed += 1;
         } else {
-            list.part(Outcome::Skipped, file.agent, "still runs kaeru's hook");
+            list.part(
+                Outcome::Skipped,
+                file.agent,
+                &format!("still runs kaeru's {kind}"),
+            );
         }
     }
     if let Some(config) = codex_config_with_hooks()
@@ -877,37 +1039,45 @@ fn bash_profile_problem(profile: &Profile) -> Option<String> {
     })
 }
 
-/// Adds kaeru's hook to an agent's hook file, after asking, prints its line,
-/// and returns whether it added the hook. It keeps a copy of the file as it
-/// was, next to it.
+/// Adds kaeru's hook to an agent's hook file, or writes kaeru's extension,
+/// after asking, prints its line, and returns whether it added either. It
+/// keeps a copy of a file that isn't kaeru's own as it was, next to it.
 fn install_hook(list: &mut Checklist, file: &HookFile, approval: Approval) -> Result<bool> {
-    let mut root = read_json(&file.path)?;
-    let runs = "runs kaeru's hook";
-    if file.has_hook(&root) {
-        list.part(Outcome::Ok, file.agent, runs);
+    let state = file.state()?;
+    let kind = file.kind();
+    let runs = format!("runs kaeru's {kind}");
+    if state == HookState::Current {
+        list.part(Outcome::Ok, file.agent, &runs);
         return Ok(false);
     }
-    let change = hook_change(file.command);
+    let change = hook_change(file);
     if !decide(approval, file.agent, &change, &file.path, "  Add it?")? {
-        list.part(
-            Outcome::Skipped,
-            file.agent,
-            "no hook, so its sessions won't come back",
-        );
+        let without = format!("no {kind}, so its sessions won't come back");
+        list.part(Outcome::Skipped, file.agent, &without);
         return Ok(false);
     }
-    file.add_hook(&mut root)
-        .with_context(|| format!("can't add the hook to {}", file.path.display()))?;
-    if file.path.exists() && !file.own_file {
-        fs::copy(&file.path, backup_of(&file.path))?;
-        println!(
-            "  The file as it was is kept as {}.",
-            crate::tui::home_as_tilde(&backup_of(&file.path).display().to_string())
-        );
-    }
-    write_json(&file.path, &root)?;
-    list.part(Outcome::Added, file.agent, runs);
+    file.add()?;
+    list.part(Outcome::Added, file.agent, &runs);
     Ok(true)
+}
+
+/// Returns what is wrong when pi wouldn't load kaeru's extension, which is
+/// at `path`: a file in pi's `extensions` folder makes pi load only some of
+/// the extensions there. pi loads the files that its `settings.json` lists
+/// under `extensions` too, so kaeru's can be listed there.
+fn pi_extension_problem(path: &Path) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    let entry = pi::hiding_entry(path.parent()?)?;
+    let settings = path.parent()?.parent()?.join("settings.json");
+    Some(format!(
+        "{} makes pi load only some of the files in its folder, so add {:?} to the \
+         \"extensions\" list in {}",
+        crate::tui::home_as_tilde(&entry.display().to_string()),
+        path.display().to_string(),
+        crate::tui::home_as_tilde(&settings.display().to_string())
+    ))
 }
 
 /// Returns Codex's `config.toml` when it declares hooks itself. Codex warns
@@ -1389,6 +1559,85 @@ command = "kaeru hook codex"
         put_back(&file, &root).unwrap();
         let back: Value = serde_json::from_str(other).unwrap();
         assert_eq!(read_json(&file.path).unwrap(), back);
+    }
+
+    #[test]
+    fn kaeru_s_extension_is_written_brought_up_to_date_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = HookFile {
+            agent: "pi",
+            path: dir.path().join("extensions").join("kaeru.ts"),
+            agent_dir: dir.path().to_path_buf(),
+            command: PI_HOOK,
+            name: None,
+            own_file: true,
+            programs: &[],
+            shape: Shape::Extension(pi::EXTENSION),
+        };
+        let files = std::slice::from_ref(&file);
+        assert!(file.agent_is_set_up());
+        assert_eq!(file.state().unwrap(), HookState::Missing);
+        let changes = planned_changes(&[], files);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            changes[0].what,
+            r#"kaeru writes its extension, which runs "kaeru hook pi", to"#
+        );
+        assert!(planned_removals(&[], files).is_empty());
+        file.add().unwrap();
+        assert_eq!(fs::read_to_string(&file.path).unwrap(), pi::EXTENSION);
+        assert!(!backup_of(&file.path).exists());
+        assert_eq!(file.state().unwrap(), HookState::Current);
+        assert!(planned_changes(&[], files).is_empty());
+        assert_eq!(planned_removals(&[], files).len(), 1);
+        // An earlier version of kaeru wrote another extension.
+        let older = pi::EXTENSION.replace("windowsHide: true", "windowsHide: false");
+        fs::write(&file.path, older).unwrap();
+        assert_eq!(file.state().unwrap(), HookState::Older);
+        assert_eq!(planned_changes(&[], files).len(), 1);
+        assert_eq!(planned_removals(&[], files).len(), 1);
+        file.add().unwrap();
+        assert_eq!(file.state().unwrap(), HookState::Current);
+        file.remove().unwrap();
+        assert!(!file.path.exists());
+        assert_eq!(file.state().unwrap(), HookState::Missing);
+    }
+
+    #[test]
+    fn someone_else_s_file_where_kaeru_s_extension_goes_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = HookFile {
+            agent: "Oh My Pi",
+            path: dir.path().join("extensions").join("kaeru.ts"),
+            agent_dir: dir.path().to_path_buf(),
+            command: OH_MY_PI_HOOK,
+            name: None,
+            own_file: true,
+            programs: &[],
+            shape: Shape::Extension(oh_my_pi::EXTENSION),
+        };
+        write_file(&file.path, b"export default function () {}\n").unwrap();
+        assert!(file.state().is_err());
+        assert!(planned_changes(&[], std::slice::from_ref(&file)).is_empty());
+        assert!(planned_removals(&[], std::slice::from_ref(&file)).is_empty());
+    }
+
+    #[test]
+    fn kaeru_says_when_pi_would_not_load_its_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extensions").join("kaeru.ts");
+        assert_eq!(pi_extension_problem(&path), None);
+        write_file(&path, pi::EXTENSION.as_bytes()).unwrap();
+        assert_eq!(pi_extension_problem(&path), None);
+        fs::write(dir.path().join("extensions").join("index.ts"), "").unwrap();
+        let problem = pi_extension_problem(&path).unwrap();
+        assert!(
+            problem.contains("index.ts makes pi load only some"),
+            "{problem}"
+        );
+        let listed = format!("{:?}", path.display().to_string());
+        assert!(problem.contains(&listed), "{problem}");
+        assert!(problem.ends_with("settings.json"), "{problem}");
     }
 
     #[test]

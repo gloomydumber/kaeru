@@ -1,7 +1,6 @@
 //! Qwen Code: how kaeru finds its process and resumes its sessions. Its
 //! `SessionStart` hook sends the same fields as Claude Code's.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Returns the command that brings a session back: `qwen --resume <id>`
@@ -63,7 +62,7 @@ pub fn is_interactive(arguments: &[String]) -> bool {
 /// Returns Qwen Code's folder: the one that `QWEN_HOME` names, or else
 /// `.qwen` in the home folder.
 pub fn home_dir() -> Option<PathBuf> {
-    folder_from(std::env::var_os("QWEN_HOME"), dirs::home_dir())
+    super::folder_from(std::env::var_os("QWEN_HOME"), dirs::home_dir())
         .or_else(|| dirs::home_dir().map(|home| home.join(".qwen")))
 }
 
@@ -72,20 +71,7 @@ pub fn home_dir() -> Option<PathBuf> {
 /// Qwen Code's can name another one, and then only the hook's input tells
 /// where a session is.
 pub fn runtime_dir() -> Option<PathBuf> {
-    folder_from(std::env::var_os("QWEN_RUNTIME_DIR"), dirs::home_dir()).or_else(home_dir)
-}
-
-/// Returns the folder that an environment variable names, reading a `~` at
-/// its start as the home folder, as Qwen Code does. `None` when the variable
-/// isn't set or is empty.
-fn folder_from(variable: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
-    let variable = variable.filter(|value| !value.is_empty())?;
-    match variable.to_str().and_then(|value| value.strip_prefix('~')) {
-        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
-            Some(home?.join(rest.trim_start_matches(['/', '\\'])))
-        }
-        _ => Some(PathBuf::from(variable)),
-    }
+    super::folder_from(std::env::var_os("QWEN_RUNTIME_DIR"), dirs::home_dir()).or_else(home_dir)
 }
 
 /// Returns the file of a session's conversation, when Qwen Code can resume
@@ -171,18 +157,6 @@ mod tests {
         ] {
             assert!(!is_interactive(&arguments(line)), "{line}");
         }
-    }
-
-    #[test]
-    fn a_folder_variable_may_start_with_the_home_folder() {
-        let home = Some(PathBuf::from("/home/demo"));
-        let folder = |value: &str| folder_from(Some(value.into()), home.clone());
-        assert_eq!(folder("~/qwen"), Some(PathBuf::from("/home/demo/qwen")));
-        assert_eq!(folder("~"), Some(PathBuf::from("/home/demo")));
-        assert_eq!(folder("/srv/qwen"), Some(PathBuf::from("/srv/qwen")));
-        assert_eq!(folder("~demo/qwen"), Some(PathBuf::from("~demo/qwen")));
-        assert_eq!(folder(""), None);
-        assert_eq!(folder_from(None, home.clone()), None);
     }
 
     #[test]

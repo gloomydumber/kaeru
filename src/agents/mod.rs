@@ -1,14 +1,18 @@
 //! Agents: programs that run in a tab and can resume a conversation, such as
 //! Claude Code or Codex. There is one module per agent, and `kaeru hook`
-//! runs from each agent's hook when a session starts.
+//! runs from each agent's hook when a session starts, or from the extension
+//! that kaeru adds to an agent that runs extensions instead of hooks.
 
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod copilot;
 pub mod gemini;
+pub mod oh_my_pi;
+pub mod pi;
 pub mod qwen;
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -24,7 +28,7 @@ use crate::shells::shell_name;
 use crate::store::{self, Store};
 use crate::terminals::{self, Env};
 
-/// An agent whose hook kaeru understands.
+/// An agent whose hook kaeru understands, or that runs kaeru's extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Agent {
     Claude,
@@ -33,11 +37,14 @@ pub enum Agent {
     Gemini,
     Qwen,
     Antigravity,
+    Pi,
+    OhMyPi,
 }
 
 /// The JSON that an agent's `SessionStart` hook reads on standard input.
 /// The agents send the same fields, under the names that Claude Code gives
-/// them, except Antigravity CLI, which uses camelCase names.
+/// them, as kaeru's extensions for pi and Oh My Pi do, except Antigravity
+/// CLI, which uses camelCase names.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct HookInput {
     /// The session's id, a UUID.
@@ -86,6 +93,8 @@ impl Agent {
             Agent::Gemini => "gemini",
             Agent::Qwen => "qwen",
             Agent::Antigravity => "antigravity",
+            Agent::Pi => "pi",
+            Agent::OhMyPi => "oh-my-pi",
         }
     }
 
@@ -98,6 +107,8 @@ impl Agent {
             Agent::Gemini,
             Agent::Qwen,
             Agent::Antigravity,
+            Agent::Pi,
+            Agent::OhMyPi,
         ]
         .into_iter()
         .find(|agent| agent.id() == id)
@@ -112,6 +123,8 @@ impl Agent {
             Agent::Gemini => "Gemini CLI",
             Agent::Qwen => "Qwen Code",
             Agent::Antigravity => "Antigravity CLI",
+            Agent::Pi => "pi",
+            Agent::OhMyPi => "Oh My Pi",
         }
     }
 
@@ -120,7 +133,8 @@ impl Agent {
     /// fresh. Qwen Code makes the file just before it writes the first
     /// message, so an empty one doesn't count, and Gemini CLI writes it as
     /// soon as a session starts, so its file counts only once the model
-    /// answered in it.
+    /// answered in it. pi and Oh My Pi can write a file before its first
+    /// message too, so theirs counts once it has one.
     pub fn conversation_file(self, note: &AgentNote) -> Option<PathBuf> {
         let recorded = note
             .transcript
@@ -145,6 +159,14 @@ impl Agent {
                 let cli_dir = antigravity::cli_dir(&antigravity::home_dir()?);
                 antigravity::find_conversation(&cli_dir, &note.conversation)
             }),
+            Agent::Pi => recorded
+                .filter(|path| pi::has_message(path))
+                .or_else(|| pi::find_session(&pi::sessions_dir()?, &note.conversation)),
+            Agent::OhMyPi => recorded.filter(|path| pi::has_message(path)).or_else(|| {
+                oh_my_pi::sessions_dirs()
+                    .iter()
+                    .find_map(|dir| pi::find_session(dir, &note.conversation))
+            }),
         }
     }
 
@@ -161,7 +183,12 @@ impl Agent {
             .and_then(|file| match self {
                 Agent::Claude => claude::last_effort(file),
                 Agent::Codex => codex::last_effort(file),
-                Agent::Copilot | Agent::Gemini | Agent::Qwen | Agent::Antigravity => None,
+                Agent::Copilot
+                | Agent::Gemini
+                | Agent::Qwen
+                | Agent::Antigravity
+                | Agent::Pi
+                | Agent::OhMyPi => None,
             });
         let exists = file.is_some();
         let effort = effort.as_deref();
@@ -172,6 +199,13 @@ impl Agent {
             Agent::Gemini => gemini::resume_command(&note.conversation, exists),
             Agent::Qwen => qwen::resume_command(&note.conversation, exists),
             Agent::Antigravity => antigravity::resume_command(&note.conversation, exists),
+            Agent::Pi => pi::resume_command(
+                &note.conversation,
+                file.as_deref(),
+                pi::sessions_dir().as_deref(),
+                &note.cwd,
+            ),
+            Agent::OhMyPi => oh_my_pi::resume_command(&note.conversation, exists),
         }
     }
 
@@ -204,9 +238,13 @@ impl Agent {
                 Agent::Copilot => copilot::home_dir()
                     .map(|home| copilot::transcript_path(&home, &input.session_id))
                     .map(|path| path.display().to_string()),
-                Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Qwen | Agent::Antigravity => {
-                    None
-                }
+                Agent::Claude
+                | Agent::Codex
+                | Agent::Gemini
+                | Agent::Qwen
+                | Agent::Antigravity
+                | Agent::Pi
+                | Agent::OhMyPi => None,
             });
         let subagent = input
             .root_conversation_id
@@ -230,6 +268,8 @@ impl Agent {
             Agent::Gemini => gemini::is_gemini_process(&process.name, &process.arguments),
             Agent::Qwen => qwen::is_qwen_process(&process.name, &process.arguments),
             Agent::Antigravity => antigravity::is_agy_process(&process.name, &process.arguments),
+            Agent::Pi => pi::is_pi_process(&process.name, &process.arguments),
+            Agent::OhMyPi => oh_my_pi::is_omp_process(&process.name, &process.arguments),
         }
     }
 
@@ -247,6 +287,8 @@ impl Agent {
             Agent::Gemini => gemini::is_interactive(&process.arguments),
             Agent::Qwen => qwen::is_interactive(&process.arguments),
             Agent::Antigravity => antigravity::is_interactive(&process.arguments),
+            Agent::Pi => pi::is_interactive(&process.arguments),
+            Agent::OhMyPi => oh_my_pi::is_interactive(&process.arguments),
         }
     }
 
@@ -255,10 +297,27 @@ impl Agent {
     fn registered_pid(self, session_id: &str) -> Option<u32> {
         match self {
             Agent::Claude => claude::registered_pid(&claude::config_dir()?, session_id),
-            Agent::Codex | Agent::Copilot | Agent::Gemini | Agent::Qwen | Agent::Antigravity => {
-                None
-            }
+            Agent::Codex
+            | Agent::Copilot
+            | Agent::Gemini
+            | Agent::Qwen
+            | Agent::Antigravity
+            | Agent::Pi
+            | Agent::OhMyPi => None,
         }
+    }
+}
+
+/// Returns the folder that an environment variable names, reading a `~` at
+/// its start as the home folder, as Qwen Code and pi do. `None` when the
+/// variable isn't set or is empty.
+fn folder_from(variable: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let variable = variable.filter(|value| !value.is_empty())?;
+    match variable.to_str().and_then(|value| value.strip_prefix('~')) {
+        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            Some(home?.join(rest.trim_start_matches(['/', '\\'])))
+        }
+        _ => Some(PathBuf::from(variable)),
     }
 }
 
@@ -1252,6 +1311,43 @@ mod tests {
     }
 
     #[test]
+    fn a_pi_session_is_resumed_once_it_has_a_message() {
+        // The file isn't in pi's own folder of sessions, so pi resumes it
+        // from the file.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(format!("time_{ID}.jsonl"));
+        let header = format!(r#"{{"type":"session","id":"{ID}"}}"#);
+        std::fs::write(&file, format!("{header}\n")).unwrap();
+        let note = session_note(Agent::Pi, &file);
+        assert_eq!(Agent::Pi.resume_command(&note, true), ["pi"]);
+        let message = r#"{"type":"message","message":{"role":"user"}}"#;
+        std::fs::write(&file, format!("{header}\n{message}\n")).unwrap();
+        assert_eq!(
+            Agent::Pi.resume_command(&note, true),
+            ["pi", "--session", &file.display().to_string()]
+        );
+    }
+
+    #[test]
+    fn an_oh_my_pi_session_is_resumed_once_it_has_a_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(format!("time_{ID}.jsonl"));
+        let start = format!(
+            r#"{{"type":"title"}}
+{{"type":"session","id":"{ID}"}}"#
+        );
+        std::fs::write(&file, format!("{start}\n")).unwrap();
+        let note = session_note(Agent::OhMyPi, &file);
+        assert_eq!(Agent::OhMyPi.resume_command(&note, true), ["omp"]);
+        let message = r#"{"type":"message","message":{"role":"assistant"}}"#;
+        std::fs::write(&file, format!("{start}\n{message}\n")).unwrap();
+        assert_eq!(
+            Agent::OhMyPi.resume_command(&note, true),
+            ["omp", "--resume", ID]
+        );
+    }
+
+    #[test]
     fn an_antigravity_conversation_is_resumed_once_its_transcript_exists() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("transcript.jsonl");
@@ -1359,6 +1455,34 @@ mod tests {
         assert!(!Agent::Antigravity.parse(&input(empty)).unwrap().subagent);
         let other = r#","rootConversationId":"00000000-0000-4000-8000-000000000002""#;
         assert!(Agent::Antigravity.parse(&input(other)).unwrap().subagent);
+    }
+
+    #[test]
+    fn the_input_of_kaeru_s_extensions_is_read() {
+        let json = format!(
+            r#"{{"session_id":"{ID}","cwd":"/home/demo/code/api-server",
+                "transcript_path":"/home/demo/.pi/agent/sessions/--home-demo-code-api-server--/time_{ID}.jsonl"}}"#
+        );
+        for agent in [Agent::Pi, Agent::OhMyPi] {
+            let start = agent.parse(&json).unwrap();
+            assert_eq!(start.session_id, ID);
+            assert_eq!(start.cwd, "/home/demo/code/api-server");
+            assert!(start.transcript_path.unwrap().ends_with(".jsonl"));
+            assert_eq!(start.source, None);
+            assert!(!start.subagent);
+        }
+    }
+
+    #[test]
+    fn a_folder_variable_may_start_with_the_home_folder() {
+        let home = Some(PathBuf::from("/home/demo"));
+        let folder = |value: &str| folder_from(Some(value.into()), home.clone());
+        assert_eq!(folder("~/qwen"), Some(PathBuf::from("/home/demo/qwen")));
+        assert_eq!(folder("~"), Some(PathBuf::from("/home/demo")));
+        assert_eq!(folder("/srv/qwen"), Some(PathBuf::from("/srv/qwen")));
+        assert_eq!(folder("~demo/qwen"), Some(PathBuf::from("~demo/qwen")));
+        assert_eq!(folder(""), None);
+        assert_eq!(folder_from(None, home.clone()), None);
     }
 
     #[test]
@@ -1502,6 +1626,75 @@ mod tests {
         assert!(Agent::Antigravity.is_process(server));
         assert!(!Agent::Antigravity.is_interactive(server));
         assert_eq!(Agent::from_id("antigravity"), Some(Agent::Antigravity));
+    }
+
+    #[test]
+    fn pi_runs_kaeru_s_extension_in_node_in_its_tab() {
+        // On Windows, node (30) runs pi's script, and kaeru's extension
+        // starts kaeru (40) from it.
+        let table = FakeTable::new(&[
+            (40, Some(30), "kaeru.exe", Some(4_000)),
+            (30, Some(20), "node.exe", Some(3_000)),
+            (20, Some(10), "pwsh.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+        ])
+        .with_command_line(
+            30,
+            r"node.exe C:\Users\demo\AppData\Roaming\npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js",
+        );
+        let chain = lineage(&table, 40);
+        let index = chain.iter().position(|p| Agent::Pi.is_process(p)).unwrap();
+        assert!(Agent::Pi.is_interactive(&chain[index]));
+        let note = agent_note(
+            Agent::Pi,
+            start(),
+            &chain[index..],
+            &tab_env(),
+            "win-1",
+            &[],
+            None,
+        );
+        let note = note.unwrap().unwrap();
+        assert_eq!(note.agent, "pi");
+        assert_eq!(note.process.pid, 30);
+        assert_eq!(note.shell.map(|shell| shell.pid), Some(20));
+        assert_eq!(Agent::from_id("pi"), Some(Agent::Pi));
+    }
+
+    #[test]
+    fn oh_my_pi_runs_kaeru_s_extension_in_the_copy_that_runs_its_session() {
+        // On Windows, omp (30) runs the session in a copy of itself (35),
+        // which starts kaeru (40) from kaeru's extension.
+        let program = r"C:\Users\demo\AppData\Local\omp\omp.exe";
+        let table = FakeTable::new(&[
+            (40, Some(35), "kaeru.exe", Some(4_000)),
+            (35, Some(30), "omp.exe", Some(3_500)),
+            (30, Some(20), "omp.exe", Some(3_000)),
+            (20, Some(10), "pwsh.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+        ])
+        .with_command_line(35, &format!("{program} __omp_supervised {program}"))
+        .with_command_line(30, program);
+        let chain = lineage(&table, 40);
+        let index = chain
+            .iter()
+            .position(|p| Agent::OhMyPi.is_process(p))
+            .unwrap();
+        assert!(Agent::OhMyPi.is_interactive(&chain[index]));
+        let note = agent_note(
+            Agent::OhMyPi,
+            start(),
+            &chain[index..],
+            &tab_env(),
+            "win-1",
+            &[],
+            None,
+        );
+        let note = note.unwrap().unwrap();
+        assert_eq!(note.agent, "oh-my-pi");
+        assert_eq!(note.process.pid, 35);
+        assert_eq!(note.shell.map(|shell| shell.pid), Some(20));
+        assert_eq!(Agent::from_id("oh-my-pi"), Some(Agent::OhMyPi));
     }
 
     #[test]

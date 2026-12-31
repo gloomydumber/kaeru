@@ -17,6 +17,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 - Antigravity CLI sessions come back in their tabs too. `kaeru install` adds kaeru's hook to
   `~/.gemini/config/hooks.json` when Antigravity CLI's own folder, `~/.gemini/antigravity-cli`,
   exists. This is not yet tested with Antigravity CLI itself.
+- pi and Oh My Pi sessions come back in their tabs too. They run extensions instead of hooks, so
+  `kaeru install` writes an extension of kaeru's own, `kaeru.ts`, in the agent's `extensions`
+  folder, `~/.pi/agent/extensions` or `~/.omp/agent/extensions`, and `kaeru doctor` says when it
+  is missing or older than kaeru. This is not yet tested with the agents themselves.
 
 ### Fixed
 
