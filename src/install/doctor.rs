@@ -260,7 +260,7 @@ fn check_hooks(report: &mut Checklist, files: &[super::HookFile]) {
         let has_hook = match &inline {
             Some(config) => fs::read_to_string(config).is_ok_and(|text| text.contains(CODEX_HOOK)),
             None => match read_json(&file.path) {
-                Ok(root) => hooks::has_hook(&root, file.command),
+                Ok(root) => file.has_hook(&root),
                 Err(error) => {
                     report.line(Outcome::Problem, file.agent, &format!("{error:#}"));
                     continue;

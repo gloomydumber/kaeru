@@ -23,8 +23,9 @@ use ratatui::crossterm::{queue, terminal};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
-use crate::agents::{claude, codex, copilot, gemini, qwen};
+use crate::agents::{antigravity, claude, codex, copilot, gemini, qwen};
 use crate::store::Store;
+use hooks::Shape;
 use profile::Profile;
 
 /// The command that Claude Code's hook runs.
@@ -41,6 +42,13 @@ const GEMINI_HOOK: &str = "kaeru hook gemini";
 
 /// The command that Qwen Code's hook runs.
 const QWEN_HOOK: &str = "kaeru hook qwen";
+
+/// The command that Antigravity CLI's hook runs.
+const ANTIGRAVITY_HOOK: &str = "kaeru hook antigravity";
+
+/// The name of kaeru's set of hooks in Antigravity's `hooks.json`, which
+/// keeps each set of hooks under a name.
+const ANTIGRAVITY_HOOK_NAME: &str = "kaeru";
 
 /// The name of Codex's hook, which Codex shows when it asks you to trust the
 /// hook.
@@ -64,6 +72,8 @@ struct HookFile {
     /// The names of the agent's program on the PATH, for an agent whose
     /// folder other programs make too, or else none.
     programs: &'static [&'static str],
+    /// How the file holds its hooks.
+    shape: Shape,
 }
 
 impl HookFile {
@@ -89,7 +99,37 @@ impl HookFile {
         if self.own_file {
             self.path.is_file()
         } else {
-            read_json(&self.path).is_ok_and(|root| hooks::has_hook(&root, self.command))
+            read_json(&self.path).is_ok_and(|root| self.has_hook(&root))
+        }
+    }
+
+    /// Returns whether the file's JSON has kaeru's hook.
+    fn has_hook(&self, root: &Value) -> bool {
+        match self.shape {
+            Shape::Groups => hooks::has_hook(root, self.command),
+            Shape::Named(_) => hooks::has_named_hook(root, self.command),
+        }
+    }
+
+    /// Adds kaeru's hook to the file's JSON, unless it has it. Returns
+    /// whether it changed anything.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the JSON has another shape, which kaeru leaves alone.
+    fn add_hook(&self, root: &mut Value) -> Result<bool> {
+        match self.shape {
+            Shape::Groups => hooks::add_hook(root, self.command, self.name),
+            Shape::Named(name) => hooks::add_named_hook(root, self.command, name),
+        }
+    }
+
+    /// Takes kaeru's hook out of the file's JSON. Returns whether it changed
+    /// anything.
+    fn remove_hook(&self, root: &mut Value) -> bool {
+        match self.shape {
+            Shape::Groups => hooks::remove_hook(root, self.command),
+            Shape::Named(_) => hooks::remove_named_hook(root, self.command),
         }
     }
 }
@@ -112,8 +152,9 @@ const GEMINI_PROGRAMS: &[&str] = if cfg!(windows) {
 
 /// Returns the agents' hook files: Claude Code's `settings.json`, Codex's
 /// `hooks.json`, a `hooks/kaeru.json` of its own for Copilot CLI, which reads
-/// every `.json` file in that folder, and the `settings.json` of Gemini CLI
-/// and of Qwen Code.
+/// every `.json` file in that folder, the `settings.json` of Gemini CLI and
+/// of Qwen Code, and the `config/hooks.json` that Antigravity CLI shares with
+/// Antigravity's app and editor.
 fn hook_files() -> Vec<HookFile> {
     let mut files = Vec::new();
     if let Some(dir) = claude::config_dir() {
@@ -125,6 +166,7 @@ fn hook_files() -> Vec<HookFile> {
             name: None,
             own_file: false,
             programs: &[],
+            shape: Shape::Groups,
         });
     }
     if let Some(home) = codex::home_dir() {
@@ -136,6 +178,7 @@ fn hook_files() -> Vec<HookFile> {
             name: Some(CODEX_HOOK_NAME),
             own_file: false,
             programs: &[],
+            shape: Shape::Groups,
         });
     }
     if let Some(home) = copilot::home_dir() {
@@ -147,6 +190,7 @@ fn hook_files() -> Vec<HookFile> {
             name: None,
             own_file: true,
             programs: COPILOT_PROGRAMS,
+            shape: Shape::Groups,
         });
     }
     if let Some(home) = gemini::home_dir() {
@@ -159,6 +203,7 @@ fn hook_files() -> Vec<HookFile> {
             own_file: false,
             // Antigravity keeps its files in Gemini CLI's folder too.
             programs: GEMINI_PROGRAMS,
+            shape: Shape::Groups,
         });
     }
     if let Some(home) = qwen::home_dir() {
@@ -170,6 +215,20 @@ fn hook_files() -> Vec<HookFile> {
             name: None,
             own_file: false,
             programs: &[],
+            shape: Shape::Groups,
+        });
+    }
+    if let Some(home) = antigravity::home_dir() {
+        files.push(HookFile {
+            agent: "Antigravity CLI",
+            path: home.join("config").join("hooks.json"),
+            // Antigravity's app and editor make the rest of the folder.
+            agent_dir: antigravity::cli_dir(&home),
+            command: ANTIGRAVITY_HOOK,
+            name: None,
+            own_file: false,
+            programs: &[],
+            shape: Shape::Named(ANTIGRAVITY_HOOK_NAME),
         });
     }
     files
@@ -459,7 +518,7 @@ fn planned_changes(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
         {
             continue;
         }
-        if read_json(&file.path).is_ok_and(|root| !hooks::has_hook(&root, file.command)) {
+        if read_json(&file.path).is_ok_and(|root| !file.has_hook(&root)) {
             changes.push(Change {
                 name: file.agent,
                 what: hook_change(file.command),
@@ -490,7 +549,7 @@ fn planned_removals(profiles: &[Profile], files: &[HookFile]) -> Vec<Change> {
         }
     }
     for file in files {
-        if read_json(&file.path).is_ok_and(|root| hooks::has_hook(&root, file.command)) {
+        if read_json(&file.path).is_ok_and(|root| file.has_hook(&root)) {
             changes.push(Change {
                 name: file.agent,
                 what: hook_removal(file.command),
@@ -707,12 +766,12 @@ pub fn uninstall() -> Result<()> {
     }
     for file in &files {
         let mut root = read_json(&file.path)?;
-        if !hooks::has_hook(&root, file.command) {
+        if !file.has_hook(&root) {
             continue;
         }
         let change = hook_removal(file.command);
         if decide(approval, file.agent, &change, &file.path, "  Remove it?")? {
-            hooks::remove_hook(&mut root, file.command);
+            file.remove_hook(&mut root);
             put_back(file, &root)?;
             let _ = fs::remove_file(backup_of(&file.path));
             list.part(Outcome::Removed, file.agent, "no longer runs kaeru's hook");
@@ -824,7 +883,7 @@ fn bash_profile_problem(profile: &Profile) -> Option<String> {
 fn install_hook(list: &mut Checklist, file: &HookFile, approval: Approval) -> Result<bool> {
     let mut root = read_json(&file.path)?;
     let runs = "runs kaeru's hook";
-    if hooks::has_hook(&root, file.command) {
+    if file.has_hook(&root) {
         list.part(Outcome::Ok, file.agent, runs);
         return Ok(false);
     }
@@ -837,7 +896,7 @@ fn install_hook(list: &mut Checklist, file: &HookFile, approval: Approval) -> Re
         );
         return Ok(false);
     }
-    hooks::add_hook(&mut root, file.command, file.name)
+    file.add_hook(&mut root)
         .with_context(|| format!("can't add the hook to {}", file.path.display()))?;
     if file.path.exists() && !file.own_file {
         fs::copy(&file.path, backup_of(&file.path))?;
@@ -1050,6 +1109,7 @@ mod tests {
             name: None,
             own_file: false,
             programs: &[],
+            shape: Shape::Groups,
         }];
         let changes = planned_changes(&profiles, &files);
         let names: Vec<&str> = changes.iter().map(|change| change.name).collect();
@@ -1072,6 +1132,7 @@ mod tests {
             name: None,
             own_file: false,
             programs: &[],
+            shape: Shape::Groups,
         }];
         assert!(planned_changes(&[], &missing).is_empty());
     }
@@ -1087,6 +1148,7 @@ mod tests {
             name: None,
             own_file: true,
             programs: &[],
+            shape: Shape::Groups,
         };
         assert!(file.agent_is_set_up());
         let changes = planned_changes(&[], std::slice::from_ref(&file));
@@ -1112,6 +1174,7 @@ mod tests {
             name: None,
             own_file: true,
             programs: &["kaeru-test-no-such-program"],
+            shape: Shape::Groups,
         };
         assert!(!file.agent_is_set_up());
         assert!(planned_changes(&[], std::slice::from_ref(&file)).is_empty());
@@ -1131,6 +1194,7 @@ mod tests {
             name: None,
             own_file: false,
             programs: &["kaeru-test-no-such-program"],
+            shape: Shape::Groups,
         };
         write_json(&shared.path, &json!({ "theme": "Default" })).unwrap();
         assert!(!shared.agent_is_set_up());
@@ -1151,6 +1215,7 @@ mod tests {
             name: None,
             own_file: false,
             programs: &[],
+            shape: Shape::Groups,
         };
         let mut root = json!({});
         hooks::add_hook(&mut root, CLAUDE_HOOK, None).unwrap();
@@ -1175,6 +1240,7 @@ mod tests {
             name: None,
             own_file: false,
             programs: &[],
+            shape: Shape::Groups,
         }];
         assert!(planned_removals(&profiles, &files).is_empty());
         fs::write(
@@ -1290,6 +1356,39 @@ command = "kaeru hook codex"
         assert_eq!(read_json(&path).unwrap(), json!({ "a": 1 }));
         fs::write(&path, "\u{feff}").unwrap();
         assert_eq!(read_json(&path).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn antigravity_cli_needs_its_own_folder_and_shares_its_hook_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = HookFile {
+            agent: "Antigravity CLI",
+            path: dir.path().join("config").join("hooks.json"),
+            agent_dir: dir.path().join("antigravity-cli"),
+            command: ANTIGRAVITY_HOOK,
+            name: None,
+            own_file: false,
+            programs: &[],
+            shape: Shape::Named(ANTIGRAVITY_HOOK_NAME),
+        };
+        // Antigravity's app and editor can make the hook file without
+        // Antigravity CLI.
+        let other = r#"{"notify":{"Stop":[{"type":"command","command":"notify"}]}}"#;
+        write_file(&file.path, other.as_bytes()).unwrap();
+        assert!(!file.agent_is_set_up());
+        assert!(planned_changes(&[], std::slice::from_ref(&file)).is_empty());
+        fs::create_dir(&file.agent_dir).unwrap();
+        assert_eq!(planned_changes(&[], std::slice::from_ref(&file)).len(), 1);
+        let mut root = read_json(&file.path).unwrap();
+        assert!(file.add_hook(&mut root).unwrap());
+        assert!(root["kaeru"]["SessionStart"].is_array());
+        write_json(&file.path, &root).unwrap();
+        assert!(planned_changes(&[], std::slice::from_ref(&file)).is_empty());
+        assert_eq!(planned_removals(&[], std::slice::from_ref(&file)).len(), 1);
+        assert!(file.remove_hook(&mut root));
+        put_back(&file, &root).unwrap();
+        let back: Value = serde_json::from_str(other).unwrap();
+        assert_eq!(read_json(&file.path).unwrap(), back);
     }
 
     #[test]

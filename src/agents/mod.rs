@@ -2,13 +2,14 @@
 //! Claude Code or Codex. There is one module per agent, and `kaeru hook`
 //! runs from each agent's hook when a session starts.
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod copilot;
 pub mod gemini;
 pub mod qwen;
 
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -31,23 +32,30 @@ pub enum Agent {
     Copilot,
     Gemini,
     Qwen,
+    Antigravity,
 }
 
 /// The JSON that an agent's `SessionStart` hook reads on standard input.
 /// The agents send the same fields, under the names that Claude Code gives
-/// them.
+/// them, except Antigravity CLI, which uses camelCase names.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct HookInput {
     /// The session's id, a UUID.
+    #[serde(alias = "conversationId")]
     session_id: String,
     /// The folder the session runs in.
     cwd: String,
     /// Where the agent keeps the conversation.
-    #[serde(default)]
+    #[serde(default, alias = "transcriptPath")]
     transcript_path: Option<String>,
     /// Why the session started, such as `startup` or `resume`.
     #[serde(default)]
     source: Option<String>,
+    /// The id of the conversation that a subagent's session works for,
+    /// which Antigravity CLI sends: the session's own id when it isn't a
+    /// subagent's.
+    #[serde(default, rename = "rootConversationId")]
+    root_conversation_id: Option<String>,
 }
 
 /// What an agent's hook tells kaeru about a session that starts.
@@ -62,6 +70,9 @@ pub struct SessionStart {
     /// Why the session started, such as `startup` or `resume`, if the hook
     /// says.
     pub source: Option<String>,
+    /// Whether the session is a subagent's, which runs in the process of the
+    /// session that it works for, as Antigravity CLI's subagents do.
+    pub subagent: bool,
 }
 
 impl Agent {
@@ -74,6 +85,7 @@ impl Agent {
             Agent::Copilot => "copilot",
             Agent::Gemini => "gemini",
             Agent::Qwen => "qwen",
+            Agent::Antigravity => "antigravity",
         }
     }
 
@@ -85,6 +97,7 @@ impl Agent {
             Agent::Copilot,
             Agent::Gemini,
             Agent::Qwen,
+            Agent::Antigravity,
         ]
         .into_iter()
         .find(|agent| agent.id() == id)
@@ -98,6 +111,7 @@ impl Agent {
             Agent::Copilot => "Copilot CLI",
             Agent::Gemini => "Gemini CLI",
             Agent::Qwen => "Qwen Code",
+            Agent::Antigravity => "Antigravity CLI",
         }
     }
 
@@ -127,6 +141,10 @@ impl Agent {
             Agent::Qwen => recorded
                 .filter(|path| qwen::is_resumable(path))
                 .or_else(|| qwen::find_transcript(&qwen::runtime_dir()?, &note.conversation)),
+            Agent::Antigravity => recorded.or_else(|| {
+                let cli_dir = antigravity::cli_dir(&antigravity::home_dir()?);
+                antigravity::find_conversation(&cli_dir, &note.conversation)
+            }),
         }
     }
 
@@ -143,7 +161,7 @@ impl Agent {
             .and_then(|file| match self {
                 Agent::Claude => claude::last_effort(file),
                 Agent::Codex => codex::last_effort(file),
-                Agent::Copilot | Agent::Gemini | Agent::Qwen => None,
+                Agent::Copilot | Agent::Gemini | Agent::Qwen | Agent::Antigravity => None,
             });
         let exists = file.is_some();
         let effort = effort.as_deref();
@@ -153,6 +171,7 @@ impl Agent {
             Agent::Copilot => copilot::resume_command(&note.conversation, exists),
             Agent::Gemini => gemini::resume_command(&note.conversation, exists),
             Agent::Qwen => qwen::resume_command(&note.conversation, exists),
+            Agent::Antigravity => antigravity::resume_command(&note.conversation, exists),
         }
     }
 
@@ -160,14 +179,19 @@ impl Agent {
     ///
     /// # Errors
     ///
-    /// Fails when the input isn't JSON of the hook's shape, or when its
-    /// session id isn't a UUID, which also keeps it safe to put in a command
-    /// line.
+    /// Fails when the input isn't JSON of the hook's shape, when its session
+    /// id isn't a UUID, which also keeps it safe to put in a command line, or
+    /// when it gives no folder.
     fn parse(self, input: &str) -> Result<SessionStart> {
         // Some programs put a byte order mark before what they pipe.
         let input: HookInput = serde_json::from_str(input.trim_start_matches('\u{feff}'))?;
         if !is_uuid(&input.session_id) {
             bail!("not a {} session id: {:?}", self.id(), input.session_id);
+        }
+        // Antigravity CLI sends no folder for a conversation outside a
+        // workspace, which then has no folder to come back in.
+        if input.cwd.is_empty() {
+            bail!("no folder for {} session {}", self.id(), input.session_id);
         }
         // Copilot CLI sends no transcript path. The hook runs with Copilot
         // CLI's environment, so its folder here is the session's own, even
@@ -180,13 +204,19 @@ impl Agent {
                 Agent::Copilot => copilot::home_dir()
                     .map(|home| copilot::transcript_path(&home, &input.session_id))
                     .map(|path| path.display().to_string()),
-                Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Qwen => None,
+                Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Qwen | Agent::Antigravity => {
+                    None
+                }
             });
+        let subagent = input
+            .root_conversation_id
+            .is_some_and(|root| !root.is_empty() && root != input.session_id);
         Ok(SessionStart {
             session_id: input.session_id,
             cwd: input.cwd,
             transcript_path,
             source: input.source,
+            subagent,
         })
     }
 
@@ -199,6 +229,7 @@ impl Agent {
             Agent::Copilot => copilot::is_copilot_process(&process.name, command_line),
             Agent::Gemini => gemini::is_gemini_process(&process.name, &process.arguments),
             Agent::Qwen => qwen::is_qwen_process(&process.name, &process.arguments),
+            Agent::Antigravity => antigravity::is_agy_process(&process.name, &process.arguments),
         }
     }
 
@@ -215,6 +246,7 @@ impl Agent {
             }
             Agent::Gemini => gemini::is_interactive(&process.arguments),
             Agent::Qwen => qwen::is_interactive(&process.arguments),
+            Agent::Antigravity => antigravity::is_interactive(&process.arguments),
         }
     }
 
@@ -223,7 +255,9 @@ impl Agent {
     fn registered_pid(self, session_id: &str) -> Option<u32> {
         match self {
             Agent::Claude => claude::registered_pid(&claude::config_dir()?, session_id),
-            Agent::Codex | Agent::Copilot | Agent::Gemini | Agent::Qwen => None,
+            Agent::Codex | Agent::Copilot | Agent::Gemini | Agent::Qwen | Agent::Antigravity => {
+                None
+            }
         }
     }
 }
@@ -253,19 +287,20 @@ pub fn is_uuid(text: &str) -> bool {
         })
 }
 
-/// Runs an agent's hook, for `kaeru hook <agent>`. It prints nothing and
-/// always succeeds, to avoid breaking the agent that runs it. Problems go to
-/// the log.
+/// Runs an agent's hook, for `kaeru hook <agent>`. It always succeeds, to
+/// avoid breaking the agent that runs it, and prints nothing, except `{}`
+/// for Antigravity CLI, which reads what a hook prints as JSON. Problems go
+/// to the log.
 pub fn run_hook(agent: Agent) -> Result<()> {
     let mut bytes = Vec::new();
-    if std::io::stdin().read_to_end(&mut bytes).is_err() {
-        return Ok(());
-    }
-    let input = String::from_utf8_lossy(&bytes);
-    if let Ok(store) = Store::open()
-        && let Err(error) = record(&store, agent, &input)
+    if std::io::stdin().read_to_end(&mut bytes).is_ok()
+        && let Ok(store) = Store::open()
+        && let Err(error) = record(&store, agent, &String::from_utf8_lossy(&bytes))
     {
         store.log(&format!("hook {}: {error:#}", agent.id()));
+    }
+    if agent == Agent::Antigravity {
+        let _ = writeln!(std::io::stdout(), "{{}}");
     }
     Ok(())
 }
@@ -274,6 +309,11 @@ pub fn run_hook(agent: Agent) -> Result<()> {
 /// notes of the same conversation, and reviews the notes.
 fn record(store: &Store, agent: Agent, input: &str) -> Result<()> {
     let start = agent.parse(input)?;
+    // A subagent runs in the process of the session that it works for, so
+    // its note would take the place of that session's.
+    if start.subagent {
+        return Ok(());
+    }
     let mut table = SystemTable::snapshot();
     let mut lineage = table.lineage(std::process::id());
     let index = match lineage.iter().position(|process| agent.is_process(process)) {
@@ -370,6 +410,7 @@ pub fn record_resumed(
         cwd: cwd.to_string(),
         transcript_path: transcript,
         source: None,
+        subagent: false,
     };
     let mut note = agent_note(
         agent,
@@ -778,6 +819,7 @@ mod tests {
             cwd: r"C:\Users\demo\code\mobile-app".into(),
             transcript_path: None,
             source: Some("startup".into()),
+            subagent: false,
         }
     }
 
@@ -1210,6 +1252,19 @@ mod tests {
     }
 
     #[test]
+    fn an_antigravity_conversation_is_resumed_once_its_transcript_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("transcript.jsonl");
+        let note = session_note(Agent::Antigravity, &file);
+        assert_eq!(Agent::Antigravity.resume_command(&note, true), ["agy"]);
+        std::fs::write(&file, "{}\n").unwrap();
+        assert_eq!(
+            Agent::Antigravity.resume_command(&note, true),
+            ["agy", "--conversation", ID]
+        );
+    }
+
+    #[test]
     fn the_last_line_that_fits_is_found_from_the_end_of_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lines.jsonl");
@@ -1280,6 +1335,30 @@ mod tests {
         assert!(Path::new(&transcript).ends_with(expected), "{transcript}");
         let claude = Agent::Claude.parse(&json).unwrap();
         assert_eq!(claude.transcript_path, None);
+    }
+
+    #[test]
+    fn antigravity_input_has_camel_case_names_and_marks_subagents() {
+        let input = |root: &str| {
+            format!(
+                r#"{{"hookEventName":"SessionStart","conversationId":"{ID}",
+                    "cwd":"/home/demo/code/mobile-app","workspacePaths":["/home/demo/code/mobile-app"],
+                    "transcriptPath":"/home/demo/.gemini/antigravity-cli/brain/{ID}/transcript.jsonl",
+                    "modelName":"some-model"{root}}}"#
+            )
+        };
+        let start = Agent::Antigravity.parse(&input("")).unwrap();
+        assert_eq!(start.session_id, ID);
+        assert_eq!(start.cwd, "/home/demo/code/mobile-app");
+        assert!(start.transcript_path.unwrap().ends_with("transcript.jsonl"));
+        assert_eq!(start.source, None);
+        assert!(!start.subagent);
+        let own = format!(r#","rootConversationId":"{ID}""#);
+        assert!(!Agent::Antigravity.parse(&input(&own)).unwrap().subagent);
+        let empty = r#","rootConversationId":"""#;
+        assert!(!Agent::Antigravity.parse(&input(empty)).unwrap().subagent);
+        let other = r#","rootConversationId":"00000000-0000-4000-8000-000000000002""#;
+        assert!(Agent::Antigravity.parse(&input(other)).unwrap().subagent);
     }
 
     #[test]
@@ -1384,6 +1463,48 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_runs_the_hook_in_its_tab_and_its_server_has_none() {
+        // Antigravity CLI (30) runs in a tab of Windows Terminal and starts
+        // the hook through cmd.exe (40). Its shared server (60), which runs
+        // the sessions of other programs, starts hooks too.
+        let program = r"C:\Users\demo\AppData\Local\agy\bin\agy.exe";
+        let table = FakeTable::new(&[
+            (50, Some(40), "kaeru.exe", Some(5_000)),
+            (40, Some(30), "cmd.exe", Some(4_000)),
+            (30, Some(20), "agy.exe", Some(3_000)),
+            (20, Some(10), "pwsh.exe", Some(2_000)),
+            (10, None, "WindowsTerminal.exe", Some(1_000)),
+            (70, Some(60), "kaeru.exe", Some(7_000)),
+            (60, None, "agy.exe", Some(6_000)),
+        ])
+        .with_command_line(30, program)
+        .with_command_line(60, &format!("{program} server"));
+        let chain = lineage(&table, 50);
+        let index = chain
+            .iter()
+            .position(|p| Agent::Antigravity.is_process(p))
+            .unwrap();
+        assert!(Agent::Antigravity.is_interactive(&chain[index]));
+        let note = agent_note(
+            Agent::Antigravity,
+            start(),
+            &chain[index..],
+            &tab_env(),
+            "win-1",
+            &[],
+            None,
+        );
+        let note = note.unwrap().unwrap();
+        assert_eq!(note.agent, "antigravity");
+        assert_eq!(note.process.pid, 30);
+        assert_eq!(note.shell.map(|shell| shell.pid), Some(20));
+        let server = &lineage(&table, 70)[1];
+        assert!(Agent::Antigravity.is_process(server));
+        assert!(!Agent::Antigravity.is_interactive(server));
+        assert_eq!(Agent::from_id("antigravity"), Some(Agent::Antigravity));
+    }
+
+    #[test]
     fn rejects_bad_input() {
         assert!(Agent::Claude.parse("not json").is_err());
         assert!(
@@ -1391,6 +1512,8 @@ mod tests {
                 .parse(r#"{"session_id":"x; rm -rf /","cwd":"/"}"#)
                 .is_err()
         );
+        let no_folder = format!(r#"{{"conversationId":"{ID}","cwd":""}}"#);
+        assert!(Agent::Antigravity.parse(&no_folder).is_err());
     }
 
     #[test]

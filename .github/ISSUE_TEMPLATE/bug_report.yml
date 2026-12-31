@@ -82,6 +82,7 @@ body:
         - Copilot CLI
         - Gemini CLI
         - Qwen Code
+        - Antigravity CLI
         - Other
   - type: input
     id: versions

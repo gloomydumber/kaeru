@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
   CLI sessions do. `kaeru install` adds kaeru's hook to the agent's `settings.json`, for Gemini
   CLI when the `gemini` command is on your PATH. This is not yet tested with the agents
   themselves.
+- Antigravity CLI sessions come back in their tabs too. `kaeru install` adds kaeru's hook to
+  `~/.gemini/config/hooks.json` when Antigravity CLI's own folder, `~/.gemini/antigravity-cli`,
+  exists. This is not yet tested with Antigravity CLI itself.
 
 ### Fixed
 

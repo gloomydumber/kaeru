@@ -214,17 +214,17 @@ belongs to that tab and gets no note of its own.
 ## Agent sessions
 
 Each agent integration tells kaeru which conversation runs in which tab, and how to resume it.
-Agents that can run a command when a session starts or resumes call `kaeru hook <agent>` from
-that hook, with details about the session, such as its id and folder, as JSON on standard input.
-Claude Code, Codex, Copilot CLI, Gemini CLI and Qwen Code all have such a hook, `SessionStart`,
-and all send the same fields. Copilot CLI sends them under Claude Code's names to a hook declared
-under Claude Code's event name, and in the same file shape, so kaeru writes that shape to its own
-file in Copilot CLI's `hooks` folder. Copilot CLI sends no `transcript_path`: the conversation is
-`session-state/<id>/events.jsonl` in its folder.
-Codex runs a hook only after you trust it: it asks about a new hook when it starts, showing the
-hook's `statusMessage` as its name, and its `/hooks` screen lists them all. On Windows, Codex's
-npm launcher runs in Node and starts the native `codex.exe`, which runs the hook through
-`cmd.exe /C` (verify), so the hook finds `codex.exe` first.
+Agents that can run a command when a session starts or resumes call `kaeru hook <agent>` from that
+hook, with details about the session, such as its id and folder, as JSON on standard input. Claude
+Code, Codex, Copilot CLI, Gemini CLI, Qwen Code and Antigravity CLI all have such a hook,
+`SessionStart`, and all send the same fields, Antigravity CLI under camelCase names, such as
+`conversationId`. Copilot CLI sends them under Claude Code's names to a hook declared under Claude
+Code's event name, and in the same file shape, so kaeru writes that shape to its own file in Copilot
+CLI's `hooks` folder. Copilot CLI sends no `transcript_path`: the conversation is
+`session-state/<id>/events.jsonl` in its folder. Codex runs a hook only after you trust it: it asks
+about a new hook when it starts, showing the hook's `statusMessage` as its name, and its `/hooks`
+screen lists them all. On Windows, Codex's npm launcher runs in Node and starts the native
+`codex.exe`, which runs the hook through `cmd.exe /C` (verify), so the hook finds `codex.exe` first.
 
 Gemini CLI and Qwen Code read their hooks from their `settings.json`, in Claude Code's shape.
 Gemini CLI runs them only in a folder that you trust, and Qwen Code in any folder. Both are
@@ -236,13 +236,23 @@ runs the hook through a shell, such as bash, PowerShell or `cmd.exe`, so the hoo
 first. On macOS and Linux, Qwen Code starts the hook in a session of its own, without a terminal,
 which doesn't change the hook's parent.
 
-The hook walks up the process tree to find the agent's process, and above it the tab: the shell
-that the terminal started, which the agent runs in, possibly through other shells. It writes an
-agent note, which replaces any earlier note of the same conversation. Runs that aren't
-interactive sessions, such as `claude -p`, `codex exec`, `copilot -p`, `gemini -p` or `qwen -p`,
-are ignored, and so are sessions outside a tab of a known terminal. A Codex session that Codex's
-shared server runs is found another way, which [Codex's shared server](#codexs-shared-server)
-describes.
+Antigravity CLI is a native program, `agy`. It reads its hooks from `~/.gemini/config/hooks.json`,
+which Antigravity's app and editor read too, in a shape of its own: sets of hooks, each under a
+name, such as `{"kaeru": {"SessionStart": [{"type": "command", ...}]}}`. It runs a hook through `sh`
+on macOS and Linux and through `cmd.exe` on Windows, and reads what the hook prints as JSON, so
+`kaeru hook antigravity` prints `{}`. It runs `SessionStart` at a new conversation's first message,
+and not for a conversation that it resumes. Its subagents run in its process and run the hook too,
+each with an id of its own, so the hook ignores a session whose `rootConversationId` isn't its own
+id: a subagent's note would take the place of its conversation's. The app and the editor have no
+`agy` above the hook, and `agy server`, which can run conversations for other programs, runs the
+hook outside any tab, so the hook ignores their sessions (verify).
+
+The hook walks up the process tree to find the agent's process, and above it the tab: the shell that
+the terminal started, which the agent runs in, possibly through other shells. It writes an agent
+note, which replaces any earlier note of the same conversation. Runs that aren't interactive
+sessions, such as `claude -p`, `codex exec`, `copilot -p`, `gemini -p`, `qwen -p` or `agy -p`, are
+ignored, and so are sessions outside a tab of a known terminal. A Codex session that Codex's shared
+server runs is found another way, which [Codex's shared server](#codexs-shared-server) describes.
 
 When the lineage doesn't reach a terminal, as for an agent in mintty, whose lineage ends at the
 window's bash, the tab is the one of the nearest process above the agent that has a shell note
@@ -285,6 +295,10 @@ deletes once it has loaded the session's own, so kaeru looks the file up by the 
 the recorded one is gone. Qwen Code makes a session's file, `projects/<project>/chats/<id>.jsonl`
 in its folder or in `QWEN_RUNTIME_DIR`, just before it writes the first message, and doesn't
 resume a session whose file is empty, so kaeru resumes one only when its file isn't empty.
+Antigravity CLI keeps each conversation in `conversations/` in `~/.gemini/antigravity-cli`, as
+`<id>.db` or `<id>.pb`, and writes a transcript as the conversation goes on, which the hook names,
+so kaeru resumes a conversation with `agy --conversation <id>` when one of these files exists.
+Asked for a conversation that it doesn't have, it says so and starts a new one (verify).
 If the agent ended but the tab stayed open, the tab comes back as a plain shell. kaeru knows the
 agent ended when the tab's prompt
 showed again after the agent started, or after kaeru resumed the session, for a note that kaeru
@@ -874,21 +888,24 @@ adopting open tabs, are choices rather than setup, so they are always asked on t
 - Agents' hook files: Claude Code's `settings.json` in its config folder (`CLAUDE_CONFIG_DIR`, or
   `~/.claude`), Codex's `hooks.json` in its home folder (`CODEX_HOME`, or `~/.codex`),
   `hooks/kaeru.json` in Copilot CLI's folder (`COPILOT_HOME`, or `~/.copilot`), Gemini CLI's
-  `settings.json` in its folder (`.gemini` in `GEMINI_CLI_HOME`, or `~/.gemini`), and Qwen Code's
-  `settings.json` in its folder (`QWEN_HOME`, or `~/.qwen`). kaeru adds a `SessionStart` hook that
-  runs `kaeru hook claude`, `kaeru hook codex`, `kaeru hook copilot`, `kaeru hook gemini` or
-  `kaeru hook qwen`. It keeps the rest of the file and its key order, also when it takes the hook
-  out, and keeps a copy of the file as it was next to it. It reads a file that starts with a byte
-  order mark, as Windows PowerShell writes them, and writes it back without one. Copilot CLI reads
-  every `.json` file in its `hooks` folder, so its file is kaeru's own: kaeru keeps no copy of it,
-  and `kaeru uninstall` deletes it. An agent whose folder doesn't exist isn't set up on the
-  computer, so it gets no hook, even when the folder of its hook file doesn't exist yet. GitHub
-  Copilot in an editor can make Copilot CLI's folder too, so Copilot CLI also needs its `copilot`
-  command on the PATH, or kaeru's file from an earlier install. Antigravity keeps its files in
-  Gemini CLI's folder, so Gemini CLI needs its `gemini` command on the PATH too, or kaeru's hook
-  from an earlier install. Gemini CLI and Qwen Code allow comments in their `settings.json`, but
-  kaeru reads only plain JSON, so it leaves a file with comments alone and says so. Gemini CLI reads
-  its settings when it starts, and writes the whole file back when you change a setting in it, which
+  `settings.json` in its folder (`.gemini` in `GEMINI_CLI_HOME`, or `~/.gemini`), Qwen Code's
+  `settings.json` in its folder (`QWEN_HOME`, or `~/.qwen`), and `~/.gemini/config/hooks.json`,
+  which Antigravity CLI shares with Antigravity's app and editor. kaeru adds a `SessionStart` hook
+  that runs `kaeru hook claude`, `kaeru hook codex`, `kaeru hook copilot`, `kaeru hook gemini`,
+  `kaeru hook qwen` or `kaeru hook antigravity`, in Antigravity's file in a set of hooks of its own,
+  named `kaeru`. It keeps the rest of the file and its key order, also when it takes the hook out,
+  and keeps a copy of the file as it was next to it. It reads a file that starts with a byte order
+  mark, as Windows PowerShell writes them, and writes it back without one. Copilot CLI reads every
+  `.json` file in its `hooks` folder, so its file is kaeru's own: kaeru keeps no copy of it, and
+  `kaeru uninstall` deletes it. An agent whose folder doesn't exist isn't set up on the computer, so
+  it gets no hook, even when the folder of its hook file doesn't exist yet. GitHub Copilot in an
+  editor can make Copilot CLI's folder too, so Copilot CLI also needs its `copilot` command on the
+  PATH, or kaeru's file from an earlier install. Antigravity keeps its files in Gemini CLI's folder,
+  so Gemini CLI needs its `gemini` command on the PATH too, or kaeru's hook from an earlier install.
+  Antigravity CLI's own folder is `~/.gemini/antigravity-cli`, which Antigravity's app and editor
+  don't make (verify). Gemini CLI and Qwen Code allow comments in their `settings.json`, but kaeru
+  reads only plain JSON, so it leaves a file with comments alone and says so. Gemini CLI reads its
+  settings when it starts, and writes the whole file back when you change a setting in it, which
   drops a hook that was added while it ran. When Codex's `config.toml` declares hooks itself, kaeru
   asks you to add the hook there instead, because Codex warns when one folder has hooks in both
   files. Codex also writes which hooks you trust into `config.toml`, under `[hooks.state]`, which

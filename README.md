@@ -263,13 +263,15 @@ make and asks once whether to make them all, or answer `e` to decide on each one
 
 - the line in your shell's startup file, which tells kaeru about each new tab and keeps track
   of its folder;
-- a `SessionStart` hook for each agent you use, Claude Code, Codex, Copilot CLI, Gemini CLI and Qwen
-  Code, which tells kaeru which conversation runs in which tab. It keeps a copy of each agent's file
-  as it was. For Copilot CLI, the hook is a file of its own, `hooks/kaeru.json` in Copilot CLI's
-  folder, so there is nothing to copy, and `kaeru uninstall` deletes it. kaeru adds it when the
-  `copilot` command is on your PATH, because Copilot in an editor can make that folder too. In the
-  same way, it adds Gemini CLI's hook when the `gemini` command is on your PATH, because Antigravity
-  keeps its files in Gemini CLI's folder too.
+- a `SessionStart` hook for each agent you use, Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen
+  Code and Antigravity CLI, which tells kaeru which conversation runs in which tab. It keeps a copy
+  of each agent's file as it was. For Copilot CLI, the hook is a file of its own, `hooks/kaeru.json`
+  in Copilot CLI's folder, so there is nothing to copy, and `kaeru uninstall` deletes it. kaeru adds
+  it when the `copilot` command is on your PATH, because Copilot in an editor can make that folder
+  too. In the same way, it adds Gemini CLI's hook when the `gemini` command is on your PATH, because
+  Antigravity keeps its files in Gemini CLI's folder too. Antigravity CLI's hook goes in
+  `~/.gemini/config/hooks.json`, which Antigravity's app and editor read too, so they run kaeru's
+  hook as well, and kaeru ignores their conversations.
 
 If you use Codex, it also asks whether the tabs it tracks should start Codex with
 `--no-daemon`. Otherwise Codex runs its sessions in a shared background server, which hides
@@ -294,6 +296,9 @@ Gemini CLI runs its hook as soon as it starts, but only in a folder that you tru
 folders its tab comes back as a plain shell. Set up kaeru while Gemini CLI isn't running:
 Gemini CLI writes back its whole settings file when you change a setting in it, and that drops
 a hook that was added while it ran.
+
+Antigravity CLI runs its hook at a new conversation's first message, so its tab comes back as a
+plain shell until then (verify).
 
 ## Commands
 
@@ -337,7 +342,7 @@ on Linux.
 | Show this list in the first new tab | `ask-on-start` | on | Opens the list by itself after the terminal closed. When it's off, a new tab only says how many tabs wait, and you run `kaeru` to see them. |
 | Offer Git Bash windows that you closed | `single-window-close` | `"forget"` | What closing a Git Bash window (mintty) means. `"forget"`: you closed it on purpose, like a tab, so kaeru lists it under Recently closed. `"offer"`: it is offered the next time, like a terminal that closed. |
 | Start Codex with `--no-daemon` in the tabs that kaeru tracks | `codex-no-daemon` | set by `kaeru install` | Runs Codex sessions in their tab, so that kaeru knows exactly where each one is. It applies to tabs opened after the change. |
-| Resume agent sessions at the effort level they used last | `keep-effort` | on | Brings a Claude Code or Codex session back at the effort level of its last answer, such as `max`, which the agent doesn't keep by itself when it resumes a session: `claude --resume <id> --effort max`. When it's off, or kaeru can't read the level, the session comes back at your agent's default level, as Copilot CLI, Gemini CLI and Qwen Code sessions always do. Resuming at the level isn't tested with a real agent yet (verify). |
+| Resume agent sessions at the effort level they used last | `keep-effort` | on | Brings a Claude Code or Codex session back at the effort level of its last answer, such as `max`, which the agent doesn't keep by itself when it resumes a session: `claude --resume <id> --effort max`. When it's off, or kaeru can't read the level, the session comes back at your agent's default level, as Copilot CLI, Gemini CLI, Qwen Code and Antigravity CLI sessions always do. Resuming at the level isn't tested with a real agent yet (verify). |
 | (only in `config.toml`) | `never-remember` | `["~/.ssh"]` | Folders whose tabs kaeru never brings back, nor their agent sessions: a tab last in one of them, or in a folder inside one, is forgotten once it is gone. `~` stands for your home folder. Set it to `[]` to remember every folder. |
 
 ## Tips
@@ -372,19 +377,22 @@ kaeru is built in milestones. Each milestone is finished and tested before the n
 | M7 | Popular add-ons of each shell and terminal, one at a time, such as Oh My Zsh, Powerlevel10k, Oh My Posh and starship, and tmux: its sessions come back with their windows and panes after a restart, with each pane's agent session resumed | in progress: Powerlevel10k's instant prompt works with kaeru, and so do starship and Oh My Posh in PowerShell and bash, set up before or after kaeru's line |
 
 `kaeru adopt` is tested on Windows. On macOS and Linux it is built on the same process information,
-but not yet tested on a real Mac or Linux desktop (verify). It doesn't find Copilot CLI, Gemini CLI
-or Qwen Code sessions yet. A Copilot CLI session's tab comes back once the session gets a message
-after kaeru is set up, and a Gemini CLI or Qwen Code session's tab once the agent starts again in
-it.
+but not yet tested on a real Mac or Linux desktop (verify). It doesn't find Copilot CLI, Gemini CLI,
+Qwen Code or Antigravity CLI sessions yet. A Copilot CLI session's tab comes back once the session
+gets a message after kaeru is set up, a Gemini CLI or Qwen Code session's tab once the agent starts
+again in it, and an Antigravity CLI session's tab once a new conversation in it gets its first
+message.
 
 Copilot CLI sessions are built on the same hook as Claude Code's. kaeru reads Copilot CLI's hook
 input and finds its process on macOS, but bringing a session back in a real terminal tab is not
 tested yet on any system (verify).
 
-Gemini CLI and Qwen Code sessions are built from the agents' documentation and source, and not yet
-tested with the agents themselves (verify). kaeru doesn't learn about a session that you switch to
-with Gemini CLI's `/resume`, because Gemini CLI doesn't run its hook then, so the tab comes back
-with the session that it started with.
+Gemini CLI, Qwen Code and Antigravity CLI sessions are built from the agents' documentation, and
+from the source of Gemini CLI and Qwen Code, and not yet tested with the agents themselves (verify).
+kaeru doesn't learn about a session that you switch to with Gemini CLI's `/resume`, because Gemini
+CLI doesn't run its hook then, so the tab comes back with the session that it started with. In the
+same way, it doesn't learn about an Antigravity CLI conversation that you resume yourself, with
+`agy --conversation`, `agy -c` or `/resume`.
 
 Later: the classic Windows console, more agents (such as pi), re-running the command a tab
 was running, the terminals' own split panes, more package managers (such as winget, which is in
