@@ -1,7 +1,8 @@
 //! Agents' hook files, such as Claude Code's `settings.json`, Codex's
 //! `hooks.json` and Copilot CLI's `hooks/kaeru.json`: adding kaeru's
 //! `SessionStart` hook, and taking it out again, without touching anything
-//! else in the file. All of them use the same shape:
+//! else in the file, not even the order of its keys. All of them use the
+//! same shape:
 //! `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", ...}]}]}}`.
 //! Codex shows a hook's `statusMessage` as its name when it asks you to trust
 //! the hook, so kaeru's Codex hook has one.
@@ -100,12 +101,12 @@ pub fn remove_hook(root: &mut Value, command: &str) -> bool {
             .and_then(Value::as_array)
             .is_some_and(Vec::is_empty)
         {
-            hooks.remove("SessionStart");
+            hooks.shift_remove("SessionStart");
         }
         if hooks.is_empty()
             && let Some(file) = root.as_object_mut()
         {
-            file.remove("hooks");
+            file.shift_remove("hooks");
         }
     }
     *root != before
@@ -193,5 +194,26 @@ mod tests {
         add_hook(&mut root, COMMAND, None).unwrap();
         let text = serde_json::to_string(&root).unwrap();
         assert!(text.starts_with(r#"{"zeta":1,"alpha":2,"hooks""#));
+    }
+
+    #[test]
+    fn taking_the_hook_out_keeps_the_order_of_the_other_keys() {
+        let kaeru = format!(r#"[{{"hooks":[{{"type":"command","command":"{COMMAND}"}}]}}]"#);
+        let events = format!(r#"{{"SessionStart":{kaeru},"Stop":[],"Notification":[]}}"#);
+        let mut root: Value =
+            serde_json::from_str(&format!(r#"{{"zeta":1,"hooks":{events},"alpha":2}}"#)).unwrap();
+        assert!(remove_hook(&mut root, COMMAND));
+        assert_eq!(
+            serde_json::to_string(&root).unwrap(),
+            r#"{"zeta":1,"hooks":{"Stop":[],"Notification":[]},"alpha":2}"#
+        );
+        let only =
+            format!(r#"{{"zeta":1,"hooks":{{"SessionStart":{kaeru}}},"alpha":2,"omega":3}}"#);
+        let mut root: Value = serde_json::from_str(&only).unwrap();
+        assert!(remove_hook(&mut root, COMMAND));
+        assert_eq!(
+            serde_json::to_string(&root).unwrap(),
+            r#"{"zeta":1,"alpha":2,"omega":3}"#
+        );
     }
 }

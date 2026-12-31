@@ -20,6 +20,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), as rule 8
 - `kaeru install`, `kaeru uninstall` and `kaeru doctor` read an agent's hook file that starts with a
   byte order mark, as Windows PowerShell writes them. `kaeru install` used to leave such a file
   alone.
+- `kaeru uninstall` keeps the order of the other keys in an agent's hook file when it takes
+  kaeru's hook out.
 
 ## [0.1.20] - 2026-12-28
 
